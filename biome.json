@@ -2,7 +2,14 @@
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
-    "includes": ["**", "!**/worker-configuration.d.ts", "!**/*.md"]
+    "includes": [
+      "**",
+      "!**/worker-configuration.d.ts",
+      "!**/*.md",
+      "!.github/workflows/portao.yml",
+      "!.github/scripts/portao.mjs",
+      "!.github/scripts/regua.mjs"
+    ]
   },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
   "linter": { "enabled": true, "rules": { "preset": "recommended" } },
