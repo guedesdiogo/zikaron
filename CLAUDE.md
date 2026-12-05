@@ -40,7 +40,7 @@ bun run test:coverage
 
 ## Limits
 
-- **CI runs only on GitHub runners.** The repo is public: no self-hosted runner, no `pull_request_target`, minimal `permissions` and actions pinned by SHA.
+- **CI runs only on GitHub runners.** The repo is public: no self-hosted runner, no `pull_request_target`, minimal `permissions` and actions pinned by SHA. The one exception is the prumo gate, `.github/workflows/portao.yml` (prumo S2b): it runs on `pull_request_target` with the CI app key from the `prumo-ci` environment, which only `main` can use, and it runs the `main` version of the workflow without checking out or running the PR's code.
 - **The `kelpie-vault` is touched only in Story 1.9,** after Diogo stops Kelpie's context-store. Until then, only the test vault.
 - **Only synthetic data outside production:** tests, fixtures, the test vault, issues and PRs. No personal data in logs, issues, PRs or commits.
 - **Logs carry only counts and codes,** never a note's text, title or path.
