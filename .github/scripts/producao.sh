@@ -6,7 +6,7 @@
 #       Without --rascunho or --publicar, it only prints the tag and the notes. --publicar is a
 #       production deploy: only with the owner's order.
 #   .github/scripts/producao.sh notas <target> [<previous tag>]
-#   .github/scripts/producao.sh trava <tag> <sha>            (CI) fails if <sha> takes a `critico` issue without «Aceite» to production
+#   .github/scripts/producao.sh trava <tag> <sha>            (CI) warns if <sha> takes a `critico` issue with no «Aceite» to production (D56)
 #   .github/scripts/producao.sh forcar <tag> <sha> <reason>  (CI) records the forced acceptance and opens the retroactive review
 #       <sha> is the tag's commit as the gate read it: it closes the range; the tag only shows up.
 #
@@ -35,8 +35,8 @@ tag_anterior() {
 
 # The tag in production: the one in the name («Produção vX.Y.Z») of the production workflow's last
 # green run. Without that run, empty: the whole history, because nothing has reached production yet.
-# The lock starts here, not at the previous tag: a release that stopped keeps stopping the following
-# ones, the first one too. Only two kinds of run count, never one of a workflow changed on another
+# The `critico` warning starts here, not at the previous tag: a release whose deploy did not turn green
+# is warned again with the next ones, the first one too. Only two kinds of run count, never one of a workflow changed on another
 # branch: a Run workflow from main, and a release run whose branch is the tag in the name and whose
 # commit is the tag's. A tag missing from the checkout cannot start a range: the whole history again.
 base_producao() {
@@ -104,7 +104,8 @@ criticas_sem_aceite() {
     | group_by(.repo, .numero)[] | .[0]
     | [.repo, (.numero | tostring), .titulo] | @tsv' <<<"$1" |
     while IFS=$'\t' read -r repo numero titulo; do
-      if [[ -z "$(aceite "$repo" "$numero")" ]]; then printf '%s\t%s\t%s\n' "$repo" "$numero" "$titulo"; fi
+      link="$(aceite "$repo" "$numero")" # a bare assignment, so a failed read stops the script
+      if [[ -z "$link" ]]; then printf '%s\t%s\t%s\n' "$repo" "$numero" "$titulo"; fi
     done
 }
 
@@ -129,7 +130,7 @@ notas() {
       | [.[0].repo, (.[0].numero | tostring)] | @tsv' <<<"$dados" |
       while IFS=$'\t' read -r repo numero; do
         ref="$(aceite "$repo" "$numero")"
-        echo "- $repo#$numero: ${ref:-missing (the production deploy stops)}"
+        echo "- $repo#$numero: ${ref:-missing (optional, D56)}"
       done
   fi
 }
@@ -172,7 +173,8 @@ release() {
   corpo="$(notas "$alvo" "$anterior")"
   printf '# %s\n\n%s\n' "$tag" "$corpo"
   [[ "$modo" != "previa" ]] || return 0
-  # Publishing deploys: what the gate checks, the trigger and the lock, before the release exists.
+  # Publishing deploys: what the gate checks and the trigger, before the release exists, and the `critico`
+  # warning, which does not stop it (D56).
   if [[ "$modo" == "publicar" ]]; then
     git merge-base --is-ancestor "$alvo" origin/main || die "the target ${alvo:0:7} is not on origin/main"
     verdes="$(gh api "repos/$REPO/actions/workflows/$STAGING_WORKFLOW/runs?head_sha=$alvo&branch=main&event=push&status=success&per_page=1" --jq .total_count)"
@@ -180,15 +182,14 @@ release() {
     workflow="$(git show "$alvo:.github/workflows/$PRODUCAO_WORKFLOW" 2>/dev/null || true)"
     grep -qE '^[[:space:]]+release:[[:space:]]*$' <<<"$workflow" ||
       die "the $PRODUCAO_WORKFLOW of the target ${alvo:0:7} has no release trigger: the release would publish nothing. Use a target with production by release"
-    # The same range as the lock, which may start before the previous tag.
+    # The same range as the trava command, which may start before the previous tag.
     base="$(base_producao)"
     dados="$(prs_e_issues "$base" "$alvo")"
     faltam="$(criticas_sem_aceite "$dados")"
     if [[ -n "$faltam" ]]; then
       # awk, not the example's `cut --output-delimiter`, which macOS's cut lacks.
-      die "there is a \`critico\` issue without the mentor's «Aceite» since ${base:-the start}: the deploy would stop." \
-        "Create it as --rascunho, or the owner forces it through Run workflow with the reason." \
-        "Issues: $(awk -F'\t' '{print $1 "#" $2}' <<<"$faltam" | paste -sd ' ' -)"
+      printf '%s\n' "warning: there is a \`critico\` issue without the mentor's «Aceite» since ${base:-the start}; the release goes on (D56). Ask for it with prumo-kanban acceptance, if it was not asked yet." \
+        "Issues: $(awk -F'\t' '{print $1 "#" $2}' <<<"$faltam" | paste -sd ' ' -)" >&2
     fi
   fi
   local rascunho=()
@@ -196,15 +197,16 @@ release() {
   gh release create "$tag" -R "$REPO" --target "$alvo" --title "$tag" --notes "$corpo" "${rascunho[@]}"
 }
 
-# CI: what <sha> takes to production. Writes the job summary and prints the issues without «Aceite».
-# On a rollback to a tag older than production's, the range is empty and nothing stops.
+# CI: what <sha> takes to production. Writes the job summary and prints the issues without «Aceite»,
+# which the trava command turns into a warning (D56). On a rollback to a tag older than production's, the
+# range is empty and nothing warns.
 trava() {
   local tag="$1" sha="$2" base dados faltam
   base="$(base_producao)"
   dados="$(prs_e_issues "$base" "$sha")"
   faltam="$(criticas_sem_aceite "$dados")"
   {
-    echo "### \`critico\` lock · $tag (\`${sha:0:7}\`)"
+    echo "### The \`critico\` warning · $tag (\`${sha:0:7}\`)"
     echo "Since ${base:-the start of the history}."
     if [[ -z "$faltam" ]]; then
       echo "No \`critico\` issue without the mentor's «Aceite»."
@@ -260,8 +262,13 @@ case "$cmd" in
   release) release "$@" ;;
   notas) notas "${1:?usage: producao.sh notas <target> [<previous tag>]}" "${@:2}" ;;
   trava)
+    # The mentor's «Aceite» is optional (D56): a place without it is a warning, and the deploy goes on. A failed
+    # GitHub read still stops here, through errexit: the bare assignment below.
     faltam="$(trava "${1:?usage: producao.sh trava <tag> <sha>}" "${2:?usage: producao.sh trava <tag> <sha>}")"
-    [[ -z "$faltam" ]] || die "a release with a \`critico\` issue without the mentor's «Aceite»; the owner can force it through Run workflow, with the reason"
+    if [[ -n "$faltam" ]]; then
+      echo "::warning::a release with a \`critico\` issue without the mentor's «Aceite»: the deploy goes on (D56)"
+      echo "The deploy goes on without it (D56). The \`forcar\` input records it and opens the retroactive review." >>"${GITHUB_STEP_SUMMARY:-/dev/stderr}"
+    fi
     ;;
   forcar) forcar "${1:?usage: producao.sh forcar <tag> <sha> <reason>}" "${2:?usage: producao.sh forcar <tag> <sha> <reason>}" "${3-}" ;;
   *) sed -n '2,12p' "$0"; exit 1 ;;
