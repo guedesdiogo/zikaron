@@ -104,7 +104,8 @@ criticas_sem_aceite() {
     | group_by(.repo, .numero)[] | .[0]
     | [.repo, (.numero | tostring), .titulo] | @tsv' <<<"$1" |
     while IFS=$'\t' read -r repo numero titulo; do
-      if [[ -z "$(aceite "$repo" "$numero")" ]]; then printf '%s\t%s\t%s\n' "$repo" "$numero" "$titulo"; fi
+      link="$(aceite "$repo" "$numero")" # a bare assignment, so a failed read stops the script
+      if [[ -z "$link" ]]; then printf '%s\t%s\t%s\n' "$repo" "$numero" "$titulo"; fi
     done
 }
 
