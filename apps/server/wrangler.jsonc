@@ -1,3 +1,4 @@
+// proof
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   // The top level is local only (tests and `wrangler dev`): the published Workers are under `env`.
