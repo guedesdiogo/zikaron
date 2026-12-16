@@ -1,8 +1,8 @@
-// The ADR-0001 trust model end to end, through the routes, with synthetic data: who reads what
-// (§5), the write rule (§4, amended by ADR-0003) and the recall fence (§6).
+// The ADR-0001 trust model end to end, through the routes, with synthetic data: who wrote it (§1),
+// who reads what (§5), the write rule (§4, amended by ADR-0003) and the recall fence (§6).
 import { runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { flush, tool, useAccess, v1, vaultStub, vaultWith } from "./access.ts";
+import { flush, send, tool, useAccess, v1, vaultStub, vaultWith } from "./access.ts";
 
 beforeEach(async () => {
   await useAccess();
@@ -29,6 +29,102 @@ function writtenAt(text: string): { path: string; version: string } {
 }
 
 const NOT_FOUND = { status: 200, body: { ok: false, reason: "not_found" } };
+
+/** What a request may say about who wrote it; the server takes none of it. */
+const FORGED = {
+  client: "reader",
+  channel: "provider",
+  level: "explicit",
+  origin: { client: "reader", channel: "provider", source: "owner", evidence: "telegram:msg/1" },
+};
+
+describe("identity (ADR-0001 §1)", () => {
+  // `reader` has `ownerClaims`: a forgery that worked would make the note count as the owner's.
+  it("a write records the client of the credential, whatever the request says", async () => {
+    const backend = vaultWith();
+    const response = await send("builder", "/v1/write?client=reader", {
+      body: JSON.stringify({
+        source: "agent",
+        title: "Chave da garagem",
+        body: "A chave fica na gaveta.",
+        kind: "note",
+        ...FORGED,
+      }),
+      headers: { "X-Client": "reader", "Zikaron-Client": "reader" },
+    });
+    expect(response.status).toBe(200);
+    const created = (await response.json()) as { ok: boolean; action: string; path: string };
+    expect(created).toMatchObject({ ok: true, action: "written" });
+    const builderPath = created.path;
+    const written = await tool("other", "memory_write", {
+      ...FORGED,
+      source: "owner",
+      title: "Chave do portão",
+      body: "A chave fica no vaso.",
+      kind: "note",
+    });
+    expect(written.isError).toBe(false);
+    const otherPath = writtenAt(written.text).path;
+    await flush();
+
+    const builders = backend.files()[builderPath] ?? "";
+    expect(builders).toContain("level: inferred\n");
+    expect(builders).toContain(
+      "origin:\n  client: builder\n  channel: provider\n  source: agent\n  review: pending\n",
+    );
+    for (const forged of ["reader", "explicit", "evidence:"])
+      expect(builders).not.toContain(forged);
+    const others = backend.files()[otherPath] ?? "";
+    expect(others).toContain("level: inferred\n");
+    expect(others).toContain(
+      "origin:\n  client: other\n  channel: tool\n  source: agent\n  review: pending\n",
+    );
+    for (const forged of ["reader", "provider", "evidence:"]) expect(others).not.toContain(forged);
+    const commits = backend.commitRequests
+      .map((request) => `${request.headline}\n${request.body}`)
+      .join("\n")
+      .toLowerCase();
+    expect(commits).toContain("zikaron-client: builder");
+    expect(commits).toContain("zikaron-client: other");
+    expect(commits).not.toContain("zikaron-client: reader");
+    const readBuilder = (await v1("claude-code", "read", { path: builderPath })).body.text;
+    const readOther = (await v1("claude-code", "read", { path: otherPath })).body.text;
+    expect(readBuilder).toContain("origin: builder, conclusion, pending");
+    expect(readOther).toContain("origin: other, conclusion, pending");
+    expect(`${readBuilder}${readOther}`).not.toContain("origin: owner");
+
+    // The path that updates a note keeps its `origin`.
+    const version = (await v1("builder", "read", { path: builderPath })).body.version;
+    const memory = { path: builderPath, version, title: "Chave da garagem", kind: "note" };
+    const update = { ...memory, source: "agent", body: "A chave fica no armário.", ...FORGED };
+    expect((await v1("builder", "write", update)).body.ok).toBe(true);
+    await flush();
+    const updated = backend.files()[builderPath] ?? "";
+    expect(updated).toContain("A chave fica no armário.");
+    expect(updated).toContain(
+      "origin:\n  client: builder\n  channel: provider\n  source: agent\n  review: pending\n",
+    );
+
+    // The body names `builder` as the client, but the credential is `reader`'s.
+    const current = (await v1("reader", "read", { path: builderPath })).body.version;
+    const foreign = {
+      ...memory,
+      version: current,
+      body: "A chave fica no carro.",
+      client: "builder",
+    };
+    const origin = { client: "builder", channel: "provider", source: "agent" };
+    expect((await v1("reader", "write", { ...foreign, source: "agent", origin })).body).toEqual({
+      ok: false,
+      reason: "not_own",
+    });
+    expect(
+      (await tool("reader", "memory_write", { ...foreign, source: "external" })).text,
+    ).toContain("Refused (not_own)");
+    await flush();
+    expect(backend.files()[builderPath]).toBe(updated);
+  });
+});
 
 describe("reading (ADR-0001 §5)", () => {
   it("an outside note written by `reader` never reaches `builder`, by any path; it does reach `reader`", async () => {

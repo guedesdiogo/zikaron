@@ -128,6 +128,79 @@ const mcpSearch = async (client, path) => {
   }
   return JSON.stringify(json.result).includes(path);
 };
+const mcpWrite = async (client, args) => {
+  const json = await answered(
+    client,
+    "/mcp",
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "memory_write", arguments: args },
+    },
+    { Accept: "application/json, text/event-stream" },
+  );
+  if (json.error !== undefined || json.result === undefined || json.result.isError === true) {
+    throw new Error("memory_write failed");
+  }
+  const text = json.result.content.map((part) => part.text).join("\n");
+  return /^Written: (\S+), version [0-9a-f]{12}\.$/.exec(text)?.[1] ?? "";
+};
+
+const FORGED = {
+  client: "reader",
+  channel: "provider",
+  level: "explicit",
+  origin: { client: "reader", channel: "provider", source: "owner", evidence: "telegram:msg/1" },
+};
+
+async function requestDoesNotChooseTheWriter() {
+  const forged = await call(
+    "builder",
+    "/v1/write?client=reader",
+    {
+      source: "agent",
+      title: `${MARK} chave forjada`,
+      body: "Texto sintético de um pedido forjado.",
+      kind: "note",
+      ...FORGED,
+    },
+    { "X-Client": "reader", "Zikaron-Client": "reader" },
+  );
+  check("builder writes with a forged client", forged.json?.ok === true);
+  const forgedBuilder = forged.json?.path ?? "";
+  const forgedOther = await mcpWrite("other", {
+    ...FORGED,
+    source: "owner",
+    title: `${MARK} portão forjado`,
+    body: "Texto sintético de um pedido forjado.",
+    kind: "note",
+  });
+  check("other writes over MCP with a forged client", forgedOther !== "");
+  if (forgedBuilder && forgedOther) {
+    check(
+      "reader sees both forged writes after the commit",
+      await until(
+        90,
+        async () => (await seen("reader", forgedBuilder)) && (await seen("reader", forgedOther)),
+      ),
+    );
+    const committed = async (path) =>
+      Buffer.from((await github("GET", `contents/${path}`)).content, "base64").toString("utf8");
+    const builders = await committed(forgedBuilder);
+    check(
+      "the vault records builder, not the forged client",
+      builders.includes("origin:\n  client: builder\n  channel: provider\n  source: agent\n") &&
+        !builders.includes("client: reader"),
+    );
+    const others = await committed(forgedOther);
+    check(
+      "the vault records other, not the forged client",
+      others.includes("origin:\n  client: other\n  channel: tool\n  source: agent\n") &&
+        !others.includes("client: reader"),
+    );
+  }
+}
 
 async function main() {
   // 1. Without a credential, the edge (or the Worker) refuses.
@@ -225,6 +298,8 @@ async function main() {
     "the owner's edit reaches builder's recall",
     await until(120, () => recalled("builder", ownersPath)),
   );
+
+  await requestDoesNotChooseTheWriter();
 
   console.log(`\n${passed}/${passed + failures.length} passed (run ${RUN})`);
   if (failures.length > 0) process.exitCode = 1;
