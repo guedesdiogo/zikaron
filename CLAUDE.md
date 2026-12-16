@@ -4,6 +4,8 @@ Zikaron is Diogo's shared memory server: a Worker on Cloudflare, the single writ
 
 Project: `guedesdiogo/5`
 
+- EGM artifact directory: .egm
+
 ## Language
 
 Language: en (owner's decision of 2026-10-25: public repos under `guedesdiogo` are written in English unless Diogo asks otherwise).
@@ -17,10 +19,10 @@ Language: en (owner's decision of 2026-10-25: public repos under `guedesdiogo` a
 The prumo standard applies, with these particulars:
 
 - **Record:** the [Zikaron Project](https://github.com/users/guedesdiogo/projects/5). Titles `[Epic N]`, `[Story N.M]`, `[Task N.M.K]`, `[Follow-up N.M]`; labels `tipo:*`, `epic:N`, `seguranca`, `critico`, `merge:manual`.
-- **Plan in the issue,** in the seven sections (Context, Objective, Out of scope, Plan, Acceptance criteria, Expected verification, Risks and rollback).
+- **Plan in the issue,** in the eight sections (Problem, Goals and non-goals, Proposed architecture, Alternatives considered, Risks and rollback, Acceptance criteria, Implementation plan, Expected verification).
 - **PR:** one `Closes #N` line per issue and the «Verification» section (residuals first, what ran with numbers, what did not run and why, risk, how to undo). The same Verification is commented on the issue.
 - **Commits** conventional, citing `issue #N` without a keyword.
-- **Merge** squash, under the prumo conditions, after the review (`/prumo:revisar`) is approved on the issue.
+- **Merge** squash, under the prumo conditions, after the review (`/prumo:review`) is approved on the issue.
 - **Decisions** in `docs/adr/`. Changing an accepted decision takes a new ADR.
 
 ## Gates
