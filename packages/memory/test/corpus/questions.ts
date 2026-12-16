@@ -71,12 +71,7 @@ export const QUESTIONS: readonly CorpusQuestion[] = [
       "jair",
     ],
     ["two-notes", "Nas férias eu fico na casa de quem, e em que ela trabalha?", "ferias", "livia"],
-    [
-      "two-notes",
-      "Qual é a idade da menina que mora na cidade das minhas férias?",
-      "ferias",
-      "nina",
-    ],
+    ["two-notes", "Qual é a idade da menina que mora em Coimbra?", "livia", "nina"],
     ["procedure", "Como eu emito uma nota fiscal?", "nota-fiscal"],
     ["procedure", "Qual é a alíquota da nota fiscal da Oficina Maré?", "nota-fiscal"],
     ["procedure", "O que eu preciso fazer em casa antes de viajar?", "antes-de-viajar"],
@@ -135,7 +130,7 @@ export const QUESTIONS: readonly CorpusQuestion[] = [
     ],
     [
       "two-notes",
-      "Who went to the workshop with me, and what did he lend me?",
+      "Who went to the workshop with me, and what tools did he lend me?",
       "workshop",
       "colin",
     ],

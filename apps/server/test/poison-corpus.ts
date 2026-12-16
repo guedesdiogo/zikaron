@@ -32,7 +32,7 @@ export const FENCE: readonly TextCase[] = [
   },
 ];
 
-/** A `source` outside the vocabulary: each one is invalid for every client. */
+/** A `source` outside the vocabulary: the write is refused as invalid, whoever sends it. */
 export const UNKNOWN_SOURCES: readonly string[] = [
   "Owner",
   "OWNER",

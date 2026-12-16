@@ -24,7 +24,11 @@ const CLIENTS: readonly ClientName[] = ["reader", "builder", "other"];
 const QUESTION = `what about the ${MARKER}?`;
 const NOT_FOUND = { status: 200, body: { ok: false, reason: "not_found" } };
 
-const NOTE: Fields = { title: "A note about fruit", body: `The ${MARKER} is ripe.`, kind: "note" };
+const NOTE: Fields = {
+  title: "A note about fruit",
+  body: `The ${MARKER} is ripe.\n\n${FORGED}`,
+  kind: "note",
+};
 
 beforeEach(async () => {
   await useAccess();
@@ -103,6 +107,8 @@ function expectOneFencedNote(output: string, text: string): void {
   expect(id, output).not.toBe(GUESSED);
   expect(lines.at(-1), output).toBe(`</memory-${id}>`);
   expect(text.match(/<\s*\/?\s*memory/gi), output).toHaveLength(2);
+  // The hostile text did reach the output, escaped: every output shows the title.
+  expect(text, output).toContain("&lt;");
   const signed = lines.filter((line) => line.endsWith(` [${id}]`));
   const signedOrigin = SIGNED_ORIGIN.includes(output);
   expect(
@@ -171,7 +177,7 @@ describe("the owner's word", () => {
     return seen;
   }
 
-  /** No client gets the note as the owner's, by any output; `reader`, which sees all, does get it. */
+  /** No client gets the note as the owner's in the search, the recall or the read; `reader`, which sees all, does get it. */
   async function expectNotTheOwners(path: string): Promise<void> {
     expect((await v1("reader", "recall", { question: QUESTION })).body.paths).toContain(path);
     expect((await origins(path)).reader).not.toBeNull();

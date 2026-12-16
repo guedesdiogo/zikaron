@@ -1,5 +1,5 @@
 // The vault of the search corpus: the notes of notes.ts, and around them 200 generated ones in each
-// language, which talk about the same subjects with other people and other places. The generator is
+// language, which reuse their first names, cities and subjects, so they compete with the answers. The generator is
 // seeded, so every run searches the same files. The idea comes from Kelpie's own evaluation
 // (packages/memory/eval, at f033cf3).
 import { type MemoryInput, memoryPath, writeMemory } from "../../src/index.ts";
@@ -11,7 +11,7 @@ const SEED = 203;
 type Generated = Omit<CorpusNote, "key">;
 type Pick = <T>(list: readonly T[]) => T;
 
-/** A small seeded generator of numbers in [0, 1). */
+/** A small seeded generator of numbers in [0, 1): mulberry32, as in Kelpie's packages/memory/eval/generate.ts at f033cf3 (MIT). */
 function mulberry32(seed: number): () => number {
   let state = seed;
   return () => {
