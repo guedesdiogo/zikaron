@@ -16,9 +16,13 @@ import {
   noteVersionSync,
   pack,
   readNote as parseNote,
+  placeOf,
   provenanceLine,
+  REBUILD_STEP_BYTES,
+  REBUILD_STEP_FILES,
   type ReaderPolicy,
   readPage,
+  rebuildBatch,
   renderHits,
   retrieve,
   type VaultChange,
@@ -64,6 +68,7 @@ import {
   RECALL_LIMIT,
   RECALL_TOKENS,
   type ReadResult,
+  type Rebuilding,
   type RecallResult,
   SEARCH_K,
   type SearchResult,
@@ -146,6 +151,20 @@ const PATH_TABLES = [
   "owner_changes",
   "archived_tasks",
 ] as const;
+/** A failed step of a rebuild is retried after 5 seconds, then twice as long each time, up to a minute. */
+const REBUILD_RETRY_MS = 5_000;
+const MAX_REBUILD_RETRY_MS = 60_000;
+/** What the gated memory operations answer while the index is rebuilt in steps (#103). */
+const REBUILDING: Rebuilding = { ok: false, reason: "rebuilding" };
+/**
+ * The working copy as memory indexes it, one row per file: a held file as it was before its
+ * conflict, whose `content` is null when the file is new with the conflict. One reader for the
+ * catch-up and the rebuild in steps (#103).
+ */
+const INDEXABLE = `SELECT files.path AS path,
+         CASE WHEN held.path IS NULL THEN files.content ELSE held.previous END AS content,
+         files.blob_sha AS blob_sha, held.path IS NOT NULL AS held
+  FROM files LEFT JOIN held ON held.path = files.path AND held.content = files.content`;
 /** The daily routine (#17), at most once a day, like Kelpie's lifecycle (#111). */
 const LIFECYCLE_EVERY_MS = 24 * 60 * 60_000;
 /** The report lists what changed within this window, and forgets what is older. */
@@ -217,6 +236,18 @@ export function replaceBackendForTesting(backend: VaultBackend | null | undefine
   backendForTesting = backend;
 }
 
+let rebuildForTesting: { files?: number; bytes?: number; fail?: number } | undefined;
+
+/**
+ * Tests lower a rebuild step's limits with this, and make the next `fail` steps throw before they
+ * apply anything; `undefined` restores the defaults. Production never calls it.
+ */
+export function replaceRebuildForTesting(
+  options: { files?: number; bytes?: number; fail?: number } | undefined,
+): void {
+  rebuildForTesting = options === undefined ? undefined : { ...options };
+}
+
 /** The GitHub backend, or null while the vault isn't configured. */
 function backendFor(env: VaultEnv): VaultBackend | null {
   const { GITHUB_APP_ID, GITHUB_INSTALLATION_ID, VAULT_REPOSITORY, GITHUB_APP_PRIVATE_KEY } = env;
@@ -235,6 +266,13 @@ function backendFor(env: VaultEnv): VaultBackend | null {
 /** An error's name for the logs, never its message: GitHub's and memory's can quote a note. */
 function errorName(error: unknown): string {
   return error instanceof Error ? error.name : "unknown error";
+}
+
+interface IndexableRow extends Record<string, SqlStorageValue> {
+  path: string;
+  content: string | null;
+  blob_sha: string;
+  held: number;
 }
 
 interface QueuedRow extends Record<string, SqlStorageValue> {
@@ -356,12 +394,12 @@ export class Vault extends DurableObject<VaultEnv> {
 
   /** The working copy as memory indexes it: a held file as it was before its conflict. */
   #indexable(): VaultChange[] {
-    return this.#exec<{ path: string; content: string | null; blob_sha: string; held: number }>(
-      `SELECT files.path AS path,
-              CASE WHEN held.path IS NULL THEN files.content ELSE held.previous END AS content,
-              files.blob_sha AS blob_sha, held.path IS NOT NULL AS held
-       FROM files LEFT JOIN held ON held.path = files.path AND held.content = files.content`,
-    ).flatMap((file): VaultChange[] => {
+    return this.#syncedChanges(this.#exec<IndexableRow>(INDEXABLE));
+  }
+
+  /** Rows of `INDEXABLE` as the index takes them; a held file new with its conflict has none. */
+  #syncedChanges(rows: readonly IndexableRow[]): VaultChange[] {
+    return rows.flatMap((file): VaultChange[] => {
       if (file.content === null) return [];
       // GitHub's blob SHA for a synced file; the index hashes a held file's earlier version.
       return file.held === 0 && file.blob_sha !== ""
@@ -376,6 +414,8 @@ export class Vault extends DurableObject<VaultEnv> {
    * without the queued versions.
    */
   async #catchUp(): Promise<void> {
+    // A rebuild in steps owns the index until its last step (#103): here it would be one transaction.
+    if (this.#memory.rebuilding()) return;
     const head = this.#get("head");
     if (head === null || this.#indexedAt(head)) return;
     this.ctx.storage.transactionSync(() => this.#indexStep(null, head, null));
@@ -560,11 +600,19 @@ export class Vault extends DurableObject<VaultEnv> {
     if (this.#backend() === null) return;
     const branch = this.#get("branch");
     if (branch !== null && ref !== `refs/heads/${branch}`) return;
+    // During a rebuild the sync waits for its last step, which arms it (#103).
+    if (this.#memory.rebuilding()) {
+      await this.#rebuildSoon();
+      return;
+    }
     await this.#alarmBy(Date.now() + SYNC_DELAY_MS);
   }
 
   override async alarm(): Promise<void> {
     if (this.#backend() === null) return;
+    // A rebuild in steps runs alone, one step per alarm: no flush, sync or daily routine, so the
+    // working copy holds still under it (#103). A `forget` may have ended it in the meantime.
+    if (this.#memory.rebuilding() && (await this.#serialize(() => this.#rebuild()))) return;
     // The index catches up with the head when a new schema started it over or a crash left it
     // behind. It comes before the GitHub work, which moves the index on its own, and fails without
     // delaying the writes.
@@ -630,6 +678,21 @@ export class Vault extends DurableObject<VaultEnv> {
       WHERE ${table}.path = named.value
         OR (substr(named.value, -1) = '/' AND substr(${table}.path, 1, length(named.value)) = named.value))`;
     return this.#serialize(async (): Promise<ForgetResult> => {
+      // The erasure never waits for a rebuild: it completes the index first, so the sync's trust
+      // decisions read the whole of it (#103). On a failure the mark stays, to try again.
+      if (this.#memory.rebuilding()) {
+        try {
+          this.ctx.storage.transactionSync(() => {
+            const head = this.#get("head");
+            if (head !== null) this.#indexStep(null, head, null);
+            this.#memory.finishRebuild();
+            this.#set("rebuild_failures", "0");
+          });
+        } catch (error) {
+          console.error("Vault: forgetting couldn't complete the index", errorName(error));
+          return { ok: false, reason: "unavailable" };
+        }
+      }
       try {
         await this.#sync();
       } catch (error) {
@@ -690,6 +753,117 @@ export class Vault extends DurableObject<VaultEnv> {
     });
   }
 
+  /**
+   * One step of the rebuild in steps (#103), from the alarm, or false when it already ended. A step
+   * that fails is retried on its own counter, never GitHub's, and the log holds only counts.
+   */
+  async #rebuild(): Promise<boolean> {
+    if (!this.#memory.rebuilding()) return false;
+    let missing = 0;
+    try {
+      const paths = this.#missingPaths();
+      missing = paths.length;
+      await this.#rebuildStep(paths);
+    } catch (error) {
+      const failures = Number(this.#get("rebuild_failures") ?? "0") + 1;
+      this.#set("rebuild_failures", `${failures}`);
+      console.error("Vault: a step of the index's rebuild failed; retrying", {
+        failures,
+        error: errorName(error),
+        missing,
+      });
+      await this.ctx.storage.setAlarm(
+        Date.now() + Math.min(REBUILD_RETRY_MS * 2 ** (failures - 1), MAX_REBUILD_RETRY_MS),
+      );
+    }
+    return true;
+  }
+
+  /** The paths the index takes that it doesn't hold yet, in path order. */
+  #missingPaths(): string[] {
+    const current = new Set(this.#memory.currentPaths());
+    return this.#exec<{ path: string }>(
+      `SELECT path FROM (${INDEXABLE}) WHERE content IS NOT NULL ORDER BY path`,
+    )
+      .map((row) => row.path)
+      .filter((path) => placeOf(path) !== null && !current.has(path));
+  }
+
+  /**
+   * Applies the next batch of `missing`, or, with none left, the queue on top: that last step moves
+   * the index's markers and deletes the mark. A partial step leaves the markers as they are, so no
+   * code takes a partial index for a complete one.
+   */
+  async #rebuildStep(missing: readonly string[]): Promise<void> {
+    const head = this.#get("head");
+    if (head === null) {
+      // A vault never synced has nothing to index: the first sync builds it.
+      this.ctx.storage.transactionSync(() => {
+        this.#memory.finishRebuild();
+        this.#set("rebuild_failures", "0");
+      });
+      return;
+    }
+    if (rebuildForTesting?.fail !== undefined && rebuildForTesting.fail > 0) {
+      rebuildForTesting.fail -= 1;
+      throw new Error("a test's failing step");
+    }
+    if (missing.length === 0) {
+      this.ctx.storage.transactionSync(() => {
+        const queued = this.#exec<{ path: string }>(
+          "SELECT DISTINCT path FROM queue ORDER BY path",
+        ).map((row) => row.path);
+        const { steps, authored } = this.#visibleSteps(queued);
+        const id = this.#stepId(head);
+        this.#memory.applyNow(
+          { sha: id, committedAt: Date.now(), changes: steps[0] ?? [] },
+          authored,
+        );
+        this.#set("index_head", head);
+        this.#set("index_commit", id);
+        this.#set("index_visible", id);
+        this.#memory.finishRebuild();
+        this.#set("rebuild_failures", "0");
+      });
+      // The flush and the sync that waited go now, after any GitHub retry.
+      await this.#alarmBy(Date.now() + SYNC_DELAY_MS);
+      return;
+    }
+    const limits = {
+      files: rebuildForTesting?.files ?? REBUILD_STEP_FILES,
+      bytes: rebuildForTesting?.bytes ?? REBUILD_STEP_BYTES,
+    };
+    const rows = this.#exec<IndexableRow>(
+      `SELECT * FROM (${INDEXABLE}) WHERE path IN (SELECT value FROM json_each(?)) ORDER BY path`,
+      JSON.stringify(missing.slice(0, limits.files)),
+    );
+    const batch = rebuildBatch(
+      rows.map((row) => ({ row, bytes: bytes(row.content) })),
+      limits,
+    ).map((sized) => sized.row);
+    // A synced file isn't a queued version: no blob of its is the server's here.
+    this.ctx.storage.transactionSync(() => {
+      this.#memory.applyNow(
+        { sha: this.#stepId(head), committedAt: Date.now(), changes: this.#syncedChanges(batch) },
+        [],
+      );
+      this.#set("rebuild_failures", "0");
+    });
+    // The next step at once, whatever GitHub's retry: the rebuild doesn't call GitHub.
+    await this.ctx.storage.setAlarm(Date.now());
+  }
+
+  /**
+   * Brings a pending step forward, unless a failed one waits for its backoff: neither a request nor
+   * a webhook cuts that short.
+   */
+  async #rebuildSoon(): Promise<void> {
+    if (Number(this.#get("rebuild_failures") ?? "0") > 0) return;
+    const now = Date.now();
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null || current > now) await this.ctx.storage.setAlarm(now);
+  }
+
   /** Files held with conflict markers, which wait for the owner to push them without markers. */
   async held(): Promise<HeldFile[]> {
     if (this.#backend() === null) return [];
@@ -715,10 +889,18 @@ export class Vault extends DurableObject<VaultEnv> {
     return client === undefined ? null : { client, policy: readerPolicy(client, clients) };
   }
 
-  /** The index at the head, for the memory operations. */
-  async #memoryReady(): Promise<void> {
+  /**
+   * The index at the head, for the memory operations; false while it is rebuilt in steps (#103),
+   * when no answer may come from it. Then the next step is brought forward.
+   */
+  async #memoryReady(): Promise<boolean> {
+    if (this.#memory.rebuilding()) {
+      await this.#rebuildSoon();
+      return false;
+    }
     await this.#ready();
     await this.#catchUp();
+    return true;
   }
 
   /**
@@ -753,13 +935,13 @@ export class Vault extends DurableObject<VaultEnv> {
    * profile and its own, only the ones it can see, each with its origin. 1,000 tokens by default,
    * 4,000 at most. A failure answers an empty block, and the conversation goes on without it.
    */
-  async core(name: string, budgetTokens?: number | null): Promise<CoreResult> {
+  async core(name: string, budgetTokens?: number | null): Promise<CoreResult | Rebuilding> {
     const empty: CoreResult = { text: "", tokens: 0, paths: [], omitted: 0 };
     const who = this.#who(name);
     const budget = budgetOf(budgetTokens, CORE_TOKENS, MAX_CORE_TOKENS);
     if (who === null || budget === 0 || this.#backend() === null) return empty;
     try {
-      await this.#memoryReady();
+      if (!(await this.#memoryReady())) return REBUILDING;
       return coreBlock(this.#memory, {
         agentId: who.client.name,
         budgetTokens: budget,
@@ -785,7 +967,7 @@ export class Vault extends DurableObject<VaultEnv> {
       budgetTokens?: number | null | undefined;
       includeArchived?: boolean | null | undefined;
     } = {},
-  ): Promise<RecallResult> {
+  ): Promise<RecallResult | Rebuilding> {
     const empty: RecallResult = { text: "", tokens: 0, paths: [] };
     const who = this.#who(name);
     const budget = budgetOf(options?.budgetTokens, RECALL_TOKENS, MAX_RECALL_TOKENS);
@@ -794,7 +976,7 @@ export class Vault extends DurableObject<VaultEnv> {
       return empty;
     }
     try {
-      await this.#memoryReady();
+      if (!(await this.#memoryReady())) return REBUILDING;
       const hits = retrieve(this.#memory, text, {
         limit: RECALL_LIMIT,
         notExpiredAt: Date.now(),
@@ -827,7 +1009,7 @@ export class Vault extends DurableObject<VaultEnv> {
     );
     const text = typeof query === "string" ? query.slice(0, MAX_QUESTION_CHARS).trim() : "";
     try {
-      await this.#memoryReady();
+      if (!(await this.#memoryReady())) return REBUILDING;
       const hits =
         text === ""
           ? []
@@ -889,7 +1071,7 @@ export class Vault extends DurableObject<VaultEnv> {
     if (this.#backend() === null) return { ok: false, reason: "vault_off" };
     const reader = who.policy;
     try {
-      await this.#memoryReady();
+      if (!(await this.#memoryReady())) return REBUILDING;
       const version = this.#memory.current(path, { reader });
       // A queued removal already took the note out.
       if (version === null || this.#visible(path) === null) return notFound;
@@ -958,7 +1140,7 @@ export class Vault extends DurableObject<VaultEnv> {
     const notFound: WriteNoteResult = { ok: false, reason: "not_found" };
     const path = given(input.path);
     try {
-      await this.#memoryReady();
+      if (!(await this.#memoryReady())) return REBUILDING;
       if (path !== undefined && (typeof path !== "string" || path.length > MAX_PATH_CHARS)) {
         return notFound;
       }
@@ -1176,7 +1358,7 @@ export class Vault extends DurableObject<VaultEnv> {
     if (this.#backend() === null) return { ok: false, reason: "vault_off" };
     const { client, policy } = who;
     try {
-      await this.#memoryReady();
+      if (!(await this.#memoryReady())) return REBUILDING;
       const found = this.#memory.current(path, { reader: policy });
       const text = this.#visible(path);
       if (found === null || text === null) return notFound;
@@ -1228,7 +1410,7 @@ export class Vault extends DurableObject<VaultEnv> {
     if (this.#backend() === null) return { ok: false, reason: "vault_off" };
     const { client, policy } = who;
     try {
-      await this.#memoryReady();
+      if (!(await this.#memoryReady())) return REBUILDING;
       const found = this.#memory.current(path, { reader: policy });
       const text = this.#visible(path);
       if (found === null || text === null) return notFound;
@@ -1268,7 +1450,7 @@ export class Vault extends DurableObject<VaultEnv> {
     if (who === null) return { ok: false, reason: "unauthorized" };
     if (this.#backend() === null) return { ok: false, reason: "vault_off" };
     try {
-      await this.#memoryReady();
+      if (!(await this.#memoryReady())) return REBUILDING;
       const versions = this.#memory
         .pending({ reader: who.policy, limit: PENDING_LIMIT })
         .map((hit) => this.#memory.versionOf(hit.path, hit.commit))

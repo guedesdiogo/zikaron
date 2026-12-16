@@ -5,7 +5,7 @@ import { type Client, type Clients, clientOf, type KeyFetcher, parseClients } fr
 import { handleMcp } from "./mcp.ts";
 import { VAULT_NAME, type VaultEnv } from "./vault.ts";
 
-export { replaceBackendForTesting, Vault } from "./vault.ts";
+export { replaceBackendForTesting, replaceRebuildForTesting, Vault } from "./vault.ts";
 
 /** The GitHub webhook, outside Access, checked by the HMAC of the webhook secret (ADR-0001 §1). */
 const WEBHOOK_PATH = "/webhooks/github";

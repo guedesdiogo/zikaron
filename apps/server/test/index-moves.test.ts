@@ -2,9 +2,11 @@
 // a head that went back; and the two fixes from the PR #10 review.
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { MemoryIndex } from "@zikaron/memory";
 import { FakeVaultBackend } from "@zikaron/vault/fake";
 import { describe, expect, it } from "vitest";
 import { replaceBackendForTesting } from "../src/index.ts";
+import { runAlarm, startIndexOver } from "./access.ts";
 
 const vault = (name: string) => env.VAULT.getByName(name);
 
@@ -67,12 +69,17 @@ describe("the index follows the vault", () => {
     const stub = vault("indice-recomeca");
     await stub.read("README.md");
     await runDurableObjectAlarm(stub);
-    await runInDurableObject(stub, (_instance, state) => {
-      state.storage.sql.exec("UPDATE meta SET value = '0' WHERE key = 'schema_version'");
-    });
+    await startIndexOver(stub);
     backend.push({ "memory/people/carla.md": "# Carla\n" });
     await stub.requestSync("refs/heads/main");
-    await runDurableObjectAlarm(stub);
+    // The steps rebuild the index alone (#103); the sync they held back runs after the last one.
+    const rebuilding = () =>
+      runInDurableObject(stub, (_instance, state) => new MemoryIndex(state.storage).rebuilding());
+    for (let steps = 0; await rebuilding(); steps += 1) {
+      expect(steps).toBeLessThan(10);
+      await runAlarm(stub);
+    }
+    await runAlarm(stub);
     const at = await heads(stub);
     expect(at.index).toBe(await backend.branchHead("main"));
     expect(await currentPaths(stub)).toEqual(["memory/people/ana.md", "memory/people/carla.md"]);

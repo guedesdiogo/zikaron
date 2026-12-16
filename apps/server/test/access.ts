@@ -1,7 +1,8 @@
 // The test Access: an RSA key generated here, the key fetch swapped for the test's, and service
 // token JWTs issued for the synthetic Client IDs in vitest.config.ts. Nothing comes from outside.
-import { runDurableObjectAlarm } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { MemoryIndex } from "@zikaron/memory";
 import { FakeVaultBackend } from "@zikaron/vault/fake";
 import { expect } from "vitest";
 import worker, { replaceBackendForTesting, replaceKeyFetcherForTesting } from "../src/index.ts";
@@ -153,3 +154,27 @@ export async function flush(): Promise<void> {
 
 /** The vault stub the routes use. */
 export const vaultStub = () => env.VAULT.getByName(VAULT_NAME);
+
+/**
+ * The state a deploy of a new index schema leaves (#103): the index stored at schema 5, and a new
+ * `MemoryIndex` over it, which drops the derived tables and sets the rebuild's mark. The index keeps
+ * nothing in memory but its work queue, so the vault's own instance sees the same index.
+ */
+export async function startIndexOver(stub: DurableObjectStub): Promise<void> {
+  await runInDurableObject(stub, (_instance, state) => {
+    state.storage.sql.exec("UPDATE meta SET value = '5' WHERE key = 'schema_version'");
+    new MemoryIndex(state.storage);
+  });
+}
+
+/**
+ * Runs a vault's alarm once. A rebuild's step sets the next one for now, and the runtime may be
+ * firing it, which `setup.ts` moves an hour on: until then there is no alarm to run, so wait.
+ */
+export async function runAlarm(stub: DurableObjectStub): Promise<void> {
+  for (let tries = 0; tries < 100; tries += 1) {
+    if (await runDurableObjectAlarm(stub)) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("no alarm to run");
+}

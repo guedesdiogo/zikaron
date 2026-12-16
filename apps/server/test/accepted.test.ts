@@ -92,13 +92,19 @@ function commitDown(backend: FakeVaultBackend): () => void {
 }
 
 /** Where a client finds a note: each read path, with the version the read by path shows. */
+/** The paths of a core or a recall; these cases never start a rebuild, which answers none. */
+function pathsOf(result: { paths: string[] } | { reason: string }): string[] {
+  expect("reason" in result, JSON.stringify(result)).toBe(false);
+  return "paths" in result ? result.paths : [];
+}
+
 async function seen(stub: Stub, client: ClientName, path: string, query: string) {
   const search = await stub.search(client, query, { k: 10 });
   const pending = await stub.pending(client);
   const read = await stub.readNote(client, path);
   return {
-    core: (await stub.core(client, 4_000)).paths.includes(path),
-    recall: (await stub.recall(client, query, { budgetTokens: 8_000 })).paths.includes(path),
+    core: pathsOf(await stub.core(client, 4_000)).includes(path),
+    recall: pathsOf(await stub.recall(client, query, { budgetTokens: 8_000 })).includes(path),
     search: search.ok && search.notes.some((note) => note.path === path),
     read: read.ok,
     version: read.ok ? read.version : null,
@@ -235,7 +241,7 @@ describe("a note counts at once (case 1)", () => {
       "---\nkind: task\nstatus: open\npinned: true\norigin:\n  client: reader\n  channel: provider\n  source: owner\n---\n\n# Lembrete fixo\n\nSempre à vista.\n";
     expect(await stub.write("reader", [{ path, content: text }], "x")).toEqual({ ok: true });
     for (const client of CLIENTS) {
-      expect((await stub.core(client, 4_000)).paths, client).toContain(path);
+      expect(pathsOf(await stub.core(client, 4_000)), client).toContain(path);
     }
     await expectIndexFollows(stub);
   });

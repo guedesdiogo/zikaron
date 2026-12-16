@@ -183,6 +183,7 @@ const REASONS: Record<string, string> = {
   unauthorized: "Client not authorized.",
   vault_off: "The memory is off.",
   unavailable: "The memory did not answer; try again.",
+  rebuilding: "The memory is being rebuilt; try again in a few minutes.",
 };
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: true };

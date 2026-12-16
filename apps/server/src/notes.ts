@@ -97,8 +97,11 @@ export interface PendingNote {
   source: Source | null;
 }
 
-/** Refusals that don't depend on the note. */
-type Failure = { ok: false; reason: "unauthorized" | "vault_off" | "unavailable" };
+/** Refusals that don't depend on the note; `rebuilding` while the index is rebuilt in steps (#103). */
+type Failure = { ok: false; reason: "unauthorized" | "vault_off" | "unavailable" | "rebuilding" };
+
+/** What the core and the recall answer while the index is rebuilt in steps (#103). */
+export type Rebuilding = { ok: false; reason: "rebuilding" };
 type Invalid = { ok: false; reason: "invalid"; problems: string[] };
 
 export type SearchResult = { ok: true; text: string; notes: NoteHit[] } | Failure | Invalid;
