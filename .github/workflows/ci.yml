@@ -12,8 +12,8 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# The repo is public: every job runs on GitHub runners, with no secrets and no pull_request_target,
-# so a fork's PR never runs on a machine of ours or reads a secret (CLAUDE.md, "Limits").
+# Every job runs on GitHub runners, with no secrets and no pull_request_target, so a PR's code never
+# runs on a machine of ours or reads a secret (CLAUDE.md, "Limits").
 jobs:
   checks:
     name: Lint, typecheck and tests
@@ -63,9 +63,42 @@ jobs:
           tar -xzf "$RUNNER_TEMP/actionlint.tgz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -color
 
+  gitleaks:
+    name: Secrets (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The binary (MIT), not gitleaks-action, which requires a license in organizations.
+      - name: gitleaks
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tgz" "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "${SHA256}  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
+          # The PR: only its commits. Main: the commits of the push; on the first push, the whole
+          # history. --diff-merges=first-parent: without it, git log does not show a merge's diff.
+          if [ "$EVENT" = pull_request ]; then
+            range="$BASE..$HEAD"
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            range="$BEFORE..$GITHUB_SHA"
+          else
+            range="$GITHUB_SHA"
+          fi
+          "$RUNNER_TEMP/gitleaks" git --no-banner --redact --exit-code 1 --log-opts="--diff-merges=first-parent $range" .
+
   dependency-review:
     name: Dependency review
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && !github.event.repository.private
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -133,18 +166,19 @@ jobs:
   ci-passed:
     name: CI passed
     if: always()
-    needs: [checks, catraca, cobertura, workflows, dependency-review]
+    needs: [checks, catraca, cobertura, workflows, gitleaks, dependency-review]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      # Every gate passes; only the dependency review may skip, outside a PR.
+      # Every gate passes; only the dependency review may skip, outside a PR or on a private repo.
       - name: All gates passed
         env:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
+          PRIVATE: ${{ github.event.repository.private }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
-          jq -e --arg event "$EVENT" '
+          jq -e --arg event "$EVENT" --arg private "$PRIVATE" '
             to_entries | all(.value.result == "success" or
-              (.value.result == "skipped" and .key == "dependency-review" and $event != "pull_request"))
+              (.value.result == "skipped" and .key == "dependency-review" and ($event != "pull_request" or $private == "true")))
           ' <<< "$NEEDS" > /dev/null

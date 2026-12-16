@@ -12,7 +12,7 @@
 # Repo variables: PRUMO_DONOS (who requests production, comma-separated) and PRUMO_MENTOR (who
 # gives the «Aceite», default guedesdiogo). In the prod environment, which accepts deploys only
 # from main and the v* tags: the VAULT_REPOSITORY variable and the deploy.yml secrets.
-# The repo is public: the Worker's address is a secret, never a variable.
+# The Worker's address is a secret, never a variable: the log shows the variables unmasked.
 
 # producao.sh reads the tag in production from the name of the last green run, so the «Produção»
 # prefix stays as it is. A pre-release run skips every job, so it carries another name and never
