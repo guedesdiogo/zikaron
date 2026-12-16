@@ -34,7 +34,7 @@ Two facts of the code stand in the way:
 
 - **The screens live under `/app`,** in the same Worker. The first ones show what waits, what went in unconfirmed and what failed, and set the level.
 - **One function says who the person is.** It accepts only the owner's sign-in: through Access at first, and through Zikaron's own sign-in when ADR-0008 arrives. An agent's credential never counts as the person, and the person's never works on `/v1` or `/mcp`.
-- **No route or tool of an agent** writes a record of confirmation (§5), answers a note that waits or changes a setting. The owner's word through an agent with `ownerClaims` (§3) is the only way for a note to go in confirmed without the screens. The owner's methods are a separate type, which the agents' routes don't receive, and a test goes through every route and tool with every kind of agent.
+- **No route or tool of an agent** writes a record of confirmation (§5), answers a note that waits or changes a setting. The owner's word through an agent with `ownerClaims` (§3) is the only way for a note to go in confirmed through an agent's route. The owner's methods are a separate type, which the agents' routes don't receive, and a test goes through every route and tool with every kind of agent.
 - **What the owner decides counts at once** for the agents, without waiting for the commit. When a note starts to count is the decision of [#84](https://github.com/guedesdiogo/zikaron/issues/84), and this ADR depends on it.
 
 ### 2. The checks come first, and the level decides the rest
@@ -59,7 +59,7 @@ Every write through the API, the tools or the server's own routines goes through
 
 ### 3. Going in is not counting as the owner's word
 
-Only the owner confirms a note: on a screen or, from level 2 on, by their own word through an agent with `ownerClaims`, unless it is written over a tainted note.
+Only the owner confirms a note: on a screen or, from level 2 on, by their own word through an agent with `ownerClaims`, unless it is written over a tainted note. An edit outside Zikaron counts as theirs too (§7).
 
 | | Waiting | Unconfirmed | Confirmed |
 |---|---|---|---|
@@ -71,12 +71,12 @@ Only the owner confirms a note: on a screen or, from level 2 on, by their own wo
 
 - **The taint wins over authorship.** The waiting list of a `privileged` agent shows only that its tainted note exists. The agent can withdraw that note, and can't replace it.
 - **The format doesn't change.** An unconfirmed note is the pending note of ADR-0001.
-- **The state comes from the trust, and not only from the line.** A note without the `review` line that doesn't count as the owner's is unconfirmed, and the screen lists it. An example is one written as the owner's word by an agent whose `ownerClaims` was turned off later.
+- **The state comes from the trust, and not only from the line.** A note without the `review` line that doesn't count as the owner's is unconfirmed, and the screen lists it. An example is one written as the owner's word by an agent whose `ownerClaims` was turned off later. Without the line, it would count as the owner's if the Durable Object were lost, as today.
 
 ### 4. A note waits on the server, outside the vault
 
 - **The waiting list is in the vault's Durable Object,** outside git and outside the index. The agent is told that its note waits, and can replace or withdraw it. What replaces a tainted note that waits is tainted too.
-- **The "yes" is for the version on the screen.** Nothing goes in if the agent replaced the waiting text, if the note it changes was changed, or if another note took its place in the vault. The owner may edit before confirming. Several notes can be confirmed together, but never a tainted one or one that the list didn't show whole.
+- **The "yes" is for the version on the screen.** Nothing goes in if the agent replaced the text, waiting or already in the vault, if the note it changes was changed, or if another note took its place in the vault. The owner may edit before confirming. Several notes can be confirmed together, but never a tainted one or one that the list didn't show whole.
 - **The "no" takes the note off the list.** The owner can bring it back for 30 days, or delete the text at once. After 30 days it is deleted.
 - **Later, a refused fact that comes back waits apart,** at any level, and counts for the two limits. The server keeps a fingerprint of the refused text for one year, made with a key that never leaves the Durable Object. The agent is told only that the note waits.
 - **No note leaves the list by age.** The one exception is a session summary that nobody answered in 90 days (ADR-0009 §5).
