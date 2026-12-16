@@ -4,6 +4,7 @@
 - Date: 2026-10-24
 - Issue: [#9](https://github.com/guedesdiogo/zikaron/issues/9)
 - Amends: [ADR-0001](0001-identidade-e-confianca.md) §4
+- Amended by: [ADR-0005](0005-owners-interface-and-levels.md), the owner's word through an agent waits at level 1, and an agent removes only its own notes, as the stories of [#49](https://github.com/guedesdiogo/zikaron/issues/49) arrive
 - Follows from Diogo's decisions already approved in [#1](https://github.com/guedesdiogo/zikaron/issues/1): Q6 ("correct" creates a new version, and the old one stays in the history) and Q24 (the `ownerClaims` of the agent that reads outside content, «Sim, já vale», "Yes, it applies now")
 
 ## Context

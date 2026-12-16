@@ -1,10 +1,10 @@
 # ADR-0005: The owner approves on Zikaron's own screens, and chooses how much goes in without them
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-16
 - Issue: [#86](https://github.com/guedesdiogo/zikaron/issues/86), of the epic [#49](https://github.com/guedesdiogo/zikaron/issues/49)
 - Amends: [ADR-0001](0001-identidade-e-confianca.md) §1 to §5 and §7, as [ADR-0003](0003-corrija-pela-palavra-do-dono.md), [ADR-0006](0006-the-yes-and-the-clients-own-notes.md), [ADR-0008](0008-sign-in-and-tenants.md) and [ADR-0009](0009-models-capture-and-generated-notes.md) left them; ADR-0003; and ADR-0006 §2. "What changes in the earlier decisions" has the list
-- Follows from the plan of #49, approved by Diogo in the conversation of 2026-12-16 («Sim, aprovo», "Yes, I approve")
+- Accepted by Diogo in the conversation of 2026-12-16 («Aceito o ADR-0005», "I accept ADR-0005"), after he approved the plan of #49
 
 The number 0004 belongs to [#47](https://github.com/guedesdiogo/zikaron/issues/47), which records that Zikaron does not vouch for what it did not write.
 
@@ -107,7 +107,7 @@ It goes through no check and no level, and counts as the owner's word, as today,
 | §3 | Two cases count as the owner's | A third: there is a record that the owner confirmed it |
 | §4 | A conclusion goes in as pending, and the "yes" is an edit in the vault. An agent removes any pending note. `pinned` only comes from the vault | The level decides, and the "yes" is on the screen. An agent removes only its own notes. `pinned` comes from the owner, on the screen or in the vault |
 | §5 | Only a commit of the owner's removes the taint | The "yes" on the screen removes it too, one note at a time. A `privileged` agent learns that its own tainted note waits, and not what it says |
-| §7 | The ADR names the agents and what each one is | The configuration says it, for any owner's agents |
+| §7 | The ADR lists the first agents and what each one is, one of them with `ownerClaims` | The configuration says it, for any owner's agents. `ownerClaims` starts off for a new one |
 | ADR-0003 | The owner's word through an agent goes in at once | It waits at level 1. Over a tainted note, it waits at levels 1 to 3, and goes in unconfirmed at level 4 |
 | ADR-0003 | No write replaces a core note or an archived one | It still holds for every agent. The owner does it on the screen |
 | ADR-0006 §2 | Each agent changes only its own notes, and removes the pending ones of others | It removes only its own too |
