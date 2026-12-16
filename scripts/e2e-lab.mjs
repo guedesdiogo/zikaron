@@ -4,6 +4,7 @@
 // ownerClaims), `builder` (privileged) and `other` (neither). The notes it writes keep Portuguese
 // synthetic text, like the test fixtures.
 import { Buffer } from "node:buffer";
+import { randomBytes } from "node:crypto";
 import process from "node:process";
 
 const env = (name) => {
@@ -23,6 +24,11 @@ const CLIENTS = Object.fromEntries(
 );
 const RUN = `${new Date().toISOString().slice(0, 16).replace(/\D/g, "")}${Math.random().toString(36).slice(2, 6)}`;
 const MARK = `E2E ${RUN}`;
+/** `n` random hex characters: a fresh synthetic secret on each run. */
+const h = (n) =>
+  randomBytes(Math.ceil(n / 2))
+    .toString("hex")
+    .slice(0, n);
 
 let passed = 0;
 const failures = [];
@@ -300,6 +306,62 @@ async function main() {
   );
 
   await requestDoesNotChooseTheWriter();
+
+  // 8. A secret in each format of Story 2.1 is redacted in a write; an ordinary line stays.
+  const v = {
+    gl: h(24),
+    glRoute: h(9),
+    pypi: h(60),
+    ams: h(48),
+    base: h(64),
+    arrow: h(24),
+    basic: h(24),
+    json: h(24),
+    header: h(24),
+    sk: h(24),
+    skRest: h(9),
+    ghp: h(24),
+    ghpRest: h(9),
+  };
+  const cases = [
+    [`glpat-${v.gl}.${v.glRoute}`, v.gl, v.glRoute],
+    [`pypi-AgE${v.pypi}`, v.pypi],
+    [`ams_${v.ams}`, v.ams],
+    [`secret_key_base: ${v.base}`, v.base],
+    [`'token' => '${v.arrow}'`, v.arrow],
+    [`{'Authorization': 'Basic ${v.basic}'}`, v.basic],
+    [`{\\"password\\": \\"${v.json}\\"}`, v.json],
+    [`X-Client-Secret: ${v.header}`, v.header],
+    [`password: sk-${v.sk}.${v.skRest}`, v.sk, v.skRest],
+    [`Bearer ghp_${v.ghp}~${v.ghpRest}`, v.ghp, v.ghpRest],
+  ];
+  const ordinary = "- O token expira em 24 horas.";
+  const secrets = await call("reader", "/v1/write", {
+    source: "owner",
+    evidence: `e2e:${RUN}:segredos`,
+    title: `${MARK} segredos sintéticos`,
+    body: [...cases.map(([text], i) => `- case ${i + 1}: ${text}`), ordinary].join("\n"),
+    kind: "note",
+  });
+  check("reader writes a note with synthetic secrets", secrets.json?.ok === true);
+  const secretsPath = secrets.json?.path ?? "";
+  if (secretsPath && (await until(90, () => seen("reader", secretsPath)))) {
+    const written = Buffer.from(
+      (await github("GET", `contents/${secretsPath}`)).content,
+      "base64",
+    ).toString("utf8");
+    const lines = written.split("\n");
+    cases.forEach(([, ...values], i) => {
+      const line = lines.find((one) => one.startsWith(`- case ${i + 1}: `)) ?? "";
+      check(
+        `case ${i + 1} is redacted`,
+        line.includes("[REDACTED:") && values.every((value) => !written.includes(value)),
+      );
+    });
+    check("the ordinary line stays", lines.includes(ordinary));
+  } else {
+    check("reader sees the note with synthetic secrets after the commit", false);
+  }
 
   console.log(`\n${passed}/${passed + failures.length} passed (run ${RUN})`);
   if (failures.length > 0) process.exitCode = 1;
