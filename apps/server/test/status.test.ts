@@ -13,6 +13,7 @@ import {
   type ClientName,
   runAlarm,
   startIndexOver,
+  tool,
   useAccess,
   v1,
   vaultStub,
@@ -125,7 +126,7 @@ async function roundsUntil(test: () => Promise<boolean>, max = 15): Promise<void
   expect(await test()).toBe(true);
 }
 
-const ZERO_LOST = { ownerWon: 0, refused: 0, lastAt: null };
+const ZERO_LOST = { ownerWon: 0, refused: 0, recovery: 0, lastAt: null };
 
 describe("the status (#115)", () => {
   it("1. answers a fresh vault with nothing waiting", async () => {
@@ -408,6 +409,26 @@ describe("the status (#115)", () => {
     for (const client of ["reader", "builder"] as const) {
       expect((await status(client)).lost, client).toEqual(ZERO_LOST);
     }
+  });
+
+  it("15. counts a write a recovery of the database set aside, and names it (#98)", async () => {
+    await started();
+    const at = Date.now() - DAY;
+    await sql(
+      `INSERT INTO conflicts (client, path, content, reason, at, untainted) VALUES
+         ('other', 'memory/notes/na-janela.md', NULL, 'recovery', ?, 1)`,
+      at,
+    );
+    expect((await status("other")).lost).toEqual({
+      ownerWon: 0,
+      refused: 0,
+      recovery: 1,
+      lastAt: new Date(at).toISOString(),
+    });
+    const line = (await tool("other", "memory_status", {})).text.split("\n").at(-1);
+    expect(line).toMatch(
+      /^Your writes that did not reach the vault: 1 \(the owner's edit won: 0; GitHub refused: 0; a recovery of the database set it aside: 1\)/,
+    );
   });
 
   it("14. logs nothing", async () => {

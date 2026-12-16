@@ -6,8 +6,10 @@ import {
   clearKeyCache,
   clientOf,
   type KeyFetcher,
+  operatorOf,
   parseClients,
   readerPolicy,
+  verifiedEmail,
   verifyAccessJwt,
 } from "../src/identity.ts";
 
@@ -292,5 +294,73 @@ describe("clientOf", () => {
         },
       ),
     ).toBeNull();
+  });
+});
+
+describe("operatorOf (#98, case 3)", () => {
+  const OPERATOR_APP: AccessApp = { teamDomain: APP.teamDomain, aud: "aud-operador" };
+  const OPERATOR = "operadora@exemplo.test";
+  /** A person's login for the operator's application: an `email`, and no `common_name`. */
+  const person = (claims: Record<string, unknown> = {}) =>
+    token({ aud: [OPERATOR_APP.aud], common_name: undefined, email: OPERATOR, ...claims });
+  const request = (headers: Record<string, string>) =>
+    new Request("https://zikaron.test/operator/recovery", { method: "POST", headers });
+  const assertion = (jwt: string) => request({ "Cf-Access-Jwt-Assertion": jwt });
+
+  it("admits the operator's login, in another letter case", async () => {
+    const fetcher = await fetcherFor([signing, "k1"]);
+    const jwt = await person({ email: "Operadora@Exemplo.TEST" });
+    const options = { now: NOW, fetcher };
+    expect(
+      await operatorOf(assertion(jwt), OPERATOR_APP, ` ${OPERATOR.toUpperCase()} `, options),
+    ).toBe(true);
+    expect(await verifiedEmail(assertion(jwt), OPERATOR_APP, options)).toBe(OPERATOR);
+  });
+
+  it.each<[string, () => Promise<Request>, AccessApp?]>([
+    [
+      "another issuer",
+      async () => assertion(await person({ iss: "https://outro-time.cloudflareaccess.com" })),
+    ],
+    ["the clients' audience", async () => assertion(await person({ aud: [APP.aud] }))],
+    ["an expired login", async () => assertion(await person({ exp: SECONDS - 120 }))],
+    ["a service token", async () => assertion(await token({ aud: [OPERATOR_APP.aud] }))],
+    ["a common_name next to the email", async () => assertion(await person({ common_name: "x" }))],
+    ["an empty common_name", async () => assertion(await person({ common_name: "" }))],
+    ["another person", async () => assertion(await person({ email: "outra@exemplo.test" }))],
+    ["an empty email", async () => assertion(await person({ email: "" }))],
+    ["no email", async () => assertion(await person({ email: undefined }))],
+    [
+      "the login in a cookie, without the header",
+      async () => request({ Cookie: `CF_Authorization=${await person()}` }),
+    ],
+    [
+      "an empty team domain",
+      async () => assertion(await person()),
+      { ...OPERATOR_APP, teamDomain: "" },
+    ],
+    ["an empty audience", async () => assertion(await person()), { ...OPERATOR_APP, aud: "" }],
+  ])("refuses %s", async (_label, make, app = OPERATOR_APP) => {
+    const fetcher = await fetcherFor([signing, "k1"]);
+    expect(await operatorOf(await make(), app, OPERATOR, { now: NOW, fetcher })).toBe(false);
+  });
+
+  it("admits nobody with an empty operator, and reads no key for it", async () => {
+    const fetcher = await fetcherFor([signing, "k1"]);
+    const jwt = await person({ email: "" });
+    for (const operator of ["", "   "]) {
+      expect(await operatorOf(assertion(jwt), OPERATOR_APP, operator, { now: NOW, fetcher })).toBe(
+        false,
+      );
+    }
+    expect(fetches).toBe(0);
+  });
+
+  it("keeps a service token the client it was", async () => {
+    const fetcher = await fetcherFor([signing, "k1"]);
+    expect(await verifyAccessJwt(await token(), APP, { now: NOW, fetcher })).toBe(
+      "id-do-reader.access",
+    );
+    expect(await verifiedEmail(assertion(await token()), APP, { now: NOW, fetcher })).toBeNull();
   });
 });

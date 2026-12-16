@@ -3,6 +3,7 @@ export {
   type CommitRequest,
   type FileChange,
   isVaultText,
+  MARKER_PATH,
   type VaultBackend,
   type VaultDiff,
   type VaultFile,

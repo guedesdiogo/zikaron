@@ -1,14 +1,16 @@
 // Runs before every test file (vitest.config.ts `setupFiles`), so each one, a new one too, sets up
 // its vaults and cleans up after its tests the same way.
 import { reset } from "cloudflare:test";
-import { afterEach } from "vitest";
+import { afterEach, beforeEach } from "vitest";
 import { clearKeyCache } from "../src/identity.ts";
 import {
   replaceBackendForTesting,
   replaceKeyFetcherForTesting,
   replaceRebuildForTesting,
+  replaceRecoveryForTesting,
   Vault,
 } from "../src/index.ts";
+import { resetDoor, testDoor } from "./recovery-door.ts";
 
 // Tests run a vault's alarm by hand, with `runDurableObjectAlarm`. The runtime also fires it by the
 // clock, a second or five after it's set, and would overtake a test that stalls that long.
@@ -25,8 +27,15 @@ vault.alarm = async function (this: Vault, ...info: unknown[]) {
   await ctx.storage.setAlarm(Date.now() + 60 * 60_000);
 };
 
+// Every first sync reads a bookmark (#98), and Cloudflare's point-in-time recovery doesn't run here.
+beforeEach(() => {
+  resetDoor();
+  replaceRecoveryForTesting(testDoor);
+});
+
 afterEach(async () => {
   replaceBackendForTesting(undefined);
+  replaceRecoveryForTesting(undefined);
   // A lowered step limit, or a pending failure, would leak into the next test (#103).
   replaceRebuildForTesting(undefined);
   // Access keys are cached by team domain: each file generates its own.

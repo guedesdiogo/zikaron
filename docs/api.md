@@ -9,6 +9,8 @@ Only these stay outside Access:
 - `POST /webhooks/github`, checked by the HMAC of the webhook secret, which only asks for a sync;
 - `GET /health`, which answers `{"status":"ok","environment":"<environment>","commit":"<sha>"}` and nothing more, without reading the configuration or the vault: it is the deploy check ([lab.md](lab.md), [production.md](production.md)).
 
+`/operator/` is not for clients. It sits behind an Access application of its own, for the operator's login, and answers 404 to any client's credential ([ADR-0011](adr/0011-taking-the-database-back.md), [production.md](production.md#taking-the-vaults-database-back)).
+
 The channel is a ceiling, not a proof: the same credential reaches both doors. Each client's configuration says what counts.
 
 ## Authentication
@@ -372,7 +374,7 @@ What waits for the owner, and whether the memory works, for the asking client (#
   "pending": 2,
   "held": 0,
   "queued": 1,
-  "lost": { "ownerWon": 1, "refused": 0, "lastAt": "2026-12-15T21:44:05.930Z" }
+  "lost": { "ownerWon": 1, "refused": 0, "recovery": 0, "lastAt": "2026-12-15T21:44:05.930Z" }
 }
 ```
 
@@ -385,7 +387,7 @@ What waits for the owner, and whether the memory works, for the asking client (#
 - **`pending`:** the notes the index marks pending that the client sees, with no cap. It is not Epic 5's future waiting list.
 - **`held`:** the client's own notes held by a conflict: a file the owner pushed with conflict markers.
 - **`queued`:** the client's own writes still waiting for GitHub, the held ones left out.
-- **`lost`:** the client's own writes that did not reach the vault, by reason (`ownerWon`: the owner's edit to the same note won; `refused`: GitHub refused the write), with the newest one's time. Every one counts, however old. A `privileged` client counts only the ones whose text wasn't tainted for it, so it learns nothing of a tainted note; the server's own count for no client.
+- **`lost`:** the client's own writes that did not reach the vault, by reason (`ownerWon`: the owner's edit to the same note won; `refused`: GitHub refused the write; `recovery`: a recovery of the server's database set it aside), with the newest one's time. Every one counts, however old. A `privileged` client counts only the ones whose text wasn't tainted for it, so it learns nothing of a tainted note; the server's own count for no client.
 - `pending`, `held` and `queued` are `null` unless `index` is `ready`: no count comes from an index that isn't at the head.
 - Each count reads under the client's own policy: a client never learns of a note it can't see.
 

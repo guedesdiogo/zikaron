@@ -39,6 +39,11 @@ on:
         required: false
       ACCESS_AUD:
         required: false
+      # The operator's Access application and login (#98). Without them, /operator/ answers 404.
+      ACCESS_OPERATOR_AUD:
+        required: false
+      ZIKARON_OPERATOR:
+        required: false
       ZIKARON_CLIENTS:
         required: false
       # The environment's Worker address, exactly as wrangler prints it.
@@ -133,10 +138,12 @@ jobs:
           VAULT_REPOSITORY: ${{ vars.VAULT_REPOSITORY }}
           ACCESS_TEAM_DOMAIN: ${{ secrets.ACCESS_TEAM_DOMAIN }}
           ACCESS_AUD: ${{ secrets.ACCESS_AUD }}
+          ACCESS_OPERATOR_AUD: ${{ secrets.ACCESS_OPERATOR_AUD }}
+          ZIKARON_OPERATOR: ${{ secrets.ZIKARON_OPERATOR }}
           ZIKARON_CLIENTS: ${{ secrets.ZIKARON_CLIENTS }}
         run: |
           args=(--var "ZIKARON_ENV:$DEPLOY_ENV" --var "ZIKARON_COMMIT:$DEPLOY_SHA")
-          for name in GITHUB_APP_ID GITHUB_INSTALLATION_ID VAULT_REPOSITORY ACCESS_TEAM_DOMAIN ACCESS_AUD ZIKARON_CLIENTS; do
+          for name in GITHUB_APP_ID GITHUB_INSTALLATION_ID VAULT_REPOSITORY ACCESS_TEAM_DOMAIN ACCESS_AUD ACCESS_OPERATOR_AUD ZIKARON_OPERATOR ZIKARON_CLIENTS; do
             if [ -n "${!name}" ]; then args+=(--var "$name:${!name}"); fi
           done
           # On an authentication error, wrangler prints the email and the accounts the token sees,

@@ -36,6 +36,7 @@ import {
   type FileChange,
   GitHubVaultBackend,
   gitBlobSha,
+  MARKER_PATH,
   type VaultBackend,
   type VaultFile,
 } from "@zikaron/vault";
@@ -84,6 +85,15 @@ import {
   writeClaim,
 } from "./notes.ts";
 import { isClientName, isWritable } from "./paths.ts";
+import {
+  GateClosed,
+  markerText,
+  type RecoverResult,
+  type RecoverTarget,
+  type RecoveryReport,
+  recoveryDoor,
+  type SyncNowResult,
+} from "./recovery.ts";
 import { memoryReport, type ReportFindings } from "./report.ts";
 import { decideWrite, mayForget, type Previous, type WriteClaim } from "./rules.ts";
 
@@ -184,6 +194,17 @@ const TASK_KINDS: readonly string[] = ["task", "delegation"];
 const ARCHIVE_SUMMARY = "Archive closed tasks";
 const REPORT_SUMMARY = "Update the memory report";
 
+/** The columns of `conflicts`, which `SCHEMA` and `migrateConflicts` both create (#98). */
+const CONFLICTS_COLUMNS = `(
+  id INTEGER PRIMARY KEY,
+  client TEXT NOT NULL,
+  path TEXT NOT NULL,
+  content TEXT,
+  reason TEXT NOT NULL CHECK (reason IN ('owner_won', 'refused', 'recovery')),
+  at INTEGER NOT NULL,
+  untainted INTEGER
+)`;
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS files (
@@ -199,15 +220,7 @@ CREATE TABLE IF NOT EXISTS queue (
   summary TEXT NOT NULL,
   queued_at INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS conflicts (
-  id INTEGER PRIMARY KEY,
-  client TEXT NOT NULL,
-  path TEXT NOT NULL,
-  content TEXT,
-  reason TEXT NOT NULL CHECK (reason IN ('owner_won', 'refused')),
-  at INTEGER NOT NULL,
-  untainted INTEGER
-);
+CREATE TABLE IF NOT EXISTS conflicts ${CONFLICTS_COLUMNS};
 CREATE TABLE IF NOT EXISTS held (
   path TEXT PRIMARY KEY NOT NULL,
   content TEXT NOT NULL,
@@ -254,6 +267,33 @@ export function addUntainted(sql: SqlStorage): void {
   sql.exec(
     "CREATE INDEX IF NOT EXISTS conflicts_listing ON conflicts (client, reason, untainted, at, path)",
   );
+}
+
+/**
+ * A vault from before #98 has a `conflicts` whose `CHECK` lacks the reason `recovery`. SQLite changes
+ * a `CHECK` only by rebuilding the table: the rows go into a new table with the columns the two
+ * share, and it takes the old one's name. Run it before `addUntainted`, which makes the index
+ * again. Safe to run twice; the caller holds the transaction.
+ */
+export function migrateConflicts(sql: SqlStorage): void {
+  const table = sql
+    .exec<{ sql: string }>(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'conflicts'",
+    )
+    .toArray()[0];
+  if (table === undefined || table.sql.includes("'recovery'")) return;
+  sql.exec(`CREATE TABLE conflicts_new ${CONFLICTS_COLUMNS}`);
+  const columns = sql
+    .exec<{ name: string }>(
+      `SELECT name FROM pragma_table_info('conflicts')
+        WHERE name IN (SELECT name FROM pragma_table_info('conflicts_new'))`,
+    )
+    .toArray()
+    .map((row) => row.name)
+    .join(", ");
+  sql.exec(`INSERT INTO conflicts_new (${columns}) SELECT ${columns} FROM conflicts`);
+  sql.exec("DROP TABLE conflicts");
+  sql.exec("ALTER TABLE conflicts_new RENAME TO conflicts");
 }
 
 /** The codes of `state.last_error` (#115): which catch saw the last error, never what it said. */
@@ -337,10 +377,14 @@ export class Vault extends DurableObject<VaultEnv> {
   #cachedBackend: VaultBackend | null | undefined;
   /** Memory's index, derived from the files: it follows every move of `head`. */
   readonly #memory: MemoryIndex;
+  /** Recoveries in progress, and one armed for the restart, which clears both (#98). */
+  #calls = 0;
+  #armed = false;
 
   constructor(ctx: DurableObjectState, env: VaultEnv) {
     super(ctx, env);
     ctx.storage.sql.exec(SCHEMA);
+    ctx.storage.transactionSync(() => migrateConflicts(ctx.storage.sql));
     addUntainted(ctx.storage.sql);
     this.#memory = new MemoryIndex(ctx.storage);
   }
@@ -449,10 +493,15 @@ export class Vault extends DurableObject<VaultEnv> {
    */
   async #catchUp(): Promise<void> {
     // A rebuild in steps owns the index until its last step (#103): here it would be one transaction.
-    if (this.#memory.rebuilding()) return;
+    if (this.#memory.rebuilding() || this.#gateClosed()) return;
     const head = this.#get("head");
     if (head === null || this.#indexedAt(head)) return;
     this.ctx.storage.transactionSync(() => this.#indexStep(null, head, null));
+  }
+
+  /** While a recovery runs or waits for the restart, nothing new may reach the queue (#98). */
+  #gateClosed(): boolean {
+    return this.#calls > 0 || this.#armed;
   }
 
   #backend(): VaultBackend | null {
@@ -555,6 +604,7 @@ export class Vault extends DurableObject<VaultEnv> {
     expected?: ReadonlyMap<string, string | null>,
   ): Promise<WriteResult> {
     if (this.#backend() === null) return { ok: false, reason: "vault_off" };
+    if (this.#gateClosed()) return { ok: false, reason: "unavailable" };
     // A write to a never-synced vault needs the base: without it, the merge with what is already in
     // the vault takes the vault's version whole and sets the write aside.
     await this.#ready();
@@ -585,7 +635,9 @@ export class Vault extends DurableObject<VaultEnv> {
         this.#accept(client, changes, line, now, expected),
       );
     } catch (error) {
-      console.error("Vault: a write couldn't be accepted", errorName(error));
+      if (!(error instanceof GateClosed)) {
+        console.error("Vault: a write couldn't be accepted", errorName(error));
+      }
       return { ok: false, reason: "unavailable" };
     }
     if (!accepted) return { ok: false, reason: "changed" };
@@ -606,6 +658,8 @@ export class Vault extends DurableObject<VaultEnv> {
     now: number,
     expected?: ReadonlyMap<string, string | null>,
   ): boolean {
+    // The caller's transaction rolls back, with whatever else it wrote.
+    if (this.#gateClosed()) throw new GateClosed();
     for (const [path, text] of expected ?? []) {
       if (this.#visible(path) !== text) return false;
     }
@@ -627,6 +681,175 @@ export class Vault extends DurableObject<VaultEnv> {
       changes.map((change) => change.path),
     );
     return true;
+  }
+
+  /**
+   * Takes the database back to a moment or a bookmark at the object's next start (#98): it syncs,
+   * checks the floor, writes the marker that tells the restored database it is behind, checks the
+   * floor again, and arms the restore. The gate closes before the first `await`, and opens again
+   * unless the restore is armed.
+   */
+  async recover(target: RecoverTarget): Promise<RecoverResult> {
+    this.#calls += 1;
+    try {
+      const result = await this.#serialize(() => this.#recover(target));
+      if (result.ok) {
+        console.warn("Vault: recovery set", {
+          target: "to" in target ? "moment" : "bookmark",
+          ...("to" in target ? { minutesBack: Math.round((Date.now() - target.to) / 60_000) } : {}),
+          left: result.left,
+        });
+      } else {
+        console.warn("Vault: recovery refused", {
+          reason: result.reason,
+          ...(result.cause === undefined ? {} : { cause: result.cause }),
+        });
+      }
+      return result;
+    } finally {
+      this.#calls -= 1;
+    }
+  }
+
+  async #recover(target: RecoverTarget): Promise<RecoverResult> {
+    const backend = this.#backend();
+    if (backend === null) return { ok: false, reason: "vault_off" };
+    if (this.#armed) return { ok: false, reason: "recovery_armed" };
+    // A rebuild in steps holds the working copy still until its last step (#103).
+    if (this.#memory.rebuilding()) {
+      await this.#rebuildSoon();
+      return { ok: false, reason: "unavailable" };
+    }
+    // No flush: the queue may be the damage, and git, which the undo doesn't reach, would keep it.
+    try {
+      await this.#sync();
+    } catch {
+      return { ok: false, reason: "unavailable" };
+    }
+    const door = recoveryDoor(this.ctx);
+    let bookmark: string;
+    if ("to" in target) {
+      try {
+        bookmark = await door.bookmarkForTime(target.to);
+      } catch {
+        return { ok: false, reason: "invalid_moment" };
+      }
+    } else bookmark = target.bookmark;
+    const floor = this.#belowFloor(bookmark);
+    if (floor !== null) return floor;
+    const recovery = await this.#writeMarker(backend);
+    if (recovery === null) return { ok: false, reason: "unavailable" };
+    // The marker's retry may have synced a rewritten history.
+    const again = this.#belowFloor(bookmark);
+    if (again !== null) return again;
+    const left = this.#exec<{ n: number }>("SELECT count(*) AS n FROM queue")[0]?.n ?? 0;
+    let undo: string;
+    try {
+      undo = await door.restoreOnNextStart(bookmark);
+    } catch {
+      return { ok: false, reason: "restore_refused" };
+    }
+    this.#armed = true;
+    return { ok: true, recovery, undo, left };
+  }
+
+  /** The refusal of a bookmark at or before the floor, or of any while the floor is pending. */
+  #belowFloor(bookmark: string): RecoverResult | null {
+    const floor = this.#get("erased_at");
+    if (this.#get("erasing") !== null || floor === null) {
+      return { ok: false, reason: "erased_after", after: null, cause: "pending" };
+    }
+    if (bookmark > floor) return null;
+    const at = new Date(Number(this.#get("erased_time") ?? "0")).toISOString();
+    return {
+      ok: false,
+      reason: "erased_after",
+      after: at.replace(/\.\d{3}Z$/, "Z"),
+      cause: (this.#get("erased_cause") ?? "erasure") as "erasure" | "first_sync",
+    };
+  }
+
+  /**
+   * Commits a new marker on the synced head, and records it as `#flush` records its commits; the
+   * marker isn't vault text, so the files don't change. On `stale` it syncs and tries once more.
+   * Its blob SHA, or null on failure.
+   */
+  async #writeMarker(backend: VaultBackend): Promise<string | null> {
+    const text = markerText();
+    const recovery = await gitBlobSha(text);
+    // Stored before each commit, so one that lands with its answer lost is already known. One that
+    // surely didn't land gives the known marker back, or a snapshot that still has the older one
+    // would find the database behind. One whose answer was lost may have landed or not: the known
+    // marker comes back, and the new one is kept as unsure, which a sync adopts without a repair.
+    const known = this.#get("recovery_marker");
+    const notLanded = () => {
+      if (known === null) this.#exec("DELETE FROM state WHERE key = 'recovery_marker'");
+      else this.#set("recovery_marker", known);
+    };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      this.#set("recovery_marker", recovery);
+      const previousHead = this.#get("head");
+      let outcome: Awaited<ReturnType<VaultBackend["commit"]>>;
+      try {
+        outcome = await backend.commit({
+          branch: await this.#branch(backend),
+          expectedHead: previousHead ?? "",
+          headline: "Zikaron: the database went back",
+          body: `Zikaron-Client: ${SERVER_CLIENT}`,
+          writes: [{ path: MARKER_PATH, content: text }],
+          deletions: [],
+        });
+      } catch {
+        this.ctx.storage.transactionSync(() => {
+          notLanded();
+          this.#set("recovery_unsure", recovery);
+        });
+        return null;
+      }
+      if (outcome.kind === "committed") {
+        const commit = outcome.commit;
+        this.ctx.storage.transactionSync(() => {
+          this.#exec("DELETE FROM state WHERE key = 'recovery_unsure'");
+          this.#set("head", commit);
+          if (this.#indexedAt(previousHead)) this.#set("index_head", commit);
+        });
+        return recovery;
+      }
+      notLanded();
+      if (outcome.kind === "refused") return null;
+      try {
+        await this.#sync();
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  /** Ends the object when a restore is armed, so its next start restores. The call fails by design. */
+  async restartIfArmed(): Promise<void> {
+    if (this.#armed) recoveryDoor(this.ctx).restart();
+  }
+
+  /** Sets the alarm for now: the restarted object syncs at once. */
+  async wake(): Promise<void> {
+    await this.ctx.storage.setAlarm(Date.now());
+  }
+
+  /** Syncs now, and answers the last recovery's counts (#98). */
+  async syncNow(): Promise<SyncNowResult> {
+    // The rebuild's last step syncs, as the alarm does (#103).
+    if (this.#memory.rebuilding()) {
+      await this.#rebuildSoon();
+      return { ok: false, reason: "unavailable" };
+    }
+    try {
+      await this.#serialize(() => this.#sync());
+    } catch {
+      return { ok: false, reason: "unavailable" };
+    }
+    const report = this.#get("recovery_report");
+    return { ok: true, report: report === null ? null : (JSON.parse(report) as RecoveryReport) };
   }
 
   /** The webhook's call: a push reached `ref`. The alarm syncs a moment later, once per burst. */
@@ -698,6 +921,7 @@ export class Vault extends DurableObject<VaultEnv> {
    */
   async forget(paths: unknown): Promise<ForgetResult> {
     if (this.#backend() === null) return { ok: false, reason: "vault_off" };
+    if (this.#gateClosed()) return { ok: false, reason: "unavailable" };
     const valid =
       Array.isArray(paths) &&
       paths.length > 0 &&
@@ -754,6 +978,8 @@ export class Vault extends DurableObject<VaultEnv> {
             this.#exec(`DELETE FROM ${table} WHERE path = ?`, LIFECYCLE_REPORT_PATH);
           }
           this.#set("lifecycle_after", "0");
+          // No recovery may bring back what this erases (#98).
+          this.#set("erasing", "erasure");
           // The index starts over from what the clients see, which drops every old version, in the
           // same transaction: a catch-up never drops one, so the erasure is whole only with it.
           const head = this.#get("head") ?? "";
@@ -773,6 +999,7 @@ export class Vault extends DurableObject<VaultEnv> {
         console.error("Vault: forgetting couldn't rebuild the index", errorName(error));
         return { ok: false, reason: "unavailable" };
       }
+      await this.#recordFloor();
       const stillInVault = this.#exec<{ path: string }>(
         `SELECT path FROM files WHERE ${matches("files")} ORDER BY path`,
         named,
@@ -1635,9 +1862,15 @@ export class Vault extends DurableObject<VaultEnv> {
    * wasn't tainted for it, so it learns nothing of a tainted note; the server's rows count for none.
    */
   #lost(client: Client): VaultStatus["lost"] {
-    const row = this.#exec<{ won: number; refused: number; last: number | null }>(
+    const row = this.#exec<{
+      won: number;
+      refused: number;
+      recovery: number;
+      last: number | null;
+    }>(
       `SELECT count(CASE WHEN reason = 'owner_won' THEN 1 END) AS won,
-              count(CASE WHEN reason = 'refused' THEN 1 END) AS refused, max(at) AS last
+              count(CASE WHEN reason = 'refused' THEN 1 END) AS refused,
+              count(CASE WHEN reason = 'recovery' THEN 1 END) AS recovery, max(at) AS last
          FROM conflicts
         WHERE client = ? AND client != ?${client.privileged ? " AND untainted IS 1" : ""}`,
       client.name,
@@ -1646,6 +1879,7 @@ export class Vault extends DurableObject<VaultEnv> {
     return {
       ownerWon: row?.won ?? 0,
       refused: row?.refused ?? 0,
+      recovery: row?.recovery ?? 0,
       lastAt: row?.last == null ? null : new Date(row.last).toISOString(),
     };
   }
@@ -1785,6 +2019,7 @@ export class Vault extends DurableObject<VaultEnv> {
    * other failure waits for the next day, and the log says only the error's name.
    */
   async #lifecycle(): Promise<void> {
+    if (this.#gateClosed()) return;
     const now = Date.now();
     if (now < Number(this.#get("lifecycle_after") ?? "0")) return;
     try {
@@ -1807,6 +2042,8 @@ export class Vault extends DurableObject<VaultEnv> {
           : await this.#archiveTasks(configured, now);
       this.#report(now, tasks.owners, tasks.archived > 0);
     } catch (error) {
+      // A recovery closed the gate: nothing failed, and the next run does the skipped work.
+      if (error instanceof GateClosed) return;
       this.#failed("routine");
       console.error("Vault: the daily routine failed", errorName(error));
     }
@@ -1876,7 +2113,9 @@ export class Vault extends DurableObject<VaultEnv> {
           );
         });
         archived += 1;
-      } catch {
+      } catch (error) {
+        // A recovery closed the gate: the run ends here (#98).
+        if (error instanceof GateClosed) throw error;
         failed += 1;
       }
     }
@@ -1904,7 +2143,7 @@ export class Vault extends DurableObject<VaultEnv> {
       id: number;
       path: string;
       client: string;
-      reason: "owner_won" | "refused";
+      reason: ReportFindings["lost"][number]["reason"];
       at: number;
     }>(
       "SELECT id, path, client, reason, at FROM conflicts WHERE path != ?",
@@ -2039,12 +2278,22 @@ export class Vault extends DurableObject<VaultEnv> {
       remote = await backend.branchHead(branch);
     }
     if (remote === null) throw new Error(`the vault has no branch ${branch}`);
+    // The first sync of this code raises the floor: no recovery reaches a moment before it (#98).
+    if (this.#get("erased_at") === null && this.#get("erasing") === null) {
+      this.#set("erasing", "first_sync");
+    }
     const head = this.#get("head");
     if (remote !== head) {
-      const diff = head === null ? null : await backend.diff(head, remote);
+      const listed = head === null ? null : await backend.diff(head, remote);
+      // A rewritten history is synced from a snapshot, as a diff too large to list is.
+      const diff = listed === "rewritten" ? null : listed;
       const snapshot = diff === null ? await backend.snapshot(remote) : null;
       const previous = head;
-      const changed = this.ctx.storage.transactionSync(() => {
+      // A marker the database doesn't know: it went back to an earlier moment (#98). A new database
+      // only stores the one it meets.
+      const marker = diff?.marker ?? snapshot?.marker;
+      const behind = previous !== null && this.#unknownMarker(marker);
+      const { changed, report } = this.ctx.storage.transactionSync(() => {
         const bases = this.#queuedBases();
         const incoming: readonly { path: string; content: string | null }[] =
           snapshot?.files ?? diff?.changes ?? [];
@@ -2073,8 +2322,13 @@ export class Vault extends DurableObject<VaultEnv> {
           }
           // The owner pushed it without markers: the hold ends, and queued writes merge into it.
           this.#exec("DELETE FROM held WHERE path = ?", path);
-          this.#settleQueued(path, content, bases.get(path) ?? null, owners.has(path));
+          if (!behind) this.#settleQueued(path, content, bases.get(path) ?? null, owners.has(path));
         }
+        const report = this.#meetMarker(changed, marker, {
+          behind,
+          first: previous === null,
+          rewritten: listed === "rewritten",
+        });
         this.#set("head", remote);
         // A merge's mark, and the note text it keeps, go with its version, unless it waits to
         // commit (Kelpie ran this in its daily lifecycle).
@@ -2082,16 +2336,140 @@ export class Vault extends DurableObject<VaultEnv> {
           `DELETE FROM owner_merges WHERE path NOT IN (SELECT path FROM queue) AND NOT EXISTS
              (SELECT 1 FROM files f WHERE f.path = owner_merges.path AND f.content = owner_merges.content)`,
         );
-        return changed;
+        return { changed, report };
       });
       // Its own transaction, right after, with nothing awaited between: an index that fails doesn't
       // undo the sync, and the next call catches up (#84).
       this.ctx.storage.transactionSync(() =>
         this.#indexStep(previous, remote, [...changed.keys()]),
       );
+      if (listed === "rewritten") console.warn("Vault: the vault's history was rewritten");
+      if (report !== null) {
+        const { recovery: _recovery, ...counts } = report;
+        console.warn("Vault: the database was behind the vault", counts);
+      }
     }
+    await this.#recordFloor();
     this.#synced(Date.now());
     await this.#alarmBy(Date.now() + RECONCILE_MS);
+  }
+
+  /** A marker this database neither wrote nor met: it went back to an earlier moment (#98). */
+  #unknownMarker(marker: string | undefined): boolean {
+    return (
+      marker !== undefined &&
+      marker !== this.#get("recovery_marker") &&
+      marker !== this.#get("recovery_unsure")
+    );
+  }
+
+  /**
+   * What a sync's transaction does with the marker it met (#98): a new database stores it, and one
+   * behind the vault is repaired. Rewriting the history is how the owner erases: the floor rises.
+   */
+  #meetMarker(
+    changed: ReadonlyMap<string, string | null>,
+    marker: string | undefined,
+    met: { behind: boolean; first: boolean; rewritten: boolean },
+  ): RecoveryReport | null {
+    if (met.rewritten) this.#set("erasing", "erasure");
+    if (marker === undefined) return null;
+    // The marker of a commit whose answer was lost: it landed, and this database wrote it.
+    if (met.first || marker === this.#get("recovery_unsure")) {
+      this.#set("recovery_marker", marker);
+      this.#exec("DELETE FROM state WHERE key = 'recovery_unsure'");
+    }
+    return met.behind ? this.#repair(changed, marker) : null;
+  }
+
+  /**
+   * The sync that finds the database behind the vault (#98), in its transaction, in place of
+   * `#settleQueued`: every file it changed counts as the server's, and each waiting write is done
+   * when the vault has its text, dropped when it is the daily routine's, and otherwise set aside
+   * with `recovery`, never sent. A held path's writes are set aside. Nothing goes into
+   * `owner_changes`.
+   */
+  #repair(changed: ReadonlyMap<string, string | null>, marker: string): RecoveryReport {
+    const blobs: string[] = [];
+    for (const [path, content] of changed) {
+      if (content === null) continue;
+      this.#exec(
+        "INSERT OR REPLACE INTO authored (path, blob_sha) SELECT path, blob_sha FROM files WHERE path = ?",
+        path,
+      );
+      blobs.push(
+        ...this.#exec<{ blob_sha: string }>("SELECT blob_sha FROM files WHERE path = ?", path).map(
+          (row) => row.blob_sha,
+        ),
+      );
+    }
+    this.#memory.markAuthored(blobs);
+    const report: RecoveryReport = {
+      recovery: marker,
+      files: changed.size,
+      marked: blobs.length,
+      queueDone: 0,
+      queueSetAside: 0,
+      queueDropped: 0,
+    };
+    const held = new Set(this.#exec<{ path: string }>("SELECT path FROM held").map((r) => r.path));
+    const rows = this.#exec<{ id: number; client: string; path: string; content: string | null }>(
+      "SELECT id, client, path, content FROM queue ORDER BY id",
+    );
+    for (const path of new Set(rows.map((row) => row.path))) {
+      const queued = rows.filter((row) => row.path === path);
+      const text = this.#fileContent(path);
+      const landed = held.has(path) ? -1 : queued.findLastIndex((row) => row.content === text);
+      report.queueDone += landed + 1;
+      for (const row of queued.slice(landed + 1)) {
+        if (row.client === SERVER_CLIENT) {
+          // The daily routine writes it anew on its next run.
+          this.#exec("DELETE FROM archived_tasks WHERE path = ?", path);
+          report.queueDropped += 1;
+          continue;
+        }
+        this.#exec(
+          "INSERT INTO conflicts (client, path, content, reason, at, untainted) VALUES (?, ?, ?, 'recovery', ?, ?)",
+          row.client,
+          path,
+          row.content,
+          Date.now(),
+          ownTextUntainted(row.client, path, row.content) ? 1 : 0,
+        );
+        report.queueSetAside += 1;
+      }
+      this.#exec("DELETE FROM queue WHERE path = ?", path);
+    }
+    this.#set("recovery_marker", marker);
+    this.#exec("DELETE FROM state WHERE key = 'recovery_unsure'");
+    this.#set("recovery_report", JSON.stringify(report));
+    return report;
+  }
+
+  /**
+   * Records the floor that a raised `erasing` asks for (#98): the database's bookmark now, read after
+   * the index moved, so no recovery reaches a moment before an erasure or this code's first sync.
+   * The floor only grows. If the bookmark can't be read, `erasing` stays for the next sync.
+   */
+  async #recordFloor(): Promise<void> {
+    const cause = this.#get("erasing");
+    if (cause === null) return;
+    let bookmark: string;
+    try {
+      bookmark = await recoveryDoor(this.ctx).currentBookmark();
+    } catch {
+      console.error("Vault: the bookmark couldn't be read");
+      return;
+    }
+    this.ctx.storage.transactionSync(() => {
+      const floor = this.#get("erased_at");
+      if (floor === null || bookmark > floor) {
+        this.#set("erased_at", bookmark);
+        this.#set("erased_time", `${Date.now()}`);
+        this.#set("erased_cause", cause);
+      }
+      this.#exec("DELETE FROM state WHERE key = 'erasing'");
+    });
   }
 
   /**
@@ -2353,7 +2731,7 @@ export class Vault extends DurableObject<VaultEnv> {
    */
   async #flush(): Promise<void> {
     const backend = this.#backend();
-    if (backend === null) return;
+    if (backend === null || this.#gateClosed()) return;
     const base = Number(this.#get("batch_rows") ?? `${MAX_BATCH_ROWS}`);
     let limit = base;
     let stale = 0;

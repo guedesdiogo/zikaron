@@ -13,6 +13,8 @@ export default defineConfig({
           GITHUB_WEBHOOK_SECRET: "webhook-secret-for-tests",
           ACCESS_TEAM_DOMAIN: "https://time-teste.cloudflareaccess.com",
           ACCESS_AUD: "aud-teste",
+          ACCESS_OPERATOR_AUD: "aud-operador-teste",
+          ZIKARON_OPERATOR: "operadora@exemplo.test",
           ZIKARON_CLIENTS: JSON.stringify({
             "id-do-reader.access": {
               name: "reader",

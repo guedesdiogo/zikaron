@@ -6,6 +6,7 @@ import {
   type CommitRequest,
   type FileChange,
   isVaultText,
+  MARKER_PATH,
   type VaultBackend,
   type VaultDiff,
   type VaultFile,
@@ -167,7 +168,12 @@ export class GitHubVaultBackend implements VaultBackend {
         isVaultText(entry.path) &&
         (entry.size ?? 0) <= MAX_FILE_BYTES,
     );
-    return { commit, files: await this.#read(commit, entries) };
+    const marker = body.tree.find((entry) => entry.type === "blob" && entry.path === MARKER_PATH);
+    return {
+      commit,
+      files: await this.#read(commit, entries),
+      ...(marker === undefined ? {} : { marker: marker.sha }),
+    };
   }
 
   /** File contents at a commit, in batches of GraphQL `object(expression:)` reads. */
@@ -255,16 +261,19 @@ export class GitHubVaultBackend implements VaultBackend {
     }
   }
 
-  async diff(from: string, to: string): Promise<VaultDiff | null> {
+  async diff(from: string, to: string): Promise<VaultDiff | "rewritten" | null> {
     const { status, body } = await this.#rest<{
       status?: string;
       files?: { filename: string; status: string; sha: string; previous_filename?: string }[];
     }>("compare", "GET", `/compare/${from}...${to}`);
-    if (status === 404) return null;
+    // A commit GitHub no longer has, or one the new head doesn't descend from: the history was
+    // rewritten, which is how the owner erases (#98).
+    if (status === 404) return "rewritten";
     if (status !== 200 || !body) throw new GitHubError("compare", status);
-    if (body.status !== "ahead" && body.status !== "identical") return null;
+    if (body.status !== "ahead" && body.status !== "identical") return "rewritten";
     const files = body.files ?? [];
     if (files.length >= COMPARE_FILE_LIMIT) return null;
+    const marker = files.find((file) => file.filename === MARKER_PATH && file.status !== "removed");
     const changes: FileChange[] = [];
     const reads: { path: string; sha: string }[] = [];
     for (const file of files) {
@@ -293,6 +302,7 @@ export class GitHubVaultBackend implements VaultBackend {
       from,
       to,
       changes: changes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+      ...(marker === undefined ? {} : { marker: marker.sha }),
     };
   }
 

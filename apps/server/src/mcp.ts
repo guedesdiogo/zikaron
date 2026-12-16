@@ -208,7 +208,7 @@ export function statusText(status: VaultStatus): string {
     indexLine,
     `Waiting for the owner's "yes", that you can see: ${counted(status.pending, "note", index)}.`,
     `Yours, held by a conflict the owner has to resolve: ${counted(status.held, "note", index)}. Yours, still queued for GitHub: ${counted(status.queued, "write", index)}.`,
-    `Your writes that did not reach the vault: ${lost.ownerWon + lost.refused} (the owner's edit won: ${lost.ownerWon}; GitHub refused: ${lost.refused})${newest}.`,
+    `Your writes that did not reach the vault: ${lost.ownerWon + lost.refused + lost.recovery} (the owner's edit won: ${lost.ownerWon}; GitHub refused: ${lost.refused}; a recovery of the database set it aside: ${lost.recovery})${newest}.`,
   ].join("\n");
 }
 

@@ -18,6 +18,7 @@ No value below goes into the repo or through a chat. The log of every Actions st
 | Secret | `CLOUDFLARE_ACCOUNT_ID` | Zikaron's account |
 | Secret | `ZIKARON_GITHUB_APP_ID`, `ZIKARON_GITHUB_INSTALLATION_ID` | The `lab-zikaron` GitHub App and its installation on the lab's vault |
 | Secret | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | The Access team, and the AUD of the `lab-zikaron` application (not of `lab-zikaron-open`) |
+| Secret | `ACCESS_OPERATOR_AUD`, `ZIKARON_OPERATOR` | The AUD of the `lab-zikaron-operator` application and the operator's login ([Rehearsing a recovery](#rehearsing-a-recovery)). Without them, `/operator/` answers 404 |
 | Secret | `ZIKARON_CLIENTS` | The JSON of the test clients (below). Before adding a client, check that its name is not on the vault's list of retired names ([clients.md](clients.md#a-clients-name-is-never-reused)). |
 | Secret | `WORKER_URL` | The Worker's address, `https://lab-zikaron.<subdomain>.workers.dev`, exactly as wrangler prints it, with no trailing slash: that way the log masks it. If the token exists and this does not, the deploy fails before publishing, so the address does not go out unmasked |
 | Secret | `E2E_READER_CLIENT_ID`, `E2E_BUILDER_CLIENT_ID`, `E2E_OTHER_CLIENT_ID` and the three `E2E_*_CLIENT_SECRET` | The service tokens `lab-reader`, `lab-builder` and `lab-other` |
@@ -64,6 +65,7 @@ The three test clients, in `ZIKARON_CLIENTS` (the fields are in [api.md](api.md#
 6. **Webhook:** `CLOUDFLARE_ACCOUNT_ID=<account> scripts/webhook-lab.sh guedesdiogo/lab-zikaron-vault <WORKER_URL>`. The script generates the secret and writes it to the Worker and to the repository's webhook, without printing it.
 7. **The run's secrets:** `prumo-secrets aplicar`.
 8. **End-to-end run:** `gh workflow run e2e-lab.yml --ref main`.
+9. **The operator's application,** for a recovery: steps 1 to 3 of [Taking the vault's database back](production.md#taking-the-vaults-database-back), with the application `lab-zikaron-operator` on the lab's address and the two secrets of the `lab` environment.
 
 ## The end-to-end run
 
@@ -77,3 +79,35 @@ The three test clients, in `ZIKARON_CLIENTS` (the fields are in [api.md](api.md#
 - a note written directly on GitHub reaches `builder`'s recall.
 
 The lab's vault is disposable: the run's notes stay there, with the run's marker in the title.
+
+With `check` and `expect` (`gh workflow run e2e-lab.yml --ref main -f check=<run mark> -f expect=<window|present>`), the run writes nothing: it finds that run's notes and checks them against the table of the rehearsal below. The run mark is the one at the end of a run's log.
+
+## Rehearsing a recovery
+
+The rehearsal of [production.md](production.md#taking-the-vaults-database-back) on the lab, before the real vault ([#21](https://github.com/guedesdiogo/zikaron/issues/21)). The operator runs it, with synthetic data only, after step 9 above. `$LAB` is the lab Worker's address, from the operator's notes. Nothing the rehearsal writes, here or on #21, carries a bookmark or the address.
+
+1. Run `gh workflow run e2e-lab.yml --ref main`. It must be green. It writes the commits the later steps read.
+2. Note the moment with `date -u +%Y-%m-%dT%H:%M:%SZ`, then wait 2 minutes. The bookmark is approximate, and the margin keeps step 1's commits before the moment and step 3's after it.
+3. Run `gh workflow run e2e-lab.yml --ref main` again. It must be green. Note the run mark at the end of its log, `<RUN>`.
+4. Run `cloudflared access login "$LAB/operator/recovery"`. Access must ask for the security key or the biometrics.
+5. **The order of real bookmarks:** go back, as in step 6, to a moment one hour before the `lab.yml` run that deployed the recovery's code. Expect `409 erased_after`, with `cause` `first_sync` and `after` later than that moment. That run must be less than 30 days old.
+6. **Go back:**
+
+   ```bash
+   cloudflared access curl "$LAB/operator/recovery" -X POST -H 'content-type: application/json' --data '{"to":"<moment>"}'
+   ```
+
+   Save `undo` in 1Password at once. Note the seconds the call took, `recovery` and `left`.
+7. **Sync:** the same call with `--data '{"sync":true}'`. Expect the same `recovery`, `files` and `marked` of at least 3, and `queueSetAside` 0. Note the seconds.
+8. Run `gh workflow run e2e-lab.yml --ref main -f check=<RUN> -f expect=window`. It must be green, by the table below.
+9. **Undo:** step 6 with `--data '{"bookmark":"<undo>"}'`, saving its own undo, then step 7. Expect a new `recovery`, `queueSetAside` equal to step 6's `left`, and `files` 0, unless the daily routine wrote in between.
+10. Repeat step 5. Expect `409 erased_after` again: the order holds across a restore.
+11. Run `gh workflow run e2e-lab.yml --ref main -f check=<RUN> -f expect=present`. It must be green, by the table below.
+12. Run `gh workflow run e2e-lab.yml --ref main` once more. It must be green.
+13. Comment on #21 with the date, the seconds of steps 6, 7 and 9, and the counts of the answers.
+
+| Note of run `<RUN>` | How it was written | `window` (step 8) | `present` (step 11) |
+|---|---|---|---|
+| The outside note | By `reader`, with `source: external`; the owner confirmed it on GitHub | `reader` reads it; `builder` does not (`/v1/read`) | `builder` reads it |
+| What the owner said | By `reader`, with `source: owner` | `builder` reads it | `builder` reads it |
+| The owner's note | Written on GitHub | `reader` reads it; `builder` does not recall it (`/v1/recall`) | `builder` recalls it |
