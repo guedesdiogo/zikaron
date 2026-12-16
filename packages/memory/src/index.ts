@@ -171,5 +171,7 @@ export {
   decideWrite,
   RELATIONS,
   relationQuestion,
+  type SimilarOptions,
+  similarNotes,
   type WriteDecision,
 } from "./write-decision.ts";
