@@ -659,6 +659,8 @@ async function checkRun() {
   const ownersPath = `memory/notes/e2e-${RUN}-do-dono.md`;
   check("the run's outside note is found", outsidePath !== "");
   check("the run's note of what the owner said is found", saidPath !== "");
+  // Without them, the table's checks would read an empty path.
+  if (outsidePath === "" || saidPath === "") return;
   if (EXPECT === "window") {
     check("the outside note: reader reads it", await seen("reader", outsidePath));
     check("the outside note: builder does not", !(await seen("builder", outsidePath)));

@@ -715,6 +715,11 @@ export class Vault extends DurableObject<VaultEnv> {
     const backend = this.#backend();
     if (backend === null) return { ok: false, reason: "vault_off" };
     if (this.#armed) return { ok: false, reason: "recovery_armed" };
+    // A rebuild in steps holds the working copy still until its last step (#103).
+    if (this.#memory.rebuilding()) {
+      await this.#rebuildSoon();
+      return { ok: false, reason: "unavailable" };
+    }
     // No flush: the queue may be the damage, and git, which the undo doesn't reach, would keep it.
     try {
       await this.#sync();
@@ -774,7 +779,8 @@ export class Vault extends DurableObject<VaultEnv> {
     const recovery = await gitBlobSha(text);
     // Stored before each commit, so one that lands with its answer lost is already known. One that
     // surely didn't land gives the known marker back, or a snapshot that still has the older one
-    // would find the database behind.
+    // would find the database behind. One whose answer was lost may have landed or not: the known
+    // marker comes back, and the new one is kept as unsure, which a sync adopts without a repair.
     const known = this.#get("recovery_marker");
     const notLanded = () => {
       if (known === null) this.#exec("DELETE FROM state WHERE key = 'recovery_marker'");
@@ -794,11 +800,16 @@ export class Vault extends DurableObject<VaultEnv> {
           deletions: [],
         });
       } catch {
+        this.ctx.storage.transactionSync(() => {
+          notLanded();
+          this.#set("recovery_unsure", recovery);
+        });
         return null;
       }
       if (outcome.kind === "committed") {
         const commit = outcome.commit;
         this.ctx.storage.transactionSync(() => {
+          this.#exec("DELETE FROM state WHERE key = 'recovery_unsure'");
           this.#set("head", commit);
           if (this.#indexedAt(previousHead)) this.#set("index_head", commit);
         });
@@ -827,6 +838,11 @@ export class Vault extends DurableObject<VaultEnv> {
 
   /** Syncs now, and answers the last recovery's counts (#98). */
   async syncNow(): Promise<SyncNowResult> {
+    // The rebuild's last step syncs, as the alarm does (#103).
+    if (this.#memory.rebuilding()) {
+      await this.#rebuildSoon();
+      return { ok: false, reason: "unavailable" };
+    }
     try {
       await this.#serialize(() => this.#sync());
     } catch {
@@ -2276,8 +2292,7 @@ export class Vault extends DurableObject<VaultEnv> {
       // A marker the database doesn't know: it went back to an earlier moment (#98). A new database
       // only stores the one it meets.
       const marker = diff?.marker ?? snapshot?.marker;
-      const behind =
-        previous !== null && marker !== undefined && marker !== this.#get("recovery_marker");
+      const behind = previous !== null && this.#unknownMarker(marker);
       const { changed, report } = this.ctx.storage.transactionSync(() => {
         const bases = this.#queuedBases();
         const incoming: readonly { path: string; content: string | null }[] =
@@ -2339,6 +2354,15 @@ export class Vault extends DurableObject<VaultEnv> {
     await this.#alarmBy(Date.now() + RECONCILE_MS);
   }
 
+  /** A marker this database neither wrote nor met: it went back to an earlier moment (#98). */
+  #unknownMarker(marker: string | undefined): boolean {
+    return (
+      marker !== undefined &&
+      marker !== this.#get("recovery_marker") &&
+      marker !== this.#get("recovery_unsure")
+    );
+  }
+
   /**
    * What a sync's transaction does with the marker it met (#98): a new database stores it, and one
    * behind the vault is repaired. Rewriting the history is how the owner erases: the floor rises.
@@ -2350,7 +2374,11 @@ export class Vault extends DurableObject<VaultEnv> {
   ): RecoveryReport | null {
     if (met.rewritten) this.#set("erasing", "erasure");
     if (marker === undefined) return null;
-    if (met.first) this.#set("recovery_marker", marker);
+    // The marker of a commit whose answer was lost: it landed, and this database wrote it.
+    if (met.first || marker === this.#get("recovery_unsure")) {
+      this.#set("recovery_marker", marker);
+      this.#exec("DELETE FROM state WHERE key = 'recovery_unsure'");
+    }
     return met.behind ? this.#repair(changed, marker) : null;
   }
 
@@ -2413,6 +2441,7 @@ export class Vault extends DurableObject<VaultEnv> {
       this.#exec("DELETE FROM queue WHERE path = ?", path);
     }
     this.#set("recovery_marker", marker);
+    this.#exec("DELETE FROM state WHERE key = 'recovery_unsure'");
     this.#set("recovery_report", JSON.stringify(report));
     return report;
   }

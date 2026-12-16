@@ -35,6 +35,9 @@ const invalid = (error: "invalid_input" | "invalid_moment") => json(400, { error
 
 /** The request's target, `{ sync: true }`, or the 400 that refuses the body. */
 async function bodyOf(request: Request): Promise<RecoverTarget | { sync: true } | Response> {
+  // A browser sends JSON across sites only after a preflight, which this route doesn't answer.
+  const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  if (type !== "application/json") return invalid("invalid_input");
   const text = await readUpTo(request, MAX_BODY_BYTES);
   if (text === null) return invalid("invalid_input");
   let body: unknown;

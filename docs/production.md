@@ -171,9 +171,10 @@ Each time:
 8. **Read the answer:**
    - a 200 means the restore is armed and the object restarted;
    - `409 erased_after` means the moment is at or before the floor, at `after`, for the reason in `cause`: pick a later moment;
-   - `503 unavailable` means GitHub failed and nothing changed: try again after 5 minutes, at most three times, then stop.
+   - `503 unavailable` means GitHub failed and nothing changed: try again after 5 minutes, at most three times, then stop;
+   - `409 recovery_armed` means an earlier call's answer was lost and its restore is armed: go on to step 9, which restarts the object.
 9. **Sync:** the same call with `--data '{"sync":true}'`. The answer's `recovery` must equal step 7's. If it does not, or the answer is a 503, send it again after a minute, at most five times, then stop. If step 7's answer was lost, a `recovery` different from the one before step 6 is the new one.
 10. **Undo, if needed:** step 6 with `{"bookmark":"<undo>"}`, then steps 7 to 9. Undo before any erasure: after one, the undo is refused. The writes waiting at step 6 come back set aside.
 11. **Read the vault's git log for the window.** The daily report does not list the window's changes, because the records it reads went back with the database. Do not edit the folder `.zikaron/`.
 
-The other answers: `400 invalid_input` for a body other than one of the three above, `400 invalid_moment` for a moment in the future, older than 30 days or that Cloudflare refuses, `409 recovery_armed` when a recovery is already armed, and `422 restore_refused` when Cloudflare refuses the restore (the marker commit stays and changes nothing).
+The other answers: `400 invalid_input` for a body other than one of the three above, or one sent without `content-type: application/json`, `400 invalid_moment` for a moment in the future, older than 30 days or that Cloudflare refuses, `409 recovery_armed` when a recovery is already armed, and `422 restore_refused` when Cloudflare refuses the restore (the marker commit stays and changes nothing).

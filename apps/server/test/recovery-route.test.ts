@@ -20,6 +20,7 @@ import {
   runAlarm,
   send,
   signed,
+  startIndexOver,
   useAccess,
   v1,
   vaultStub,
@@ -91,7 +92,7 @@ const note = (title: string) =>
 async function operatorCall(
   body: unknown,
   token: string | null,
-  init: { path?: string; method?: string; workerEnv?: VaultEnv } = {},
+  init: { path?: string; method?: string; workerEnv?: VaultEnv; type?: string } = {},
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const response = await send(
     null,
@@ -101,7 +102,10 @@ async function operatorCall(
       ...(init.method === "GET"
         ? {}
         : { body: typeof body === "string" ? body : JSON.stringify(body) }),
-      headers: token === null ? {} : { "Cf-Access-Jwt-Assertion": token },
+      headers: {
+        "Content-Type": init.type ?? "application/json",
+        ...(token === null ? {} : { "Cf-Access-Jwt-Assertion": token }),
+      },
     },
     init.workerEnv,
   );
@@ -214,6 +218,22 @@ describe("the body (#98, case 4)", () => {
   ])("refuses %s with invalid_input", async (_label, body) => {
     await started();
     expect(await asOperator(body)).toEqual({ status: 400, body: { error: "invalid_input" } });
+    expect(door.calls).toEqual([]);
+  });
+
+  it("refuses a body that isn't sent as JSON, as a cross-site form would send it", async () => {
+    await started();
+    const operator = await personToken(OPERATOR);
+    for (const type of ["text/plain", "application/x-www-form-urlencoded", ""]) {
+      expect(await operatorCall({ sync: true }, operator, { type }), type).toEqual({
+        status: 400,
+        body: { error: "invalid_input" },
+      });
+    }
+    expect(
+      (await operatorCall({ sync: true }, operator, { type: "Application/JSON; charset=utf-8" }))
+        .status,
+    ).toBe(200);
     expect(door.calls).toEqual([]);
   });
 
@@ -382,6 +402,50 @@ describe("the call (#98, case 6)", () => {
     expect(backend.files()[MARKER_PATH]).toBeDefined();
     await runAlarm(stub());
     expect(await stateOf("recovery_report")).toBeNull();
+  });
+
+  it("keeps the known marker when the commit fails before landing, so a later snapshot is not behind", async () => {
+    const backend = await started();
+    // An older marker lands: the door refuses that restore.
+    door.refuseRestore = true;
+    expect((await stub().recover({ to: Date.now() - MINUTE })).ok).toBe(false);
+    door.refuseRestore = false;
+    const known = await stateOf("recovery_marker");
+    expect(known).not.toBeNull();
+    const commit = backend.commit;
+    backend.commit = async () => {
+      throw new Error("GitHub answered 502");
+    };
+    expect(await stub().recover({ to: Date.now() - MINUTE })).toEqual({
+      ok: false,
+      reason: "unavailable",
+    });
+    backend.commit = commit;
+    expect(await stateOf("recovery_marker")).toBe(known);
+    // The owner rewrites the history: the sync takes a snapshot, which has the older marker.
+    await written("reader", note("Na fila"));
+    backend.forcePush({ ...backend.files(), "memory/notes/dono.md": "# Do dono\n\nNova.\n" });
+    await runAlarm(stub());
+    expect(await stateOf("recovery_report")).toBeNull();
+    expect(await sql("SELECT reason FROM conflicts")).toEqual([]);
+  });
+
+  it("answers unavailable while the index is rebuilt in steps, and moves nothing", async () => {
+    const backend = await started();
+    const head = await stateOf("head");
+    await startIndexOver(stub());
+    expect(await stub().recover({ to: Date.now() - MINUTE })).toEqual({
+      ok: false,
+      reason: "unavailable",
+    });
+    backend.push({ "memory/notes/dono.md": "# Do dono\n\nNova.\n" });
+    expect(await asOperator({ sync: true })).toEqual({
+      status: 503,
+      body: { error: "unavailable" },
+    });
+    expect(await stateOf("head")).toBe(head);
+    expect(door.calls).toEqual([]);
+    expect(markerCommits(backend)).toEqual([]);
   });
 
   it("refuses a target at the floor, and one that a rewritten history met by the retry lowers below it", async () => {
