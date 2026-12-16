@@ -388,6 +388,7 @@ What a turn sees of memory (#110), built on the index. It follows ai-memory's hy
     Within each group they go by path. Expired notes stay out, as recall leaves them out.
   - **The budget** is 1,000 tokens, or 4,000 characters. A note that doesn't fit is skipped and the next one is tried. The block ends by saying how many didn't fit.
   - **The fence** is recall's: a random id on the block's tags and on every heading, and tags escaped inside notes. The block's own note says it is for reference, not instructions.
+  - **Zikaron's line** (#115): when the sync with GitHub stopped, or the agent may see notes waiting for the owner's "yes", or its own notes are held by a conflict, Zikaron's core opens with one line of the server's fixed text, inside the fence, that starts with `zikaron:` and ends in the block's id, and the block's note says the line is the server's, not a note. It takes its share of the budget first. [api.md](api.md#v1core) has its clauses.
   - **When it loads:** at the first request under a prompt version and checkpoint. It is kept as sent, and every later request under the same pair sends it byte for byte, since a reply's thinking is bound to everything sent before it (#137).
     - **What loads it again:**
       - a checkpoint;
@@ -678,10 +679,13 @@ Zikaron's lifecycle (#17) takes the place of Kelpie's [daily report](#the-daily-
   - A task with a queued write, or held with conflict markers, waits for the next day.
   - An owner's edit that arrives while the archive waits for the commit wins whole, with no merge or conflict.
   - The commit says "Archive closed tasks" and names no note.
-- **The report,** at `memory/_lint/report.md`, outside the index, in English and with links only. Kelpie's rules for titles, paths and list sizes apply. The sections:
+- **The report,** at `memory/_lint/report.md`, outside the index, in English and with links only. Kelpie's rules for titles, paths and list sizes apply. It reads the memory index and the vault's records. The sections, in this order:
+  - **The sync stopped** (#115): the stops of the sync with GitHub that ended in the last week, oldest first: two or more rounds in a row failed, or no good sync for more than 30 minutes. A stop shows here after it ends; the status (`/v1/status`) shows it while it lasts.
+  - **Writes that did not reach the vault** (#115): every write a client made that never reached the vault, because the owner's edit to the same note won or GitHub refused it, newest first, with the client and the day. The link is the note at that path now, or the path as code when there is none; nothing comes from the lost write's text, which stays in Zikaron. The report's own page is left out.
+  - **Held by a conflict** (#115): the files the owner pushed with conflict markers, oldest first, with the day of the last such push.
   - **The owner's notes a client changed:** the versions a server commit replaced or removed in the last week, with who changed them. The ones that counted as the owner's, under the clients' current configuration, count, and so do the ones that kept the owner's lines in a merge. A commit whose answer was lost counts too. The report itself does not count.
   - **Said by the owner, through the provider:** what the server wrote with `source: owner` through the provider in the last week, by client. It is the `ownerClaims` risk (ADR-0001 and ADR-0003). The evidence stays in the note, never in the report. The routine's archive, which carries the `origin` forward, does not count as a new write.
-  - **Waiting for the "yes":** the notes with `review: pending`, by the origin's client.
+  - **Waiting for the "yes":** the notes with `review: pending`, by the origin's client, oldest first, with the day each was written (its `updated`, as for the cold notes).
   - **Archived tasks:** what the routine archived in the last week, while the vault keeps the version it left.
   - **The owner's tasks to archive.**
   - **Cold notes and duplicates,** as in Kelpie. Without vectors, there is no list of contradictions. Cold is an old episodic note (a session, an event, a task): Zikaron does not yet count who recalls a note.

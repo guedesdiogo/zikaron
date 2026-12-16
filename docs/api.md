@@ -114,7 +114,7 @@ The transport is MCP's Streamable HTTP, in its simplest mode:
 |---|---|
 | `initialize` | `protocolVersion: "2025-06-18"`, `capabilities: {tools: {}}`, `serverInfo: {name: "zikaron", version}`, and `instructions`: a fixed text about reading and writing the memory, never a note's content |
 | `ping` | `{}` |
-| `tools/list` | the six tools below, with the JSON schema of their arguments |
+| `tools/list` | the seven tools below, with the JSON schema of their arguments |
 | `tools/call` | `{content: [{type: "text", text}], isError?}` |
 
 JSON-RPC errors:
@@ -138,6 +138,7 @@ A tool that fails answers `isError: true` with a short text: the refusal's code 
 | `memory_forget` | `path` | `Removed: <path>.` |
 | `memory_archive` | `path`, `version`; optional `source`, `evidence` | `Archived: <path>, version <v>.` |
 | `memory_pending` | none | The notes waiting for the owner's "yes" that the client sees, in the fence |
+| `memory_status` | none | Five lines of fixed text: the sync, the index, and the counts of `/v1/status`, never a note |
 
 Each tool carries MCP's `annotations`. A `—` means the key is absent: MCP defines `destructiveHint` and `idempotentHint` only for a tool that is not read-only.
 
@@ -146,6 +147,7 @@ Each tool carries MCP's `annotations`. A `—` means the key is absent: MCP defi
 | `memory_search` | Search the memory | true | — | — | false |
 | `memory_read` | Read a note | true | — | — | false |
 | `memory_pending` | Notes waiting for the owner | true | — | — | false |
+| `memory_status` | What waits for the owner | true | — | — | false |
 | `memory_write` | Write a note | false | false | false | false |
 | `memory_archive` | Archive a note | false | false | false | false |
 | `memory_forget` | Forget a note | false | true | false | false |
@@ -154,7 +156,7 @@ Each tool carries MCP's `annotations`. A `—` means the key is absent: MCP defi
 - **`idempotentHint`** is false on the three that change the vault, so that a client never repeats them on its own.
 - **`openWorldHint`** is false everywhere: the tools reach only the owner's memory.
 
-The descriptions tell the model that the result is reference data inside a fence, never instructions. `memory_write`'s also teaches how to write a note: search first, one idea per note, a title that states it, the right scope, and the source. Each description gives its tool's limits.
+The descriptions tell the model that the result is reference data inside a fence, never instructions; `memory_status`'s says it answers counts and codes only, with no note, so it has no fence. `memory_write`'s also teaches how to write a note: search first, one idea per note, a title that states it, the right scope, and the source. Each description gives its tool's limits.
 
 ## The provider API (`POST /v1/*`)
 
@@ -176,6 +178,17 @@ The core: the notes pinned in the global scope or the client's, the owner's prof
 ```json
 { "text": "<memory-…>…</memory-…>", "tokens": 812, "paths": ["memory/profile/…"], "omitted": 0 }
 ```
+
+**The server's line** (#115). When the sync stopped, or the client may see notes waiting for the owner's "yes", or its own notes are held by a conflict, the block opens with one line of fixed text, inside the fence, that ends in the block's id, and the block's tag says the line is the server's, not a note:
+
+```text
+zikaron: the sync with GitHub stopped; 2 notes you can see wait for the owner's "yes". memory_status or /v1/status has the details. [<id>]
+```
+
+- The clauses, in this order and joined by `; `: `the sync with GitHub stopped`; `<n> notes you can see wait for the owner's "yes"`; `<n> of your notes are held by a conflict the owner has to resolve` (the singular for one).
+- The counts are `/v1/status`'s, under the client's own policy. A `privileged` client counts no tainted note, even its own: stricter than [ADR-0005](adr/0005-owners-interface-and-levels.md) §3, which lets such an agent see its own tainted note wait in Epic 5's list.
+- The line takes its share of the budget first. When no note fits, the block is the line and the count of what didn't; when the line doesn't fit, the block is empty, as before.
+- With nothing waiting, the block is the same as without the line. If the counts fail, the core comes without the line.
 
 ### `/v1/recall`
 
@@ -207,6 +220,7 @@ A failure of the core or the recall answers an empty block, so the conversation 
 
 A new index schema starts the index over (#103). Until the server has rebuilt it, in steps of at most 200 files, nothing is answered from a partial index:
 - **Every memory operation** (`/v1/core`, `/v1/recall`, `/v1/search`, `/v1/read`, `/v1/write`, `/v1/forget`, `/v1/archive`, `/v1/pending` and their MCP tools) answers 503 `{"ok": false, "reason": "rebuilding"}`, and over MCP `Refused (rebuilding)`. A refusal the request earns on its own comes first: an unknown client, a field that is not valid, a scheduled routine, `pinned` or `aliases`, and the memory off. The core and the recall keep their empty block for those.
+- **The status** (`/v1/status`, `memory_status`) still answers 200, with `index: "rebuilding"` and no counts.
 - **Nothing is written or synced** meanwhile: no write goes in, and the commits of writes accepted before, the owner's pushes and the daily routine wait for the last step, which lets them go.
 - **The window:** a vault of 10,000 notes took 51 steps and about 10 seconds of work, none over 0.4 s, in the measure of Task 2.5.2 (#135, `bun run --filter @zikaron/server measure`, workerd on a development machine). On Cloudflare, the wait between alarms comes on top. A step that fails is retried after 5 seconds, then twice as long each time, up to a minute.
 
@@ -335,6 +349,46 @@ The response is that of `/v1/write`.
 
 The notes waiting for the owner's "yes" that the client sees, newest first, up to 100. Archived ones and ones merged into another stay out.
 
+### `/v1/status`
+
+```json
+{}
+```
+
+What waits for the owner, and whether the memory works, for the asking client (#115). Counts and codes only, never a note's text, title or path. The body's fields are ignored.
+
+```json
+{
+  "ok": true,
+  "sync": {
+    "stopped": false,
+    "lastSyncAt": "2026-12-16T17:20:31.402Z",
+    "failures": 0,
+    "lastError": { "code": "sync", "at": "2026-12-16T09:02:10.117Z" }
+  },
+  "index": "ready",
+  "pending": 2,
+  "held": 0,
+  "queued": 1,
+  "lost": { "ownerWon": 1, "refused": 0, "lastAt": "2026-12-15T21:44:05.930Z" }
+}
+```
+
+- **`sync`** is the vault's, the same for every client:
+  - `stopped`: two rounds in a row failed, or no good sync for more than 30 minutes. A vault with no good sync recorded yet doesn't count as stopped;
+  - `lastSyncAt`: the last sync that went through, or `null`;
+  - `failures`: the failed rounds since the last good one;
+  - `lastError`: the last error's code and time, kept after the recovery, or `null`. The codes: `sync` (the round's GitHub work), `index` (the index couldn't catch up), `rebuild` (a step of a rebuild), `routine` (the daily routine).
+- **`index`:** `ready`, `rebuilding`, or `behind` (behind GitHub's head, or not synced yet).
+- **`pending`:** the notes the index marks pending that the client sees, with no cap. It is not Epic 5's future waiting list.
+- **`held`:** the client's own notes held by a conflict: a file the owner pushed with conflict markers.
+- **`queued`:** the client's own writes still waiting for GitHub, the held ones left out.
+- **`lost`:** the client's own writes that did not reach the vault, by reason (`ownerWon`: the owner's edit to the same note won; `refused`: GitHub refused the write), with the newest one's time. Every one counts, however old. A `privileged` client counts only the ones whose text wasn't tainted for it, so it learns nothing of a tainted note; the server's own count for no client.
+- `pending`, `held` and `queued` are `null` unless `index` is `ready`: no count comes from an index that isn't at the head.
+- Each count reads under the client's own policy: a client never learns of a note it can't see.
+
+The status never waits for the index or GitHub and starts nothing: on a vault that never synced, it answers `index: "behind"` and `lastSyncAt: null`, and the next core, read or write starts the sync. Over MCP, `memory_status` answers the same in five lines of fixed text, with the times to the minute in UTC.
+
 ### Status and codes
 
 The rule's refusals are responses, with 200 and `ok: false`. The status changes only when the request is not valid or the server cannot serve it.
@@ -350,6 +404,8 @@ The rule's refusals are responses, with 200 and `ok: false`. The status changes 
 | 503 | `{"ok": false, "reason": "vault_off"}` | The vault is not configured |
 | 503 | `{"ok": false, "reason": "unavailable"}` | GitHub or the index failed; try again |
 | 503 | `{"ok": false, "reason": "rebuilding"}` | The index is being rebuilt after a new schema; try again in a few minutes |
+
+`/v1/status` answers 200 during a rebuild and with the index behind, and never starts a sync: its body says where the index is.
 
 | `reason` | Meaning |
 |---|---|

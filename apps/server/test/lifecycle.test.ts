@@ -813,5 +813,11 @@ describe("what waited for the owner, in the report (#115)", () => {
     expect(
       await rows(stub, "SELECT count(*) AS n FROM sync_stops WHERE ended_at < ?", now - 7 * DAY),
     ).toEqual([{ n: 0 }]);
+    // The next day, with nothing new, the same page: no commit.
+    const commits = backend.commitRequests.length;
+    await dueIn(stub, false);
+    await twice(stub);
+    expect(report(backend)).toBe(page);
+    expect(backend.commitRequests).toHaveLength(commits);
   });
 });
