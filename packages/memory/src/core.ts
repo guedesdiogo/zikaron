@@ -100,19 +100,7 @@ function frameOf(
  */
 export function coreBlock(index: MemoryIndex, options: CoreOptions): Core {
   const empty: Core = { text: "", tokens: 0, paths: [], omitted: 0 };
-  const notes = index
-    .lifecycleNotes()
-    .filter((note) => note.invalidAt === null || note.invalidAt > options.now);
-  // Only the notes the reader sees count, for the footer's reserve too: the others don't exist for
-  // it (ADR-0001 §5).
-  const paths = ([0, 1, 2] as const)
-    .flatMap((group) =>
-      notes.filter((note) => coreGroup(note, options.agentId) === group).map((note) => note.path),
-    )
-    .filter(
-      (path) =>
-        options.reader === undefined || index.current(path, { reader: options.reader }) !== null,
-    );
+  const paths = corePaths(index, options);
   if (paths.length === 0 && options.serverLine === undefined) return empty;
 
   const id = blockId();
@@ -120,8 +108,49 @@ export function coreBlock(index: MemoryIndex, options: CoreOptions): Core {
   const close = `</memory-${id}>`;
   const room = Math.max(0, Math.floor(options.budgetTokens) || 0) * CHARS_PER_TOKEN;
   // The frame, the server's line and room for the count of what didn't fit come out first.
-  let left = room - close.length - reserved;
+  const left = room - close.length - reserved;
   if (line !== null && left < 0) return { ...empty, omitted: paths.length };
+  const { entries, loaded, omitted } = fill(index, paths, options, {
+    id,
+    left,
+    separated: line !== null,
+  });
+  // A block that only says nothing fit is no use, and the frame alone may pass a tiny budget; with
+  // the server's line it says something.
+  if (entries.length === 0 && line === null) return { ...empty, omitted };
+  const parts = [...(line === null ? [] : [line]), ...entries];
+  if (omitted > 0) parts.push(footer(omitted));
+  const text = `${open}\n${parts.join("\n\n")}\n${close}`;
+  return { text, tokens: Math.ceil(text.length / CHARS_PER_TOKEN), paths: loaded, omitted };
+}
+
+/**
+ * The core's notes in their order, only the ones the reader sees, for the footer's reserve too:
+ * the others don't exist for it (ADR-0001 §5).
+ */
+function corePaths(index: MemoryIndex, options: CoreOptions): string[] {
+  const notes = index
+    .lifecycleNotes()
+    .filter((note) => note.invalidAt === null || note.invalidAt > options.now);
+  return ([0, 1, 2] as const)
+    .flatMap((group) =>
+      notes.filter((note) => coreGroup(note, options.agentId) === group).map((note) => note.path),
+    )
+    .filter(
+      (path) =>
+        options.reader === undefined || index.current(path, { reader: options.reader }) !== null,
+    );
+}
+
+/** The notes that fit in `left` characters, whole, each after a blank line when one comes before. */
+function fill(
+  index: MemoryIndex,
+  paths: readonly string[],
+  options: CoreOptions,
+  room: { id: string; left: number; separated: boolean },
+): { entries: string[]; loaded: string[]; omitted: number } {
+  const { id } = room;
+  let left = room.left;
   const entries: string[] = [];
   const loaded: string[] = [];
   let omitted = 0;
@@ -134,7 +163,7 @@ export function coreBlock(index: MemoryIndex, options: CoreOptions): Core {
     const origin = provenanceLine(index, version, options.reader ?? UNCLAIMED);
     const head = `## ${oneLine(version.title, HEADING_TITLE_CHARS)} (${oneLine(path, HEADING_PATH_CHARS)}) [${id}]\n${origin} [${id}]\n`;
     const entry = `${head}${inert(bodyWithoutHeading(version.title, version.body))}`;
-    const cost = entry.length + (line !== null || entries.length > 0 ? 2 : 0);
+    const cost = entry.length + (room.separated || entries.length > 0 ? 2 : 0);
     if (cost > left) {
       omitted += 1;
       continue;
@@ -143,11 +172,5 @@ export function coreBlock(index: MemoryIndex, options: CoreOptions): Core {
     loaded.push(path);
     left -= cost;
   }
-  // A block that only says nothing fit is no use, and the frame alone may pass a tiny budget; with
-  // the server's line it says something.
-  if (entries.length === 0 && line === null) return { ...empty, omitted };
-  const parts = [...(line === null ? [] : [line]), ...entries];
-  if (omitted > 0) parts.push(footer(omitted));
-  const text = `${open}\n${parts.join("\n\n")}\n${close}`;
-  return { text, tokens: Math.ceil(text.length / CHARS_PER_TOKEN), paths: loaded, omitted };
+  return { entries, loaded, omitted };
 }
