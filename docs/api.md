@@ -201,7 +201,14 @@ The origin line is one of these:
 - `origin: <client>, conclusion|from outside|claims to be the owner's[, pending][, inherited taint]`;
 - `origin: unknown`, for a server version without the `origin` block.
 
-A failure of the core or the recall answers an empty block, so the conversation goes on without memory.
+A failure of the core or the recall answers an empty block, so the conversation goes on without memory, and a rebuild answers 503 `rebuilding` (below).
+
+### During a rebuild
+
+A new index schema starts the index over (#103). Until the server has rebuilt it, in steps of at most 200 files, nothing is answered from a partial index:
+- **Every memory operation** (`/v1/core`, `/v1/recall`, `/v1/search`, `/v1/read`, `/v1/write`, `/v1/forget`, `/v1/archive`, `/v1/pending` and their MCP tools) answers 503 `{"ok": false, "reason": "rebuilding"}`, and over MCP `Refused (rebuilding)`. A refusal the request earns on its own comes first: an unknown client, a field that is not valid, a scheduled routine, `pinned` or `aliases`, and the memory off. The core and the recall keep their empty block for those.
+- **Nothing is written or synced** meanwhile: no write goes in, and the commits of writes accepted before, the owner's pushes and the daily routine wait for the last step, which lets them go.
+- **The window:** a vault of 10,000 notes took 51 steps and about 10 seconds of work, none over 0.4 s, in the measure of Task 2.5.2 (#135, `bun run --filter @zikaron/server measure`, workerd on a development machine). On Cloudflare, the wait between alarms comes on top. A step that fails is retried after 5 seconds, then twice as long each time, up to a minute.
 
 ### `/v1/search`
 
@@ -342,6 +349,7 @@ The rule's refusals are responses, with 200 and `ok: false`. The status changes 
 | 413 | `{"ok": false, "reason": "too_large"}` | The request, or the note, is too large |
 | 503 | `{"ok": false, "reason": "vault_off"}` | The vault is not configured |
 | 503 | `{"ok": false, "reason": "unavailable"}` | GitHub or the index failed; try again |
+| 503 | `{"ok": false, "reason": "rebuilding"}` | The index is being rebuilt after a new schema; try again in a few minutes |
 
 | `reason` | Meaning |
 |---|---|
