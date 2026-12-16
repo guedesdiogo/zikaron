@@ -85,7 +85,7 @@ The rules are those of [ADR-0001](adr/0001-identidade-e-confianca.md), with the 
   - only `owner` through the provider goes in with `level: explicit`, without pending.
 - **Refusals:**
   - a scheduled routine (`context: cron`) does not write, archive or forget;
-  - no request carries `pinned`;
+  - no request carries `pinned` or `aliases`: a note's other names only come from the vault (#103);
   - no write changes a core note or an archived one;
   - a note that counts as the owner's only changes on the owner's word: `source: owner`, through the provider, from a client with `ownerClaims`;
   - another client's note also only changes, or is archived, on the owner's word. A client with something to add writes a new note that links to it.
@@ -281,7 +281,7 @@ An archived note is read by its path. A note that does not exist, or that the re
 - **With `path`, the memory is the new version of that note,** with `version` required.
   - The kind and the scope are the note's.
   - What the memory leaves out, the note keeps: the id, the owner's keys, tier, confidence, sources, entities, validity, abstract, `contradicts`, pin, evergreen, `status` and `link`.
-- **`level` does not exist:** the server decides it from the origin. **`pinned` is refused.**
+- **`level` does not exist:** the server decides it from the origin. **`pinned` and `aliases` are refused.**
 
 ```json
 { "ok": true, "action": "written", "path": "memory/preferences/coffee-without-sugar.md", "version": "9c41…" }
@@ -350,6 +350,7 @@ The rule's refusals are responses, with 200 and `ok: false`. The status changes 
 | `scope_not_allowed` | The scope, or the note's folder, is not the client's |
 | `cron` | A scheduled routine does not write |
 | `pinned` | No request pins a note |
+| `aliases` | No request sets a note's other names: they only come from the vault |
 | `owners_note` | The note counts as the owner's, and the write is not the owner's word |
 | `core_note` | The note belongs to the core: pinned in the global scope or the client's, or in a `profile/` |
 | `archived` | The note is archived |

@@ -56,6 +56,8 @@ export interface MemoryWriteInput {
   link?: string | null;
   /** Refused: `pinned` only comes from the vault. */
   pinned?: unknown;
+  /** Refused: a note's `aliases` only come from the vault (#103). */
+  aliases?: unknown;
 }
 
 export interface CoreResult {
@@ -122,6 +124,7 @@ export type WriteNoteResult =
         | "too_large"
         | "cron"
         | "pinned"
+        | "aliases"
         | "owners_note"
         | "core_note"
         | "not_own"
@@ -197,7 +200,10 @@ export function claimProblems(claim: unknown): string[] {
 }
 
 /** The claim as the write rule reads it, the evidence already stripped of secrets. */
-export function writeClaim(claim: NoteClaim, pinned: boolean): WriteClaim {
+export function writeClaim(
+  claim: NoteClaim,
+  keys: { pinned: boolean; aliases: boolean },
+): WriteClaim {
   const evidence =
     typeof claim.evidence === "string" ? sanitizeSecrets(claim.evidence).text : undefined;
   return {
@@ -205,7 +211,8 @@ export function writeClaim(claim: NoteClaim, pinned: boolean): WriteClaim {
     source: claim.source,
     ...(evidence === undefined ? {} : { evidence }),
     ...(typeof claim.context === "string" ? { context: claim.context } : {}),
-    ...(pinned ? { pinned: true } : {}),
+    ...(keys.pinned ? { pinned: true } : {}),
+    ...(keys.aliases ? { aliases: true } : {}),
   };
 }
 

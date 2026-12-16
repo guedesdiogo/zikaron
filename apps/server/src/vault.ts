@@ -947,8 +947,11 @@ export class Vault extends DurableObject<VaultEnv> {
     if (typeof input !== "object" || input === null || Array.isArray(input)) {
       return { ok: false, reason: "invalid", problems: ["the memory isn't valid"] };
     }
-    // A scheduled routine, or a pin, is refused before anything else, with no commit.
-    const rule = writeClaim(claim, given(input.pinned) !== undefined);
+    // A scheduled routine, a pin or aliases are refused before anything else, with no commit.
+    const rule = writeClaim(claim, {
+      pinned: given(input.pinned) !== undefined,
+      aliases: given(input.aliases) !== undefined,
+    });
     const early = decideWrite(client, rule, null);
     if (!early.ok) return { ok: false, reason: early.reason };
     if (this.#backend() === null) return { ok: false, reason: "vault_off" };
@@ -1218,7 +1221,7 @@ export class Vault extends DurableObject<VaultEnv> {
     if (who === null) return { ok: false, reason: "unauthorized" };
     const claimed = claimProblems(claim);
     if (claimed.length > 0) return { ok: false, reason: "invalid", problems: claimed };
-    const rule = writeClaim(claim, false);
+    const rule = writeClaim(claim, { pinned: false, aliases: false });
     const early = decideWrite(who.client, rule, null);
     if (!early.ok) return { ok: false, reason: early.reason };
     if (typeof path !== "string" || path.length > MAX_PATH_CHARS) return notFound;

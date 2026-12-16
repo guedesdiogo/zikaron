@@ -172,6 +172,8 @@ const REASONS: Record<string, string> = {
   too_large: "The note is too large.",
   cron: "Scheduled routines do not write to the memory.",
   pinned: "No agent pins a note: pinned only comes from the vault.",
+  aliases:
+    "No agent names a note's other names: aliases only come from the vault. Write again without `aliases`.",
   owners_note:
     "The note counts as the owner's and does not change through this tool; write a new note.",
   core_note: "The note belongs to the core and only the owner changes it; write a new note.",
