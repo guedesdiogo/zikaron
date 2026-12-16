@@ -85,7 +85,7 @@ The rules are those of [ADR-0001](adr/0001-identidade-e-confianca.md), with the 
   - only `owner` through the provider goes in with `level: explicit`, without pending.
 - **Refusals:**
   - a scheduled routine (`context: cron`) does not write, archive or forget;
-  - no request carries `pinned`;
+  - no request carries `pinned` or `aliases`: a note's other names only come from the vault (#103);
   - no write changes a core note or an archived one;
   - a note that counts as the owner's only changes on the owner's word: `source: owner`, through the provider, from a client with `ownerClaims`;
   - another client's note also only changes, or is archived, on the owner's word. A client with something to add writes a new note that links to it.
@@ -201,7 +201,14 @@ The origin line is one of these:
 - `origin: <client>, conclusion|from outside|claims to be the owner's[, pending][, inherited taint]`;
 - `origin: unknown`, for a server version without the `origin` block.
 
-A failure of the core or the recall answers an empty block, so the conversation goes on without memory.
+A failure of the core or the recall answers an empty block, so the conversation goes on without memory, and a rebuild answers 503 `rebuilding` (below).
+
+### During a rebuild
+
+A new index schema starts the index over (#103). Until the server has rebuilt it, in steps of at most 200 files, nothing is answered from a partial index:
+- **Every memory operation** (`/v1/core`, `/v1/recall`, `/v1/search`, `/v1/read`, `/v1/write`, `/v1/forget`, `/v1/archive`, `/v1/pending` and their MCP tools) answers 503 `{"ok": false, "reason": "rebuilding"}`, and over MCP `Refused (rebuilding)`. A refusal the request earns on its own comes first: an unknown client, a field that is not valid, a scheduled routine, `pinned` or `aliases`, and the memory off. The core and the recall keep their empty block for those.
+- **Nothing is written or synced** meanwhile: no write goes in, and the commits of writes accepted before, the owner's pushes and the daily routine wait for the last step, which lets them go.
+- **The window:** a vault of 10,000 notes took 51 steps and about 10 seconds of work, none over 0.4 s, in the measure of Task 2.5.2 (#135, `bun run --filter @zikaron/server measure`, workerd on a development machine). On Cloudflare, the wait between alarms comes on top. A step that fails is retried after 5 seconds, then twice as long each time, up to a minute.
 
 ### `/v1/search`
 
@@ -281,7 +288,7 @@ An archived note is read by its path. A note that does not exist, or that the re
 - **With `path`, the memory is the new version of that note,** with `version` required.
   - The kind and the scope are the note's.
   - What the memory leaves out, the note keeps: the id, the owner's keys, tier, confidence, sources, entities, validity, abstract, `contradicts`, pin, evergreen, `status` and `link`.
-- **`level` does not exist:** the server decides it from the origin. **`pinned` is refused.**
+- **`level` does not exist:** the server decides it from the origin. **`pinned` and `aliases` are refused.**
 
 ```json
 { "ok": true, "action": "written", "path": "memory/preferences/coffee-without-sugar.md", "version": "9c41…" }
@@ -342,6 +349,7 @@ The rule's refusals are responses, with 200 and `ok: false`. The status changes 
 | 413 | `{"ok": false, "reason": "too_large"}` | The request, or the note, is too large |
 | 503 | `{"ok": false, "reason": "vault_off"}` | The vault is not configured |
 | 503 | `{"ok": false, "reason": "unavailable"}` | GitHub or the index failed; try again |
+| 503 | `{"ok": false, "reason": "rebuilding"}` | The index is being rebuilt after a new schema; try again in a few minutes |
 
 | `reason` | Meaning |
 |---|---|
@@ -350,6 +358,7 @@ The rule's refusals are responses, with 200 and `ok: false`. The status changes 
 | `scope_not_allowed` | The scope, or the note's folder, is not the client's |
 | `cron` | A scheduled routine does not write |
 | `pinned` | No request pins a note |
+| `aliases` | No request sets a note's other names: they only come from the vault |
 | `owners_note` | The note counts as the owner's, and the write is not the owner's word |
 | `core_note` | The note belongs to the core: pinned in the global scope or the client's, or in a `profile/` |
 | `archived` | The note is archived |

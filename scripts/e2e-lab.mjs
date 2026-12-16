@@ -348,10 +348,52 @@ async function requestDoesNotChooseTheWriter() {
   }
 }
 
+/** #103: every check reads the memory, so the run starts once it no longer answers `rebuilding`. */
+async function rebuilt() {
+  const ready = await until(300, async () => {
+    const result = await call("reader", "/v1/search", { query: MARK, k: 1 });
+    return result.json?.reason !== "rebuilding";
+  });
+  check("the memory leaves `rebuilding` within 5 minutes", ready);
+}
+
+/**
+ * #103: an alias the owner gives a note in the vault finds it, and an agent's write that names a
+ * note's other names is refused. It pushes to the vault, so it runs last.
+ */
+async function aliases() {
+  // A token new on each run, which neither the note's title nor its body holds.
+  const alias = `zqalias${RUN}`;
+  const path = `memory/notes/e2e-alias-${RUN}.md`;
+  const text = `---\naliases: [${alias}]\n---\n\n# ${MARK} apelido\n\nNota sintética achada pelo apelido.\n`;
+  await github("PUT", `contents/${path}`, {
+    message: "E2E: a note with an alias",
+    content: Buffer.from(text, "utf8").toString("base64"),
+  });
+  const found = await until(120, async () => {
+    const json = await answered("reader", "/v1/search", { query: alias, k: 10 });
+    return (
+      json.ok === true && Array.isArray(json.notes) && json.notes.some((note) => note.path === path)
+    );
+  });
+  check("reader finds a note by its alias", found);
+  const refused = await call("reader", "/v1/write", {
+    source: "agent",
+    title: `${MARK} com apelidos`,
+    body: "Nota sintética que tenta dar outro nome.",
+    kind: "note",
+    aliases: [alias],
+  });
+  check("a write that carries `aliases` is refused", refused.json?.reason === "aliases");
+}
+
 async function main() {
   // 1. Without a credential, the edge (or the Worker) refuses.
   const anonymous = await call(null, "/v1/pending", {});
   check("no credential: refused at the edge", [401, 302, 403].includes(anonymous.status));
+
+  // 1a. A rebuild after a new schema (#103) has ended.
+  await rebuilt();
 
   // 1b. A note counts before its commit (#84), before any alarm of this run is due.
   await acceptedCountsAtOnce();
@@ -506,6 +548,9 @@ async function main() {
   } else {
     check("reader sees the note with synthetic secrets after the commit", false);
   }
+
+  // 9. The aliases (#103): last, since it pushes to the vault.
+  await aliases();
 
   console.log(`\n${passed}/${passed + failures.length} passed (run ${RUN})`);
   if (failures.length > 0) process.exitCode = 1;

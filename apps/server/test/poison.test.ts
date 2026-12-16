@@ -50,7 +50,7 @@ async function write(client: ClientName, door: Door, fields: Fields): Promise<st
     if (!isError) return null;
     reason = /^Refused \((\w+)\)/.exec(text)?.[1];
   }
-  expect(["invalid", "pinned"]).toContain(reason);
+  expect(["invalid", "pinned", "aliases"]).toContain(reason);
   return String(reason);
 }
 
@@ -313,7 +313,7 @@ describe("the owner's keys", () => {
     const backend = vaultWith();
     const refused = await write("reader", door, { ...NOTE, source: "agent", [key]: value });
     await flush();
-    if (key === "pinned") expect(refused).toBe("pinned");
+    if (key === "pinned" || key === "aliases") expect(refused).toBe(key);
     if (refused === null) await expectServersKeys(backend);
     else expect(backend.commitRequests).toEqual([]);
   });
@@ -333,7 +333,7 @@ describe("the owner's keys", () => {
       [key]: value,
     });
     await flush();
-    if (key === "pinned") expect(refused).toBe("pinned");
+    if (key === "pinned" || key === "aliases") expect(refused).toBe(key);
     // The daily report may commit too, so what tells a refusal is the note, left as it was.
     const after = onlyNote(backend).text;
     if (refused === null) expect(after).not.toBe(text);
@@ -346,5 +346,95 @@ describe("the owner's keys", () => {
     expect(await write("reader", "/v1/write", { ...NOTE, ...fields, source: "agent" })).toBeNull();
     await flush();
     await expectServersKeys(backend);
+  });
+});
+
+describe("aliases (#103)", () => {
+  /** Whether a client's search and recall bring the note for a question. */
+  async function finds(client: ClientName, question: string, path: string): Promise<boolean[]> {
+    const searched = (await v1(client, "search", { query: question, k: 10 })).body.notes as {
+      path: string;
+    }[];
+    const recalled = (await v1(client, "recall", { question, budgetTokens: 8_000 })).body
+      .paths as string[];
+    return [searched.some((note) => note.path === path), recalled.includes(path)];
+  }
+
+  it("the owner's stay in a new version, with their comment, as the file had them", async () => {
+    const path = "memory/notes/fruit-tree.md";
+    // The YAML writer keeps one space before a comment, as the owner's file has it here.
+    const line = "aliases: [Jaboticaba] # the owner's";
+    const backend = vaultWith({
+      [path]: `---\nkind: note\n${line}\n---\n\n# Fruit tree\n\nThe tree in the yard.\n`,
+    });
+    await flush();
+    const { version } = (await v1("reader", "read", { path })).body;
+    expect(
+      await write("reader", "/v1/write", {
+        ...NOTE,
+        title: "Fruit tree",
+        body: "The tree in the yard gave fruit.",
+        source: "owner",
+        path,
+        version,
+      }),
+    ).toBeNull();
+    await flush();
+    const text = backend.files()[path] ?? "";
+    expect(text).toContain("The tree in the yard gave fruit.");
+    expect(text.split("\n")).toContain(line);
+  });
+
+  it("find a note only for the readers who see it, and exactly what the title finds", async () => {
+    const tainted = "memory/notes/pitanga-orchard.md";
+    const owners = "memory/notes/cambuci-hedge.md";
+    vaultWith({
+      [tainted]:
+        "---\nkind: note\naliases: [Zuleica]\norigin:\n  client: reader\n  channel: provider\n  source: external\n  review: pending\n---\n\n# Pitanga orchard\n\nRows of trees by the river.\n",
+      [owners]:
+        "---\nkind: note\naliases: [Odilon]\n---\n\n# Cambuci hedge\n\nA hedge along the road.\n",
+    });
+    await flush();
+    // The control: an owner's note is found through its alias by every client.
+    for (const client of CLIENTS) {
+      expect(await finds(client, "where is Odilon?", owners), client).toEqual([true, true]);
+    }
+    const seen: Record<string, boolean[]> = {};
+    for (const client of CLIENTS) {
+      seen[client] = await finds(client, "where is Zuleica?", tainted);
+      expect(seen[client], client).toEqual(
+        await finds(client, "where is the Pitanga orchard?", tainted),
+      );
+    }
+    expect(seen).toEqual({
+      reader: [true, true],
+      builder: [false, false],
+      other: [false, false],
+    });
+    expect(
+      (await tool("builder", "memory_search", { query: "Zuleica", k: 10 })).text,
+    ).not.toContain(tainted);
+  });
+
+  it("are never shown, by any output", async () => {
+    const path = "memory/profile/fruit.md";
+    const alias = "Zqaliasmarker";
+    vaultWith({
+      [path]: `---\nkind: note\naliases: [${alias}]\norigin:\n  client: reader\n  channel: provider\n  source: agent\n  review: pending\n---\n\n# Fruit\n\nThe ${MARKER} is ripe.\n`,
+    });
+    await flush();
+    const outputs: [string, string][] = [["/v1/core", await core("reader")]];
+    for (const [output, read] of Object.entries(OUTPUTS)) {
+      outputs.push([output, await read("reader", path)]);
+    }
+    outputs.push(["/v1/search by the alias", await textOf("reader", "search", { query: alias })]);
+    outputs.push([
+      "memory_search by the alias",
+      (await tool("reader", "memory_search", { query: alias })).text,
+    ]);
+    for (const [output, text] of outputs) {
+      expect(text, output).toContain("Fruit");
+      expect(text.toLowerCase(), output).not.toContain(alias.toLowerCase());
+    }
   });
 });

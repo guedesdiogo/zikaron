@@ -3,7 +3,12 @@
 import { reset } from "cloudflare:test";
 import { afterEach } from "vitest";
 import { clearKeyCache } from "../src/identity.ts";
-import { replaceBackendForTesting, replaceKeyFetcherForTesting, Vault } from "../src/index.ts";
+import {
+  replaceBackendForTesting,
+  replaceKeyFetcherForTesting,
+  replaceRebuildForTesting,
+  Vault,
+} from "../src/index.ts";
 
 // Tests run a vault's alarm by hand, with `runDurableObjectAlarm`. The runtime also fires it by the
 // clock, a second or five after it's set, and would overtake a test that stalls that long.
@@ -22,6 +27,8 @@ vault.alarm = async function (this: Vault, ...info: unknown[]) {
 
 afterEach(async () => {
   replaceBackendForTesting(undefined);
+  // A lowered step limit, or a pending failure, would leak into the next test (#103).
+  replaceRebuildForTesting(undefined);
   // Access keys are cached by team domain: each file generates its own.
   replaceKeyFetcherForTesting(undefined);
   clearKeyCache();

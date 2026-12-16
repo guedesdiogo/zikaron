@@ -172,6 +172,8 @@ const REASONS: Record<string, string> = {
   too_large: "The note is too large.",
   cron: "Scheduled routines do not write to the memory.",
   pinned: "No agent pins a note: pinned only comes from the vault.",
+  aliases:
+    "No agent names a note's other names: aliases only come from the vault. Write again without `aliases`.",
   owners_note:
     "The note counts as the owner's and does not change through this tool; write a new note.",
   core_note: "The note belongs to the core and only the owner changes it; write a new note.",
@@ -181,6 +183,7 @@ const REASONS: Record<string, string> = {
   unauthorized: "Client not authorized.",
   vault_off: "The memory is off.",
   unavailable: "The memory did not answer; try again.",
+  rebuilding: "The memory is being rebuilt; try again in a few minutes.",
 };
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: true };

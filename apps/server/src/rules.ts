@@ -14,6 +14,8 @@ export interface WriteClaim {
   context?: string;
   /** An agent never pins a note: `pinned` only comes from the vault. */
   pinned?: boolean;
+  /** An agent never names a note's other names: `aliases` only come from the vault (#103). */
+  aliases?: boolean;
 }
 
 /** The path's current version, when the write replaces it. */
@@ -33,6 +35,7 @@ export interface Previous {
 export type WriteRefusal =
   | "cron"
   | "pinned"
+  | "aliases"
   | "owners_note"
   | "core_note"
   | "archived"
@@ -57,7 +60,7 @@ function evidenceLine(value: string | undefined): string | null {
 
 /**
  * Decides the `origin` and `level` of a new version, or the refusal:
- * - a scheduled routine doesn't write, and no agent pins a note;
+ * - a scheduled routine doesn't write, no agent pins a note, and none sets its aliases;
  * - through the tool channel, nothing is `owner` or `explicit`;
  * - `agent` and `external` come in with `review: pending` and `level: inferred`, until the "yes";
  * - for a `privileged` client, a tainted note answers as nonexistent;
@@ -74,6 +77,7 @@ export function decideWrite(
 ): WriteDecision {
   if (claim.context === "cron") return { ok: false, reason: "cron" };
   if (claim.pinned === true) return { ok: false, reason: "pinned" };
+  if (claim.aliases === true) return { ok: false, reason: "aliases" };
   // The ceiling is an allowlist: only the provider can say the owner said it.
   const source: Source =
     claim.channel !== "provider" && claim.source === "owner" ? "agent" : claim.source;

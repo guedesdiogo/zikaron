@@ -17,6 +17,7 @@ const STATUS: Record<string, number> = {
   too_large: 413,
   vault_off: 503,
   unavailable: 503,
+  rebuilding: 503,
 };
 
 function answer(result: { ok: boolean; reason?: string }): Response {
@@ -60,7 +61,9 @@ const ROUTES: Record<string, (body: Body, vault: VaultStub, client: string) => P
     async core(body, vault, client) {
       const problems = fieldProblems(body, { budgetTokens: "number" });
       if (problems.length > 0) return invalid(...problems);
-      return json(200, await vault.core(client, body.budgetTokens as number | undefined));
+      const core = await vault.core(client, body.budgetTokens as number | undefined);
+      // A rebuild answers 503; the block itself keeps its body (#103).
+      return "reason" in core ? answer(core) : json(200, core);
     },
     async recall(body, vault, client) {
       const problems = fieldProblems(
@@ -69,13 +72,11 @@ const ROUTES: Record<string, (body: Body, vault: VaultStub, client: string) => P
         ["question"],
       );
       if (problems.length > 0) return invalid(...problems);
-      return json(
-        200,
-        await vault.recall(client, body.question as string, {
-          budgetTokens: body.budgetTokens as number | undefined,
-          includeArchived: body.includeArchived as boolean | undefined,
-        }),
-      );
+      const recall = await vault.recall(client, body.question as string, {
+        budgetTokens: body.budgetTokens as number | undefined,
+        includeArchived: body.includeArchived as boolean | undefined,
+      });
+      return "reason" in recall ? answer(recall) : json(200, recall);
     },
     async search(body, vault, client) {
       const problems = fieldProblems(

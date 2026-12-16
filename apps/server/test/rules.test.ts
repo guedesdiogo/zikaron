@@ -1,6 +1,7 @@
 // The write rule (ADR-0001 §4 and ADR-0003).
 import { describe, expect, it } from "vitest";
 import type { Client } from "../src/identity.ts";
+import { given, writeClaim } from "../src/notes.ts";
 import { decideWrite, mayForget, type Previous } from "../src/rules.ts";
 
 const READER: Client = { name: "reader", exposed: true, privileged: false, ownerClaims: true };
@@ -90,6 +91,42 @@ describe("decideWrite", () => {
       ok: false,
       reason: "pinned",
     });
+  });
+
+  it("no agent names a note's other names, on any channel or source, before the note is read (#103)", () => {
+    const worst: Previous = {
+      ...PLAIN,
+      ownerGrade: true,
+      tainted: true,
+      archived: true,
+      inCore: true,
+    };
+    for (const channel of ["provider", "tool"] as const) {
+      for (const source of ["owner", "agent", "external"] as const) {
+        for (const previous of [null, PLAIN, worst]) {
+          expect(decideWrite(READER, { channel, source, aliases: true }, previous)).toEqual({
+            ok: false,
+            reason: "aliases",
+          });
+          expect(decideWrite(BUILDER, { channel, source, aliases: true }, previous)).toEqual({
+            ok: false,
+            reason: "aliases",
+          });
+        }
+      }
+    }
+  });
+
+  it("a null `pinned` or `aliases` counts as absent (#103)", () => {
+    const claim = writeClaim(
+      { channel: "provider", source: "owner" },
+      { pinned: given(null) !== undefined, aliases: given(null) !== undefined },
+    );
+    expect(claim).toEqual({ channel: "provider", source: "owner" });
+    expect(decideWrite(READER, claim, null).ok).toBe(true);
+    expect(
+      writeClaim({ channel: "tool", source: "agent" }, { pinned: false, aliases: true }),
+    ).toEqual({ channel: "tool", source: "agent", aliases: true });
   });
 
   it("doesn't replace an archived or core note, not even on the owner's word", () => {

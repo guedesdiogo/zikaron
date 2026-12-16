@@ -56,6 +56,8 @@ export interface MemoryWriteInput {
   link?: string | null;
   /** Refused: `pinned` only comes from the vault. */
   pinned?: unknown;
+  /** Refused: a note's `aliases` only come from the vault (#103). */
+  aliases?: unknown;
 }
 
 export interface CoreResult {
@@ -95,8 +97,11 @@ export interface PendingNote {
   source: Source | null;
 }
 
-/** Refusals that don't depend on the note. */
-type Failure = { ok: false; reason: "unauthorized" | "vault_off" | "unavailable" };
+/** Refusals that don't depend on the note; `rebuilding` while the index is rebuilt in steps (#103). */
+type Failure = { ok: false; reason: "unauthorized" | "vault_off" | "unavailable" | "rebuilding" };
+
+/** What the core and the recall answer while the index is rebuilt in steps (#103). */
+export type Rebuilding = { ok: false; reason: "rebuilding" };
 type Invalid = { ok: false; reason: "invalid"; problems: string[] };
 
 export type SearchResult = { ok: true; text: string; notes: NoteHit[] } | Failure | Invalid;
@@ -122,6 +127,7 @@ export type WriteNoteResult =
         | "too_large"
         | "cron"
         | "pinned"
+        | "aliases"
         | "owners_note"
         | "core_note"
         | "not_own"
@@ -197,7 +203,10 @@ export function claimProblems(claim: unknown): string[] {
 }
 
 /** The claim as the write rule reads it, the evidence already stripped of secrets. */
-export function writeClaim(claim: NoteClaim, pinned: boolean): WriteClaim {
+export function writeClaim(
+  claim: NoteClaim,
+  keys: { pinned: boolean; aliases: boolean },
+): WriteClaim {
   const evidence =
     typeof claim.evidence === "string" ? sanitizeSecrets(claim.evidence).text : undefined;
   return {
@@ -205,7 +214,8 @@ export function writeClaim(claim: NoteClaim, pinned: boolean): WriteClaim {
     source: claim.source,
     ...(evidence === undefined ? {} : { evidence }),
     ...(typeof claim.context === "string" ? { context: claim.context } : {}),
-    ...(pinned ? { pinned: true } : {}),
+    ...(keys.pinned ? { pinned: true } : {}),
+    ...(keys.aliases ? { aliases: true } : {}),
   };
 }
 
