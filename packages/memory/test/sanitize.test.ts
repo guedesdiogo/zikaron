@@ -1222,6 +1222,46 @@ const unsettled = (input: string) => {
   return twice.text !== once.text || twice.redactions !== 0;
 };
 
+/** Names spaced from their value as far as main's filter read them: any run of white space. */
+const SPACED_NAMES = [
+  "DB_PASSWORD",
+  "api_key",
+  "MY_SECRET",
+  "password",
+  "senha",
+  '"password"',
+  "secret",
+  "token",
+  "X-Api-Key",
+  "Authorization",
+];
+const GAPS = [" ".repeat(21), " ".repeat(1_000), "\t".repeat(30), `\n${" ".repeat(30)}`];
+const SPACED = SPACED_NAMES.flatMap((name) =>
+  GAPS.flatMap((gap) => [
+    `${name}${gap}: ${FAKE_VALUE}`,
+    `${name}:${gap}${FAKE_VALUE}`,
+    `${name} =${gap}"${FAKE_VALUE}"`,
+  ]),
+);
+/** A longer name that ends in a database key's name is not one. */
+const PREFIXED_KEYS = [
+  "AZURE_STORAGE_PRIMARY_KEY",
+  "MASTER_CACHE_KEY",
+  "X_PUBLIC_KEY",
+  "user_primary_key",
+  "SESSION_UNIQUE_KEY",
+].map((name) => `${name}=${FAKE_VALUE}`);
+
+describe("sanitizeSecrets, as far as main's filter reaches (#46)", () => {
+  it.each(SPACED)("redacts the value in %j", (input) => {
+    expect(leaks(input, [FAKE_VALUE])).toBe(false);
+  });
+
+  it.each(PREFIXED_KEYS)("redacts %s", (input) => {
+    expect(leaks(input, [FAKE_VALUE])).toBe(false);
+  });
+});
+
 describe("sanitizeSecrets, idempotency (#46)", () => {
   it("changes nothing the second time, on the inputs of the other groups", () => {
     const inputs = [
@@ -1234,6 +1274,8 @@ describe("sanitizeSecrets, idempotency (#46)", () => {
       ...STAYS,
       ...STAYS_NOTES,
       ...D1_REDACTED.map(([input]) => input),
+      ...SPACED,
+      ...PREFIXED_KEYS,
     ];
     expect(inputs.filter(unsettled)).toEqual([]);
   });
@@ -1282,6 +1324,8 @@ describe("sanitizeSecrets, slow texts (#46)", () => {
       "**senha:** ",
       "token do wifi ",
       "a senha nova é ",
+      `senha:${" ".repeat(30)}`,
+      "X_PRIMARY_KEY=",
     ].map((piece) => [`${JSON.stringify(piece)} repeated`, repeated(piece)] as const),
     ...(
       [
@@ -1299,6 +1343,9 @@ describe("sanitizeSecrets, slow texts (#46)", () => {
         ["token", "\\n"],
         ["tokens: ", "4."],
         ["aws ", "a1b2"],
+        ["DB_PASSWORD", " "],
+        ["senha:", "\t"],
+        ["token", "\n "],
       ] as const
     ).map(
       ([start, piece]) => [`${JSON.stringify(piece)} after ${start}`, after(start, piece)] as const,

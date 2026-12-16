@@ -67,8 +67,8 @@ const VERB = String.raw`\s+(?:é|eh|is|es|era|was|está|fica)\s*[:=]?\s*`;
 const Q = String.raw`(?:\\{0,8}["']|\\{1,8}u002[27])`;
 /** What wraps a name, or comes before a value: quotes, bold, code. */
 const WRAPS = String.raw`(?:[*_\x60]|${Q}){0,3}`;
-/** Space, or an escaped tab or line break. */
-const WS = String.raw`(?:\s|\\{1,8}[nrt]){0,20}`;
+/** Any run of white space, as main reads it, and up to 20 escaped tabs or line breaks. */
+const WS = String.raw`\s*(?:\\{1,8}[nrt]\s*){0,20}`;
 const SEP = `${WS}(?:=>|={1,3}(?![=>])|:=|:(?!=))${WS}`;
 /** The start of a word, also right after an escaped line break. */
 const START = String.raw`(?:\b|(?<=\\[nrt]))`;
@@ -314,11 +314,11 @@ const NAMED_RULES: readonly Rule[] = [
     ),
     markers: ["auth", "credential", "apikey", "accountkey", "-key", "-token", "-secret"],
   },
-  // Environment variables, in any case. A database's keys are not credentials.
+  // Environment variables, in any case. A database's key, by its bare name, is not a credential.
   {
     kind: "env_secret",
     pattern: new RegExp(
-      `${START}(?!(?:[A-Z0-9_]{0,80}_)?(?:primary|foreign|partition|sort|cache|unique|composite|public)_key\\b)(?:[A-Z][A-Z0-9_]{0,200}_(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|CREDENTIALS?)|AWS_(?:SECRET_)?ACCESS_KEY[A-Z_]{0,40})${WRAPS}${value(1, WORD, `${SENTENCE}(?:(?<==>\\s{0,3})\\[)?[^\\s[]\\S*`)}`,
+      `${START}(?!(?:primary|foreign|partition|sort|cache|unique|composite|public)_key\\b)(?:[A-Z][A-Z0-9_]{0,200}_(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|CREDENTIALS?)|AWS_(?:SECRET_)?ACCESS_KEY[A-Z_]{0,40})${WRAPS}${value(1, WORD, `${SENTENCE}(?:(?<==>\\s{0,3})\\[)?[^\\s[]\\S*`)}`,
       "giu",
     ),
     markers: ["_key", "_token", "_secret", "_pass", "_pwd", "_credential"],
