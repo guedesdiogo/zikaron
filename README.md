@@ -15,7 +15,7 @@ Under construction: the v1 plan is [Epic 1](https://github.com/guedesdiogo/zikar
 
 ## Where it came from
 
-The format, the index, the search and the single writer come from [Kelpie](https://github.com/guedesdiogo/kelpie), which in turn follows the design of [ai-memory](https://github.com/akitaonrails/ai-memory). [ADR-0002](docs/adr/0002-extracao-do-kelpie.md) says what came over and what stayed behind.
+The format, the index, the search and the single writer come from [Kelpie](https://github.com/guedesdiogo/kelpie), which in turn follows the design of [ai-memory](https://github.com/akitaonrails/ai-memory). [ADR-0002](docs/adr/0002-extracao-do-kelpie.md) says what came over and what stayed behind. A [study of second brains](docs/studies/2026-12-16-second-brain.md) compares the design with the ideas of that field.
 
 ## Personal data
 
