@@ -1852,12 +1852,6 @@ export class Vault extends DurableObject<VaultEnv> {
     return { archived, owners };
   }
 
-  /**
-   * The memory report at `memory/_lint/report.md`, outside the index, through the queue, as the
-   * server itself: only when it changes, and removed when there is nothing. Records older than the
-   * window go first. A task the routine has just queued for archiving already counts as archived,
-   * so tomorrow's report, with nothing new, is the same.
-   */
   /** The title of the note at a path now, or null when there is none: never the file's name. */
   #titleAt(path: string): string | null {
     return this.#memory.current(path)?.title ?? null;
@@ -1887,14 +1881,25 @@ export class Vault extends DurableObject<VaultEnv> {
     ).map((row) => ({ ...row, title: this.#titleAt(row.path) }));
   }
 
-  /** The sync's stops that ended in the window: no good sync for 30 minutes, or 2 rounds or more. */
+  /**
+   * The sync's stops that ended in the window: 2 rounds or more, or no good sync for 30 minutes,
+   * which a single failed round followed by a lost alarm also is.
+   */
   #episodeFindings(since: number): ReportFindings["episodes"] {
     return this.#exec<{ started_at: number; ended_at: number; rounds: number }>(
-      "SELECT started_at, ended_at, rounds FROM sync_stops WHERE ended_at >= ? AND rounds != 1",
+      `SELECT started_at, ended_at, rounds FROM sync_stops
+        WHERE ended_at >= ? AND (rounds != 1 OR ended_at - started_at > ?)`,
       since,
+      STALE_SYNC_MS,
     ).map((row) => ({ startedAt: row.started_at, endedAt: row.ended_at, rounds: row.rounds }));
   }
 
+  /**
+   * The memory report at `memory/_lint/report.md`, outside the index, through the queue, as the
+   * server itself: only when it changes, and removed when there is nothing. Records older than the
+   * window go first. A task the routine has just queued for archiving already counts as archived,
+   * so tomorrow's report, with nothing new, is the same.
+   */
   #report(now: number, ownersTasks: readonly NoteRef[], archivedToday: boolean): void {
     const since = now - REPORT_WINDOW_MS;
     this.#exec("DELETE FROM owner_changes WHERE at < ?", since);

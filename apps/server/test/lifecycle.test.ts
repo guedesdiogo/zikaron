@@ -782,9 +782,12 @@ describe("what waited for the owner, in the report (#115)", () => {
       sql.exec("UPDATE sync_stops SET started_at = ? WHERE ended_at IS NULL", now - DAY);
       sql.exec(
         `INSERT INTO sync_stops (started_at, ended_at, rounds) VALUES
-           (?, ?, 1), (?, ?, 0), (?, ?, 2)`,
+           (?, ?, 1), (?, ?, 1), (?, ?, 0), (?, ?, 2)`,
         now - 3_600_000,
         now - 1_800_000,
+        // One failed round, then no alarm for 40 minutes: a stop all the same.
+        now - 4 * DAY,
+        now - 4 * DAY + 2_400_000,
         now - 2 * DAY,
         now - 2 * DAY + 3_600_000,
         now - 9 * DAY,
@@ -804,7 +807,11 @@ describe("what waited for the owner, in the report (#115)", () => {
     expect(page).toContain(
       `- from ${daysAgo(2)} to ${daysAgo(2)}: no good sync, with no failed round`,
     );
-    expect(page).not.toContain(": 1 failed rounds");
+    const dayOf = (at: number) => new Date(at).toISOString().slice(0, 10);
+    expect(page).toContain(
+      `- from ${dayOf(now - 4 * DAY)} to ${dayOf(now - 4 * DAY + 2_400_000)}: 1 failed round\n`,
+    );
+    expect(page.match(/: 1 failed round/g)).toHaveLength(1);
     expect(page).toContain(`: other, the owner's edit won, on ${daysAgo(0)}`);
     expect(page).toContain(`- \`memory/notes/retida.md\`: pushed with markers on ${daysAgo(0)}`);
     for (const word of ["Zqperdido", "Zqretido", "_lint/report"]) {

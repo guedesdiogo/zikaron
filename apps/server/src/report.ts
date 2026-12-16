@@ -10,7 +10,7 @@ const GROUP_NOTES = 10;
 
 /** What the daily routine finds. The clients follow the client name pattern. */
 export interface ReportFindings {
-  /** The sync's stops that ended in the last week: `rounds` is 0 (no good sync for 30 minutes) or 2 or more. */
+  /** The sync's stops that ended in the last week: 2 rounds or more, or no good sync for 30 minutes. */
   episodes: { startedAt: number; endedAt: number; rounds: number }[];
   /** The writes that did not reach the vault. `title` is null when no note is at the path now. */
   lost: {
@@ -93,7 +93,7 @@ function episodesSection(episodes: ReportFindings["episodes"]): string | null {
           `- from ${day(stop.startedAt)} to ${day(stop.endedAt)}: ${
             stop.rounds === 0
               ? "no good sync, with no failed round"
-              : `${stop.rounds} failed rounds`
+              : `${stop.rounds} failed round${stop.rounds === 1 ? "" : "s"}`
           }`,
       ),
   );

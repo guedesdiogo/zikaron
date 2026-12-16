@@ -464,7 +464,7 @@ async function lostShows() {
       return;
     }
     const committed = await vaultFile(path);
-    await call("other", "/v1/write", {
+    const second = await call("other", "/v1/write", {
       source: "agent",
       evidence: `e2e:${RUN}:perdida`,
       title,
@@ -473,6 +473,10 @@ async function lostShows() {
       path,
       version: first.json.version,
     });
+    if (second.json?.ok !== true) {
+      check("other rewrites the note to lose", false);
+      return;
+    }
     // The owner's edit over the same lines, `updated` included, on the first version.
     const owners = committed.text
       .replace(/^updated: .*$/m, "updated: 2026-12-01T00:00:00.000Z")
