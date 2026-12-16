@@ -4,6 +4,7 @@
 - Date: 2026-12-16
 - Issue: [#37](https://github.com/guedesdiogo/zikaron/issues/37)
 - Amends: [ADR-0001](0001-identidade-e-confianca.md) §4
+- Amended by: [ADR-0005](0005-owners-interface-and-levels.md), "forget" reaches only the client's own notes (§2), as the stories of [#49](https://github.com/guedesdiogo/zikaron/issues/49) arrive
 - Asked for by Diogo in the conversation of 2026-12-16 («Sim, os dois», "Yes, both")
 
 The numbers 0004 and 0005 are reserved by the stories of [#35](https://github.com/guedesdiogo/zikaron/issues/35).
