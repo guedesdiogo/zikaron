@@ -47,8 +47,9 @@ describe("Vault forget", () => {
         ana,
       );
     });
+    // The leaked version, the clean one and the queued one, which counts at once (#84).
     expect(await sql(`SELECT count(*) AS n FROM versions WHERE path = '${ana}'`)).toEqual([
-      { n: 2 },
+      { n: 3 },
     ]);
 
     // The owner rewrote the history, so the leaked version is gone from git.

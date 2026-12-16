@@ -47,7 +47,8 @@ describe("the index follows the vault", () => {
       [{ path: "memory/people/bruno.md", content: "# Bruno\n\nSócio.\n" }],
       "x",
     );
-    // The alarm catches up before the GitHub work; after that, only the commit moves the index.
+    // The write is in the index at once (#84); the commit only moves the index's head along.
+    expect(await currentPaths(stub)).toContain("memory/people/bruno.md");
     await runDurableObjectAlarm(stub);
     let at = await heads(stub);
     expect(at.index).toBe(at.head);
