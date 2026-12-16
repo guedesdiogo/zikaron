@@ -78,16 +78,32 @@ Sister. Lives in [[Lisboa]].
       "kind: person\naliases: [Aninha] # added in Obsidian\n",
     );
     const v2 = await writeMemory(
-      { ...ANA, body: "Sister. Moved to [[Porto]].", entities: ["Ana Souza", "Porto"] },
+      {
+        ...ANA,
+        body: "Sister. Moved to [[Porto]].",
+        entities: ["Ana Souza", "Porto"],
+        abstract: "The owner's sister, now in Porto.",
+      },
       { at: "2026-11-01T09:30:00Z", existing: edited },
     );
     expect(v2.id).toBe(v1.id);
     expect(v2.text).toContain("aliases: [Aninha] # added in Obsidian\n");
     expect(v2.text.indexOf("aliases")).toBeLessThan(v2.text.indexOf("tier"));
     expect(v2.text).toContain("Moved to [[Porto]].");
+    expect(v2.text).toContain("abstract: The owner's sister, now in Porto.");
     expect(v2.text).not.toContain("Lisboa");
     expect(v2.text).toContain("updated: 2026-11-01T09:30:00Z");
-    expect(readNote("memory/people/ana-souza.md", v2.text)?.warnings).toEqual([]);
+    const note = readNote("memory/people/ana-souza.md", v2.text);
+    expect(note?.warnings).toEqual([]);
+    // The owner's aliases stay as they were, and the writer has no way to set or remove them (#103).
+    expect(note?.aliases.map((alias) => alias.name)).toEqual(["Aninha"]);
+    expect(v2.text.match(/aliases/g)).toHaveLength(1);
+    const v3 = await writeMemory({ ...ANA, aliases: ["Intrusa"] } as MemoryInput, {
+      at: "2026-11-01T10:00:00Z",
+      existing: v2.text,
+    });
+    expect(v3.text).toContain("aliases: [Aninha] # added in Obsidian\n");
+    expect(v3.text).not.toContain("Intrusa");
   });
 
   it("drops fields the new version doesn't have, and follows a `title` key", async () => {

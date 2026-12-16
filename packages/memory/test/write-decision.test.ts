@@ -241,6 +241,27 @@ describe("decideWrite", () => {
     );
   });
 
+  it("doesn't offer a note by its alias: a name in `entities` isn't that note (#103)", async () => {
+    await runInDurableObject(env.INDEX_HOST.getByName("decide-alias"), async (_instance, state) => {
+      const index = new MemoryIndex(state.storage);
+      const celia = "memory/notes/celia-duarte.md";
+      await index.applyCommit(
+        new FakeVault().commit({
+          [celia]: "---\nkind: note\naliases: [Celinha]\n---\n\n# Célia Duarte\n\nMadrinha.\n",
+        }),
+      );
+      // The search's entity lookup finds it by the alias; the write decision doesn't.
+      expect(index.entityHits(["celinha"]).map((hit) => hit.path)).toEqual([celia]);
+      const { qualifier, calls } = fakeQualifier({});
+      expect(
+        await decide(index, memory("Celinha veio jantar", { entities: ["Celinha"] }), {
+          qualifier,
+        }),
+      ).toEqual({ action: "ADD", source: "heuristic" });
+      expect(calls).toHaveLength(0);
+    });
+  });
+
   it("offers only notes of the memory's scope and kind", async () => {
     await withNotes(
       "decide-scope",

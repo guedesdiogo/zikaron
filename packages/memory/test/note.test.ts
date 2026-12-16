@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readNote } from "../src/index.ts";
+import { MAX_ALIASES, readNote } from "../src/index.ts";
 
 const KELPIE_NOTE = `---
 id: 3f9a1c2b7d4e5f60
@@ -205,6 +205,94 @@ describe("readNote", () => {
     expect(note?.entities.map((entity) => entity.name)).toEqual(many.slice(0, 10));
     expect(note?.validFrom).toBeNull();
     expect(note?.invalidAt).toBeNull();
+  });
+
+  describe("aliases (#103)", () => {
+    const read = (yaml: string) => readNote("memory/people/x.md", `---\n${yaml}\n---\n# X\n`);
+    const DROPPED = "some `aliases` were duplicates, invalid or over the limit; dropped";
+    const names = (yaml: string) => read(yaml)?.aliases.map((alias) => alias.name);
+
+    it("reads a list, folding each name's key", () => {
+      const note = read("aliases: [Celinha, Tia Célia]");
+      expect(note?.aliases).toEqual([
+        { name: "Celinha", key: "celinha" },
+        { name: "Tia Célia", key: "tia celia" },
+      ]);
+      expect(note?.warnings).toEqual([]);
+    });
+
+    it("reads one string as a list of one", () => {
+      expect(names("aliases: Celinha")).toEqual(["Celinha"]);
+      expect(read("aliases: Celinha")?.warnings).toEqual([]);
+    });
+
+    it("reads an empty list, or no key, as no aliases, without a warning", () => {
+      expect(read("aliases: []")).toMatchObject({ aliases: [], warnings: [] });
+      expect(read("kind: person")).toMatchObject({ aliases: [], warnings: [] });
+    });
+
+    it("drops a name of 65 characters, with the warning", () => {
+      const note = read(`aliases: [Ok, ${"x".repeat(65)}]`);
+      expect(note?.aliases.map((alias) => alias.name)).toEqual(["Ok"]);
+      expect(note?.warnings).toEqual([DROPPED]);
+      expect(names(`aliases: [${"x".repeat(64)}]`)).toEqual(["x".repeat(64)]);
+    });
+
+    it("drops a name with a control character, with the warning", () => {
+      const note = read('aliases: ["Ok", "Be\\u0007ll"]');
+      expect(note?.aliases.map((alias) => alias.name)).toEqual(["Ok"]);
+      expect(note?.warnings).toEqual([DROPPED]);
+    });
+
+    it("drops a duplicate by folded key, with the warning", () => {
+      const note = read("aliases: [Célia, celia]");
+      expect(note?.aliases.map((alias) => alias.name)).toEqual(["Célia"]);
+      expect(note?.warnings).toEqual([DROPPED]);
+    });
+
+    it("drops an item that isn't a string, without a warning", () => {
+      expect(read("aliases: [Celinha, 42, {a: 1}, null]")).toMatchObject({
+        aliases: [{ name: "Celinha", key: "celinha" }],
+        warnings: [],
+      });
+    });
+
+    it("reads only the first 100 items, without a warning for the rest", () => {
+      // The 100 copies of A give one name and the warning; B, the 101st, is never read.
+      const note = read(
+        `aliases: [${[...Array.from({ length: 100 }, () => "A"), "B"].join(", ")}]`,
+      );
+      expect(note?.aliases.map((alias) => alias.name)).toEqual(["A"]);
+      expect(note?.warnings).toEqual([DROPPED]);
+    });
+
+    it(`keeps the first ${MAX_ALIASES} of 11 names, with the warning`, () => {
+      const eleven = Array.from({ length: 11 }, (_, i) => `N${i}`);
+      const note = read(`aliases: [${eleven.join(", ")}]`);
+      expect(note?.aliases.map((alias) => alias.name)).toEqual(eleven.slice(0, 10));
+      expect(note?.warnings).toEqual([DROPPED]);
+    });
+
+    it("ignores a number or a map, with the standard warning", () => {
+      for (const yaml of ["aliases: 7", "aliases: {a: b}", "aliases: true"]) {
+        expect(read(yaml)).toMatchObject({
+          aliases: [],
+          warnings: ["`aliases` is invalid; ignored"],
+        });
+      }
+    });
+
+    it("doesn't read the legacy key `alias`, nor warn about it", () => {
+      expect(read("alias: Celinha")).toMatchObject({ aliases: [], warnings: [] });
+    });
+
+    it("never quotes a dropped name in a warning", () => {
+      const note = read(
+        `aliases: [Marker-Ok, Marker-Ok, "Marker-\\u0007", ${"Marker".repeat(11)}]`,
+      );
+      expect(note?.warnings).toEqual([DROPPED]);
+      expect(note?.warnings.join("\n")).not.toContain("Marker");
+    });
   });
 
   it("bounds what one note costs to index", () => {

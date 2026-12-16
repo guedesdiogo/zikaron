@@ -127,6 +127,7 @@ Every key is optional when reading. When Kelpie writes, it always sets `id`, `ki
 | `confidence` | a number from 0 to 1 | How sure the writer was | none |
 | `sources` | up to 20 strings, each one line of up to 300 characters | Where it came from: a wikilink to a vault note (`"[[2026-10-06-family-chat]]"`) or any reference, such as a message id | none |
 | `entities` | names of up to 64 characters; at most 10 are kept | What the memory is about | none; a bad name drops that name only |
+| `aliases` | a name, or a list of names, of up to 64 characters; the first 100 strings are read and at most 10 names kept | The note's other names, as Obsidian keeps them (#103): a nickname, a short name, a codename. The note is found by each one, and none is shown. Only the vault sets them: no client's write does, and Kelpie's writer keeps the file's as they are | none; a bad name, a duplicate or a name past the 10th is dropped, with one warning that quotes no name |
 | `valid_from`, `invalid_at` | `YYYY-MM-DD`, or a date-time with an offset; a real calendar date, so `2026-02-30` is invalid | When the fact starts and stops being true in the world. A date is the start of that day in UTC, and `invalid_at` must come after `valid_from` | always valid |
 | `evergreen` | `true` or `false` | Exempt from decay | `false` |
 | `pinned` | `true` or `false` | Loaded into the agent's always-loaded core, when the agent has it on and the note is in the global scope or the agent's own; and exempt from decay | `false` |
@@ -136,16 +137,16 @@ Every key is optional when reading. When Kelpie writes, it always sets `id`, `ki
 | `title` | a string | Overrides the heading; Kelpie keeps it in step with the title when it is present | the first `# ` heading, else the file name |
 
 How a file is read:
-- **YAML 1.2.** Dates stay strings, and `yes`/`no` are strings, not booleans. Duplicate keys and aliases (`&a`/`*a`) make the frontmatter invalid. A frontmatter block longer than 16 KB is ignored, and so are the keys `__proto__`, `constructor` and `prototype`.
+- **YAML 1.2.** Dates stay strings, and `yes`/`no` are strings, not booleans. Duplicate keys and YAML anchors and aliases (`&a`/`*a`) make the frontmatter invalid. A frontmatter block longer than 16 KB is ignored, and so are the keys `__proto__`, `constructor` and `prototype`.
 - **What one note may cost the index:** the first 262,144 characters of its body and its first 500 links are indexed, with a warning past either.
 - **A BOM before the fence is dropped, and CRLF fences are accepted.**
 - **Leniency.** An invalid value is ignored and noted as a warning, which the index keeps for lint. Invalid YAML leaves the note indexed with no frontmatter. A note is never dropped.
 - **The path wins.** If `kind` disagrees with the kind folder, or `scope` with the path, the folder and the path win, with a warning: moving a file in Obsidian is how the owner reclassifies it.
-- **Unknown keys are kept,** such as Obsidian's `aliases` and `tags`. Kelpie never removes them, and when it writes a new version it keeps them, with their comments, in their places.
+- **Unknown keys are kept,** such as Obsidian's `tags` and the legacy `alias`, which Obsidian 1.4 turned into `aliases`. Kelpie never removes them, and when it writes a new version it keeps them, with their comments, in their places. So does it keep `aliases`, which it reads but never manages.
 
 How Kelpie writes a new version:
 - **The input is the whole version.** A field Kelpie manages and the input leaves out is removed, and the body is replaced. A writer that keeps a field, such as a `pinned` the owner set in Obsidian, reads the note first and carries it over.
-- **A file whose frontmatter can't be read is refused,** rather than rewritten without the owner's keys. Examples: a half-saved edit, a duplicate key, aliases, or more than 16 KB. The owner fixes it first.
+- **A file whose frontmatter can't be read is refused,** rather than rewritten without the owner's keys. Examples: a half-saved edit, a duplicate key, YAML anchors and aliases, or more than 16 KB. The owner fixes it first.
 - **Text fields are one line,** with no control characters and no bidirectional overrides, which can make a title read differently from what it holds.
 
 ### Identity and versions
@@ -244,12 +245,13 @@ The index is one SQLite database inside the Context Store's Durable Object ([ADR
 | Table | Holds |
 |---|---|
 | `commits` | Every commit applied, with its order and time |
-| `versions` | One row per version of every indexed note: the commit that wrote it, its blob SHA, the commit it superseded, whether it is current, its ingestion window, and the parsed frontmatter and body. At most one current version per path |
-| `versions_fts` | FTS5 over title, abstract, body and the path's words. It uses `unicode61 remove_diacritics 2`, so "acucar" finds "açúcar" |
+| `versions` | One row per version of every indexed note: the commit that wrote it, its blob SHA, the commit it superseded, whether it is current, its ingestion window, and the parsed frontmatter and body, with its aliases one per line. At most one current version per path |
+| `versions_fts` | FTS5 over title, abstract, body, the path's words and the aliases. It uses `unicode61 remove_diacritics 2`, so "acucar" finds "açúcar". An alias weighs as the title does |
 | `entities` | Each version's entities. A version's title is also kept folded, so an entity's own page, the note titled with its name, can be found |
+| `aliases` | Each version's aliases, by folded key and name (#103). A table of their own, so no query of `entities` counts or prints them |
 | `links` | Each version's links, unresolved: they are resolved when read |
 | `embeddings` | Vectors keyed by blob SHA and model; filled by retrieval (#110) |
-| `meta` | The schema version |
+| `meta` | The schema version, and the rebuild's mark while a new schema waits for its rebuild |
 
 - **Applying a commit:**
   - each changed file outside the index is skipped;
@@ -263,12 +265,13 @@ The index is one SQLite database inside the Context Store's Durable Object ([ADR
   - Embeddings of content still in the history survive a rebuild: they are keyed by content, so they stay valid, and recomputing them costs model calls. Embeddings of content no longer in the history are deleted.
 - **Erasure** is the operator's job (ADR-0020 §4): rewrite the vault's git history, then rebuild the index. The rebuild drops every version, link and embedding of the erased text. Conversations keep the memory blocks their answered turns were sent with (#137), as they keep their history. They also keep the always-loaded core until it loads again; [context-store.md](https://github.com/guedesdiogo/kelpie/blob/f033cf3/docs/context-store.md#erasing-content) says how to make it load again.
 - **Search:** current versions only by default. With `asOf`, it searches the versions the vault held at that instant. With `validAt`, it keeps only memories valid in the world at that instant. It returns 1 to 100 results, 10 by default.
-- **Entity lookup:** the notes that name any of a set of entity keys, current or as of an instant. An entity's own page, a note titled with the name that lists it, comes first, a global one before a scoped one. Each key weighs one over the number of notes that name it, so a rarer name says more. A name on more than 50 of the versions the lookup sees is left out: it singles nothing out. The weight and the cap count those versions only, so notes in other scopes, and a note's past versions, don't switch a name off (#146).
-- **Neighbours:** the current notes one step from a note: the notes it links to, then the pages of the entities it names, global ones first. A note it contradicts is what it replaced, so it isn't a neighbour. A link to a merged note leads to the note it went into.
+- **Entity lookup:** the notes that name any of a set of entity keys, current or as of an instant. An entity's own page, a note titled with the name that lists it, or a note with the name among its aliases, comes first, a global one before a scoped one. A name with two pages, a title and another note's alias, ranks them the same, by the order below. A version counts once per name, however it names it. Each key weighs one over the number of notes that name it, so a rarer name says more. A name on more than 50 of the versions the lookup sees is left out: it singles nothing out. The weight and the cap count those versions only, so notes in other scopes, and a note's past versions, don't switch a name off (#146).
+- **Neighbours:** the current notes one step from a note: the notes it links to, then the pages of the entities it names, notes titled with the name or with it among their aliases, global ones first. A note it contradicts is what it replaced, so it isn't a neighbour. A link to a merged note leads to the note it went into.
 - **Scopes:** search, entity lookup, neighbours and a note's links can be limited to a set of scopes. Without one they see every scope. With one, links resolve among the notes in it, and a note outside it has no neighbours (#150).
   - **Residual, full-text ranking:** search ranks with bm25 statistics from the whole index, other scopes and past versions included, so notes outside the scopes can reorder the hits inside them. Since #131 a turn other than the owner's direct chat sees only its own conversation, but only the owner is admitted, so the hits it ranks are the owner's own. Revisit when someone else is admitted (#60), such as a group with outsiders ([#152](https://github.com/guedesdiogo/kelpie/issues/152)).
   - **Residual, unscoped reads:** backlinks, history, a path's current version, a version by commit and a note's entities take no scopes, and a note's links given scopes don't check the note itself. Recall and the memory tools pass them only notes they already found within the scopes; the lifecycle report reads the whole vault on purpose.
-- **A new schema version** drops the derived tables and starts empty, keeping the embeddings. The index then reports no last commit, which tells the sync to replay the vault from the start. Version 2 added the folded title. Version 3 added `merged_into` links.
+- **A new schema version** drops the derived tables and starts empty, keeping the embeddings. The index then reports no last commit, which tells the sync to replay the vault from the start. Version 2 added the folded title. Version 3 added `merged_into` links. Version 6 added the aliases (#103).
+- **The rebuild's mark:** when a stored index of another schema starts over, the same transaction sets `meta.rebuild`. A fresh storage gets none. The mark says the vault's rebuild hasn't finished, and only the end of that rebuild deletes it: `finishRebuild()`, or any full rebuild, which replays the whole index. A rebuild in steps applies at most 200 files or 2 MB at a time, and always at least one file. Until the server rebuilds in steps (#103, part 2), it ignores the mark and rebuilds in one go before it reads.
 
 ## Retrieval
 
@@ -592,7 +595,7 @@ Before a new memory is written, `decideWrite` says whether it is news (#111). A 
   - `NOOP`: the note at `path` already says it.
 - **Candidates, without a model:** current notes in the memory's scope and of its kind that haven't expired at the `now` the writer gives, so a decision never points at another scope's note. Three lookups find them, taken in turn, five at most:
   1. the same title;
-  2. a shared entity;
+  2. a shared entity, by its entities only: a note whose alias is that name isn't taken for it (#103);
   3. a vector at or above the low end of the model's contradiction band, when the writer embedded the memory.
 - **Its exact twin is a `NOOP` with no question:** a note of its scope and kind with the same title, body and validity, looked for first among every note with its title, expired ones too.
 - **Otherwise the agent's qualifier** (Clef, or Jev) answers one `choice` per candidate in one call: duplicate, refines, replaces or unrelated. The memory and the notes are in its state, marked as data, not instructions, at 1,200 characters each.

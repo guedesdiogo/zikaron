@@ -39,8 +39,8 @@ export function foldKey(text: string): string {
   return text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 }
 
-/** Drops invalid names and duplicates (by key), in order, and keeps at most `MAX_ENTITIES`. */
-export function normalizeEntities(raw: readonly string[]): Entity[] {
+/** Drops invalid names and duplicates (by key), in order, and keeps at most `max`. */
+export function normalizeEntities(raw: readonly string[], max = MAX_ENTITIES): Entity[] {
   const seen = new Set<string>();
   const out: Entity[] = [];
   for (const item of raw) {
@@ -48,7 +48,7 @@ export function normalizeEntities(raw: readonly string[]): Entity[] {
     if (entity === null || seen.has(entity.key)) continue;
     seen.add(entity.key);
     out.push(entity);
-    if (out.length === MAX_ENTITIES) break;
+    if (out.length === max) break;
   }
   return out;
 }

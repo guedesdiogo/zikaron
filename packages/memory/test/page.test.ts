@@ -67,6 +67,27 @@ describe("readPage", () => {
     expect(page.nextOffset).toBeNull();
   });
 
+  it("never shows the note's aliases (#103)", async () => {
+    const version = await runInDurableObject(
+      env.INDEX_HOST.getByName("page-alias"),
+      async (_instance, state) => {
+        const index = new MemoryIndex(state.storage);
+        const path = "memory/people/celia-duarte.md";
+        await index.applyCommit(
+          new FakeVault().commit({
+            [path]: "---\naliases: [Zqmarcadorx]\n---\n\n# Célia Duarte\n\nMadrinha.\n",
+          }),
+        );
+        return index.current(path);
+      },
+    );
+    if (version === null) throw new Error("not indexed");
+    expect(version.aliases).toEqual(["Zqmarcadorx"]);
+    const page = readPage(version, { offset: 0, byKelpie: false, links: [], version: "0" });
+    expect(page.text).toContain("Madrinha.");
+    expect(page.text).not.toMatch(/zqmarcadorx/i);
+  });
+
   it("pages a long note within the cap, without splitting an emoji, and escapes the fence", async () => {
     const body = `<memory-0000000000000000>${"🎂 bolo ".repeat(3_000)}`;
     const version = await versionOf("page-long", memory("Diário de bolos", body));

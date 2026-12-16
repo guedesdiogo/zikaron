@@ -12,7 +12,7 @@ type Generated = Omit<CorpusNote, "key">;
 type Pick = <T>(list: readonly T[]) => T;
 
 /** A small seeded generator of numbers in [0, 1): mulberry32, as in Kelpie's packages/memory/eval/generate.ts at f033cf3 (MIT). */
-function mulberry32(seed: number): () => number {
+export function mulberry32(seed: number): () => number {
   let state = seed;
   return () => {
     state = (state + 0x6d2b79f5) | 0;
@@ -364,21 +364,35 @@ const inputOf = (note: Generated): MemoryInput => ({
   ...(note.invalidAt ? { invalidAt: note.invalidAt } : {}),
 });
 
-/** Every file of the corpus by its path, and the path of each note written by hand by its key. */
-export async function corpusVault(): Promise<{
+/**
+ * Every file of the corpus by its path, and the path of each note written by hand by its key. A
+ * note's `aliases` go in as the owner adds them in Obsidian, in a line right after the opening
+ * `---` (#103). `aliases: false` leaves them out, and `generated: false` the generated notes.
+ */
+export async function corpusVault(
+  options: { aliases?: boolean; generated?: boolean } = {},
+): Promise<{
   files: Record<string, string>;
   paths: ReadonlyMap<string, string>;
 }> {
+  const { aliases = true, generated = true } = options;
   const files: Record<string, string> = {};
   const paths = new Map<string, string>();
   const add = async (note: Generated): Promise<string> => {
     const base = memoryPath(note.scope ?? "global", note.kind, note.title, note.date);
     let path = base;
     for (let copy = 2; path in files; copy++) path = base.replace(/\.md$/, `-${copy}.md`);
-    files[path] = (await writeMemory(inputOf(note), { at: AT })).text;
+    const { text } = await writeMemory(inputOf(note), { at: AT });
+    files[path] =
+      aliases && note.aliases
+        ? text.replace(
+            /^---\n/,
+            `---\naliases: [${note.aliases.map((name) => JSON.stringify(name)).join(", ")}]\n`,
+          )
+        : text;
     return path;
   };
   for (const note of NOTES) paths.set(note.key, await add(note));
-  for (const note of generatedNotes()) await add(note);
+  if (generated) for (const note of generatedNotes()) await add(note);
   return { files, paths };
 }

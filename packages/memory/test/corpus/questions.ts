@@ -5,9 +5,17 @@ import type { Language } from "./notes.ts";
 /**
  * What a question tests: a fact in the note's own words; the same fact in other words; a fact that
  * changed, with an older note that still says the old one; an answer that takes two notes; how
- * something is done or why it was decided; an answer written in the other language.
+ * something is done or why it was decided; an answer written in the other language; a note asked
+ * about by its alias, another name the owner gives it (#103).
  */
-export type About = "fact" | "paraphrase" | "update" | "two-notes" | "procedure" | "other-language";
+export type About =
+  | "fact"
+  | "paraphrase"
+  | "update"
+  | "two-notes"
+  | "procedure"
+  | "other-language"
+  | "alias";
 
 export interface CorpusQuestion {
   /** `pt-01`, `en-01`. */
@@ -79,6 +87,9 @@ export const QUESTIONS: readonly CorpusQuestion[] = [
     ["other-language", "Quem é a minha contadora dos contratos de fora?", "hannah"],
     ["other-language", "Que banco de dados o Lighthouse usa?", "database"],
     ["other-language", "Em que cidade a Grace mora?", "grace"],
+    ["alias", "Onde mora a Celinha?", "celia"],
+    ["alias", "Quem toma conta do Recanto?", "chacara"],
+    ["alias", "Por que começou a Operação Tamarindo?", "estoque"],
   ]),
   ...numbered("en", [
     ["fact", "When is Grace's birthday?", "grace"],
@@ -145,5 +156,8 @@ export const QUESTIONS: readonly CorpusQuestion[] = [
       "oficina",
     ],
     ["other-language", "How do I take my coffee?", "cafe"],
+    ["alias", "Where does Nan live?", "moira"],
+    ["alias", "Who looks after the Burrow?", "farm"],
+    ["alias", "Why did Project Kestrel start?", "kestrel"],
   ]),
 ];

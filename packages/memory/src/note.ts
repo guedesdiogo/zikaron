@@ -32,6 +32,8 @@ const MAX_ABSTRACT_LENGTH = 300;
 /** What one note may cost the index: a larger body is indexed in part, and extra links dropped. */
 export const MAX_BODY_LENGTH = 262_144;
 export const MAX_LINKS = 500;
+/** A note's other names (#103): a handful, as Obsidian's `aliases` holds them. */
+export const MAX_ALIASES = 10;
 /** Keys that would stand in for an object's prototype when a caller copies the frontmatter. */
 const RESERVED_KEYS = ["__proto__", "constructor", "prototype"];
 
@@ -71,6 +73,11 @@ export interface Note {
   confidence: number | null;
   sources: string[];
   entities: Entity[];
+  /**
+   * The note's other names, from Obsidian's `aliases`: an owner's key, which only a file in the vault
+   * sets, never a client's write (#103). They change what finds the note, not what it shows.
+   */
+  aliases: Entity[];
   /** World time: when the fact starts and stops being true. ISO dates or date-times. */
   validFrom: string | null;
   invalidAt: string | null;
@@ -227,6 +234,19 @@ export function readNote(path: string, text: string): Note | null {
   if (entities.length < rawEntities.length) {
     warnings.push("some `entities` were duplicates, invalid or over the limit; dropped");
   }
+  // As `entities` are read, with a cap of their own. `alias`, the key before Obsidian 1.4, isn't.
+  const rawAliases =
+    field(frontmatter, "aliases", warnings, (value) =>
+      typeof value === "string"
+        ? [value]
+        : Array.isArray(value)
+          ? value.filter((item): item is string => typeof item === "string").slice(0, 100)
+          : null,
+    ) ?? [];
+  const aliases = normalizeEntities(rawAliases, MAX_ALIASES);
+  if (aliases.length < rawAliases.length) {
+    warnings.push("some `aliases` were duplicates, invalid or over the limit; dropped");
+  }
   const sources = field(
     frontmatter,
     "sources",
@@ -285,6 +305,7 @@ export function readNote(path: string, text: string): Note | null {
     ),
     sources: sources ?? [],
     entities,
+    aliases,
     validFrom,
     invalidAt,
     evergreen: flag("evergreen"),

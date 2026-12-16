@@ -71,6 +71,8 @@ export interface IndexedVersion {
   validFrom: number | null;
   invalidAt: number | null;
   title: string;
+  /** The note's other names, the owner's (#103): they find the note, and are never shown. */
+  aliases: string[];
   abstract: string | null;
   body: string;
   /** Out of lookups unless asked for (#6). */
@@ -135,14 +137,43 @@ export interface IndexDump {
   commits: { sha: string; seq: number; committedAt: number; recordedAt: number }[];
   versions: IndexedVersion[];
   entities: { path: string; commit: string; key: string; name: string }[];
+  aliases: { path: string; commit: string; key: string; name: string }[];
   links: { path: string; commit: string; kind: string; by: string; target: string }[];
 }
 
 /**
  * Version 4 (#6) added `archived`, `status`, `link` and the `origin` columns; version 5 (#9),
- * `origin_invalid`.
+ * `origin_invalid`; version 6 (#103), the `aliases` column, its full-text column and its table.
  */
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
+
+/**
+ * A rebuild in steps (#103) applies at most this many files, and this many UTF-8 bytes, at a time:
+ * each step stays far below the 30 seconds of CPU a Durable Object invocation gets.
+ */
+export const REBUILD_STEP_FILES = 200;
+export const REBUILD_STEP_BYTES = 2_000_000;
+
+/**
+ * The next batch of a rebuild in steps: the longest prefix of `files`, in the order given, with at
+ * most `limits.files` files and `limits.bytes` bytes in all, and always the first file, however
+ * large, so every step moves on.
+ */
+export function rebuildBatch<T extends { bytes: number }>(
+  files: readonly T[],
+  limits: { files: number; bytes: number },
+): T[] {
+  const batch: T[] = [];
+  let bytes = 0;
+  for (const file of files) {
+    if (batch.length > 0 && (batch.length === limits.files || bytes + file.bytes > limits.bytes)) {
+      break;
+    }
+    batch.push(file);
+    bytes += file.bytes;
+  }
+  return batch;
+}
 
 const DERIVED_SCHEMA = `
 CREATE TABLE commits (
@@ -179,6 +210,7 @@ CREATE TABLE versions (
   link_path TEXT NOT NULL,
   link_name TEXT NOT NULL,
   title_key TEXT NOT NULL,
+  aliases TEXT NOT NULL,
   frontmatter TEXT NOT NULL,
   warnings TEXT NOT NULL,
   archived INTEGER NOT NULL,
@@ -200,23 +232,23 @@ CREATE INDEX versions_link_name ON versions (link_name) WHERE is_current = 1;
 CREATE INDEX versions_title_key ON versions (title_key) WHERE is_current = 1;
 CREATE INDEX versions_memory_id ON versions (memory_id) WHERE memory_id IS NOT NULL;
 CREATE VIRTUAL TABLE versions_fts USING fts5(
-  title, abstract, body, path_search,
+  title, abstract, body, path_search, aliases,
   content = 'versions', content_rowid = 'rowid',
   tokenize = "unicode61 remove_diacritics 2"
 );
 CREATE TRIGGER versions_fts_ai AFTER INSERT ON versions BEGIN
-  INSERT INTO versions_fts (rowid, title, abstract, body, path_search)
-    VALUES (new.rowid, new.title, new.abstract, new.body, new.path_search);
+  INSERT INTO versions_fts (rowid, title, abstract, body, path_search, aliases)
+    VALUES (new.rowid, new.title, new.abstract, new.body, new.path_search, new.aliases);
 END;
 CREATE TRIGGER versions_fts_ad AFTER DELETE ON versions BEGIN
-  INSERT INTO versions_fts (versions_fts, rowid, title, abstract, body, path_search)
-    VALUES ('delete', old.rowid, old.title, old.abstract, old.body, old.path_search);
+  INSERT INTO versions_fts (versions_fts, rowid, title, abstract, body, path_search, aliases)
+    VALUES ('delete', old.rowid, old.title, old.abstract, old.body, old.path_search, old.aliases);
 END;
-CREATE TRIGGER versions_fts_au AFTER UPDATE OF title, abstract, body, path_search ON versions BEGIN
-  INSERT INTO versions_fts (versions_fts, rowid, title, abstract, body, path_search)
-    VALUES ('delete', old.rowid, old.title, old.abstract, old.body, old.path_search);
-  INSERT INTO versions_fts (rowid, title, abstract, body, path_search)
-    VALUES (new.rowid, new.title, new.abstract, new.body, new.path_search);
+CREATE TRIGGER versions_fts_au AFTER UPDATE OF title, abstract, body, path_search, aliases ON versions BEGIN
+  INSERT INTO versions_fts (versions_fts, rowid, title, abstract, body, path_search, aliases)
+    VALUES ('delete', old.rowid, old.title, old.abstract, old.body, old.path_search, old.aliases);
+  INSERT INTO versions_fts (rowid, title, abstract, body, path_search, aliases)
+    VALUES (new.rowid, new.title, new.abstract, new.body, new.path_search, new.aliases);
 END;
 CREATE TABLE entities (
   version INTEGER NOT NULL,
@@ -225,6 +257,14 @@ CREATE TABLE entities (
   PRIMARY KEY (version, key)
 ) WITHOUT ROWID;
 CREATE INDEX entities_key ON entities (key);
+-- A note's other names (#103): a table of their own, so no query of entities counts or prints them.
+CREATE TABLE aliases (
+  version INTEGER NOT NULL,
+  key TEXT NOT NULL,
+  name TEXT NOT NULL,
+  PRIMARY KEY (version, key)
+) WITHOUT ROWID;
+CREATE INDEX aliases_key ON aliases (key);
 CREATE TABLE links (
   version INTEGER NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('link', 'embed', 'source', 'contradicts', 'merged_into')),
@@ -242,6 +282,7 @@ const DERIVED_OBJECTS = [
   "TABLE IF EXISTS versions_fts",
   "TABLE IF EXISTS links",
   "TABLE IF EXISTS entities",
+  "TABLE IF EXISTS aliases",
   "TABLE IF EXISTS versions",
   "TABLE IF EXISTS commits",
 ];
@@ -405,6 +446,7 @@ type VersionRow = {
   valid_from: number | null;
   invalid_at: number | null;
   title: string;
+  aliases: string;
   abstract: string | null;
   body: string;
   frontmatter: string;
@@ -422,7 +464,8 @@ type VersionRow = {
 
 const VERSION_COLUMNS = `v.path, v.commit_sha, v.blob_sha, v.supersedes_commit, v.is_current, v.recorded_at,
   v.replaced_at, v.replaced_by_commit, v.memory_id, v.scope, v.kind, v.tier, v.level, v.confidence,
-  v.evergreen, v.pinned, v.valid_from, v.invalid_at, v.title, v.abstract, v.body, v.frontmatter,
+  v.evergreen, v.pinned, v.valid_from, v.invalid_at, v.title, v.aliases, v.abstract, v.body,
+  v.frontmatter,
   v.warnings, v.archived, v.status, v.link, v.origin_client, v.origin_channel, v.origin_source,
   v.origin_evidence, v.origin_review, v.origin_taint`;
 
@@ -447,6 +490,8 @@ function toVersion(row: VersionRow): IndexedVersion {
     validFrom: row.valid_from,
     invalidAt: row.invalid_at,
     title: row.title,
+    // Joined by line breaks, which no name holds; "" is none.
+    aliases: row.aliases === "" ? [] : row.aliases.split("\n"),
     abstract: row.abstract,
     body: row.body,
     archived: row.archived === 1,
@@ -493,7 +538,24 @@ export class MemoryIndex {
         "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)",
         `${SCHEMA_VERSION}`,
       );
+      // A stored index of another schema has a vault to rebuild; a fresh storage has none (#103).
+      if (version !== undefined) {
+        this.#exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('rebuild', '1')");
+      }
     });
+  }
+
+  /**
+   * Whether the index started over for a new schema and the vault hasn't finished rebuilding it
+   * (#103). Only that start sets the mark; `finishRebuild()` and every full rebuild delete it.
+   */
+  rebuilding(): boolean {
+    return this.#exec("SELECT 1 AS one FROM meta WHERE key = 'rebuild'").length > 0;
+  }
+
+  /** Deletes the rebuild's mark, inside the caller's transaction if it holds one. */
+  finishRebuild(): void {
+    this.#exec("DELETE FROM meta WHERE key = 'rebuild'");
   }
 
   #serialize<T>(task: () => Promise<T>): Promise<T> {
@@ -584,10 +646,11 @@ export class MemoryIndex {
         `INSERT INTO versions (path, commit_sha, commit_seq, blob_sha, supersedes_commit, is_current,
            recorded_at, memory_id, scope, kind, tier, level, confidence, evergreen, pinned,
            valid_from, invalid_at, title, abstract, body, path_search, link_path, link_name,
-           title_key, frontmatter, warnings, archived, status, link, origin_client, origin_channel,
-           origin_source, origin_evidence, origin_review, origin_taint, origin_invalid)
+           title_key, aliases, frontmatter, warnings, archived, status, link, origin_client,
+           origin_channel, origin_source, origin_evidence, origin_review, origin_taint,
+           origin_invalid)
          VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-           ?, ?, ?, ?, ?, ?, ?, ?)
+           ?, ?, ?, ?, ?, ?, ?, ?, ?)
          RETURNING rowid`,
         change.path,
         commit.sha,
@@ -612,6 +675,7 @@ export class MemoryIndex {
         linkPath,
         linkName,
         titleKey(note.title),
+        note.aliases.map((alias) => alias.name).join("\n"),
         JSON.stringify(note.frontmatter),
         JSON.stringify(note.warnings),
         note.archived ? 1 : 0,
@@ -634,6 +698,14 @@ export class MemoryIndex {
           entity.name,
         );
       }
+      for (const alias of note.aliases) {
+        this.#exec(
+          "INSERT INTO aliases (version, key, name) VALUES (?, ?, ?)",
+          rowid,
+          alias.key,
+          alias.name,
+        );
+      }
       for (const link of note.links) {
         this.#exec(
           "INSERT OR IGNORE INTO links (version, kind, by, target) VALUES (?, ?, ?, ?)",
@@ -650,13 +722,17 @@ export class MemoryIndex {
 
   /**
    * Drops every derived row and replays the vault's history, oldest commit first. Embeddings of
-   * content still in the history are kept: they are keyed by content, so they stay valid.
+   * content still in the history are kept: they are keyed by content, so they stay valid. It
+   * replays the whole index, so it ends a rebuild the new schema asked for (#103).
    */
   rebuild(history: Iterable<VaultCommit> | AsyncIterable<VaultCommit>): Promise<void> {
     return this.#serialize(async () => {
       this.#storage.transactionSync(() => this.#dropDerived());
       for await (const commit of history) this.#apply(commit);
-      this.#dropUnusedEmbeddings();
+      this.#storage.transactionSync(() => {
+        this.#dropUnusedEmbeddings();
+        this.finishRebuild();
+      });
     });
   }
 
@@ -669,6 +745,7 @@ export class MemoryIndex {
     this.#dropDerived();
     for (const step of steps) this.applyNow(step, authored);
     this.#dropUnusedEmbeddings();
+    this.finishRebuild();
   }
 
   #dropDerived(): void {
@@ -1038,7 +1115,7 @@ export class MemoryIndex {
       `SELECT ${HIT_COLUMNS}
        FROM versions_fts JOIN versions v ON v.rowid = versions_fts.rowid
        WHERE versions_fts MATCH ? AND ${filter}
-       ORDER BY bm25(versions_fts, 4.0, 2.0, 1.0, 2.0), v.path
+       ORDER BY bm25(versions_fts, 4.0, 2.0, 1.0, 2.0, 4.0), v.path
        LIMIT ?`,
       query,
       ...bindings,
@@ -1064,26 +1141,45 @@ export class MemoryIndex {
    * as ai-memory weighs its entity stream, and a key on more than `MAX_ENTITY_VERSIONS` is left out.
    * Both count only the versions this lookup sees, so notes in other scopes, and a note's past
    * versions, don't switch a name off. Current versions only, unless `asOf` asks for the past.
+   *
+   * A note's alias makes it that name's page too, as its title does (#103), and a version counts
+   * once per key however it names it. With `aliases: false`, as the write decision asks, aliases
+   * are left out.
    */
-  entityHits(keys: readonly string[], options: SearchOptions = {}): SearchHit[] {
+  entityHits(
+    keys: readonly string[],
+    options: SearchOptions & { aliases?: boolean } = {},
+  ): SearchHit[] {
     const asked = [...new Set(keys)].slice(0, MAX_KEYS);
     if (asked.length === 0) return [];
-    const [filter, bindings] = versionFilter(options);
+    const { aliases = true, ...searchOptions } = options;
+    const [filter, bindings] = versionFilter(searchOptions);
+    const json = JSON.stringify(asked);
     // The keys go as one JSON array: 64 keys and 64 scopes as placeholders would pass the 100
-    // parameters a Durable Object's SQL statement may bind.
+    // parameters a Durable Object's SQL statement may bind. With aliases they go twice, and the
+    // filter still once.
+    const aliased = aliases
+      ? `UNION ALL
+           SELECT version, key, 1 AS page FROM aliases WHERE key IN (SELECT value FROM json_each(?))`
+      : "";
     return this.#exec<HitRow>(
       `WITH named AS (
-         SELECT e.version, e.key FROM entities e JOIN versions v ON v.rowid = e.version
-         WHERE e.key IN (SELECT value FROM json_each(?)) AND ${filter}
+         SELECT u.version, u.key, max(u.page) AS page FROM (
+           SELECT version, key, 0 AS page FROM entities WHERE key IN (SELECT value FROM json_each(?))
+           ${aliased}
+         ) u JOIN versions v ON v.rowid = u.version
+         WHERE ${filter} GROUP BY u.version, u.key
        ),
        pages AS (SELECT key, count(*) AS n FROM named GROUP BY key HAVING count(*) <= ?)
        SELECT ${HIT_COLUMNS}
        FROM named JOIN pages ON pages.key = named.key JOIN versions v ON v.rowid = named.version
        GROUP BY v.rowid
-       ORDER BY max(CASE WHEN v.title_key <> named.key THEN 0 WHEN v.scope = 'global' THEN 2 ELSE 1 END) DESC,
+       ORDER BY max(CASE WHEN v.title_key <> named.key AND named.page = 0 THEN 0
+                         WHEN v.scope = 'global' THEN 2 ELSE 1 END) DESC,
          sum(1.0 / pages.n) DESC, v.path
        LIMIT ?`,
-      JSON.stringify(asked),
+      json,
+      ...(aliases ? [json] : []),
       ...bindings,
       MAX_ENTITY_VERSIONS,
       limitOf(options),
@@ -1092,7 +1188,8 @@ export class MemoryIndex {
 
   /**
    * Current notes one step from this one: the notes it links to, then the pages of the entities it
-   * names, notes titled with that name, as if it linked to them, global ones first. With `scopes`,
+   * names, notes titled with that name or with it among their aliases (#103), as if it linked to
+   * them, global ones first. With `scopes`,
    * only notes in them, its links resolve among them, and a note outside them has no neighbours.
    */
   neighbours(
@@ -1168,9 +1265,12 @@ export class MemoryIndex {
       path,
     ).map((row) => row.key);
     if (keys.length === 0) return hits;
+    const marks = keys.map(() => "?").join(", ");
     const named = this.#exec<{ path: string }>(
-      `SELECT path FROM versions WHERE is_current = 1 AND title_key IN (${keys.map(() => "?").join(", ")})
+      `SELECT path FROM versions WHERE is_current = 1
+         AND (title_key IN (${marks}) OR rowid IN (SELECT version FROM aliases WHERE key IN (${marks})))
        ORDER BY scope <> 'global', path`,
+      ...keys,
       ...keys,
     );
     for (const row of named) take(row.path);
@@ -1308,6 +1408,11 @@ export class MemoryIndex {
         `SELECT v.path, v.commit_sha AS "commit", e.key, e.name
          FROM entities e JOIN versions v ON v.rowid = e.version
          ORDER BY v.path, v.commit_seq, e.key`,
+      ),
+      aliases: this.#exec<{ path: string; commit: string; key: string; name: string }>(
+        `SELECT v.path, v.commit_sha AS "commit", a.key, a.name
+         FROM aliases a JOIN versions v ON v.rowid = a.version
+         ORDER BY v.path, v.commit_seq, a.key`,
       ),
       links: this.#exec<{ path: string; commit: string; kind: string; by: string; target: string }>(
         `SELECT v.path, v.commit_sha AS "commit", l.kind, l.by, l.target
