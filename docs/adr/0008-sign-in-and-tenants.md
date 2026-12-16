@@ -21,6 +21,8 @@ What stands in the way today:
 
 ADR-0001 rejected MCP's OAuth for two reasons. The clients supported it unevenly: today, [Claude Code](https://code.claude.com/docs/en/mcp) and [Claude's custom connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) sign in with it. And an agent has nobody to sign in for it: that still holds, and §2 answers it.
 
+It also rejected a token per client, stored hashed, because a request without one would reach the Worker. §2 reverses that: without Access there is no edge layer to keep, and the Consequences say what it costs.
+
 ### Terms
 
 - **Tenant:** one vault, with its owner, its agents and its settings.
@@ -76,7 +78,7 @@ ADR-0001 rejected MCP's OAuth for two reasons. The clients supported it unevenly
   - no other tenant uses it. Two would be two automatic writers, which ADR-0001 forbids;
   - it was never the vault of a deleted account. The record of §4 is gone with the account, so an agent's old text would pass as the owner's. For this check alone, the directory keeps the repository's id after a deletion.
 - **The directory keeps numeric ids,** never the name: a freed name can be taken by a stranger. A renamed repository keeps working.
-- **GitHub confirms it again at every token.** An installation token lasts an hour, and is asked for one repository id. If the repository was transferred or the App removed, GitHub refuses the next one. So even with the webhook lost, the vault stops within the hour.
+- **GitHub confirms it again at every token.** An installation token lasts an hour, and is asked for one repository id. If the repository was transferred or the App removed, GitHub refuses the next one. So even with the webhook lost, the vault stops within the hour. For a transferred repository, this comes from how installations work and was not tested: Story 3.2 proves it before any customer, or adds the owner to the periodic check below.
 - **A repository that became public is different:** GitHub goes on giving tokens. So the periodic sync, every 15 minutes, also asks whether it is still private, and suspends the tenant if not.
 - **One webhook,** the App's, with one secret. After the signature, the ids in the body pick the tenant. It can only ask for a sync or suspend: nothing it says turns a tenant on.
 - **Suspended** means that the credentials stop working and that the vault's own alarms neither read from GitHub nor write to it. It happens when the App is removed, when the repository is transferred or becomes public, or by the operator's hand. The owner comes back by repeating the checks above.
@@ -96,6 +98,8 @@ Creating an agent, by sign-in or by key, asks for a name and one question, with 
 | Neither | neither |
 
 - **If it does both, the answer is the first,** and the screen says why: an agent that acts must not receive what came from outside without a "yes". This is how ADR-0001 §7 already treats Claude Code on Diogo's Mac.
+- **What that answer does not cover:** such an agent is not `exposed`, so what it concludes from an email is tainted only if it says that the source is external. The note still waits for the "yes", but the owner's other `privileged` agents receive it. The plan of Story 3.3 takes this to Diogo before any customer.
+- **Diogo's agents keep the settings of ADR-0001 §7** and are not asked again. Noah stays `exposed`, although it has a terminal.
 - `ownerClaims` starts off. The owner turns it on in the agent's screen, with the warning of ADR-0001.
 - **Signing in again picks an agent that exists, or creates one.** A name is never reused for another agent, and `zikaron` is the server's.
 - **Retiring an agent is not distrusting it.** A retired agent loses its credentials and its notes keep their trust. A distrusted one also has its notes tainted, which is what removing a client from the configuration does today.
@@ -103,7 +107,7 @@ Creating an agent, by sign-in or by key, asks for a name and one question, with 
 ### 8. Access and the new sign-in live at different addresses
 
 - **At the new address,** only Zikaron's own credentials work.
-- **At the `workers.dev` address,** Access stays in front, as today. Only an Access token works there, and it only ever leads to the first tenant.
+- **At the `workers.dev` address,** Access stays in front, as today. Only an Access token works there, and it only ever leads to the first tenant. `/health` and the signed webhook stay outside Access, as today, until they move to the new address.
 - Nothing changes for Diogo, who signs in to the interface through Access, or for his agents, until they move. Then the `workers.dev` address is turned off, and the Access code goes away.
 
 ## Consequences
