@@ -582,7 +582,7 @@ Memory's consolidation (#112), off the hot path, on the Context Store's alarm. E
 
 ### The write decision
 
-Before a new memory is written, `decideWrite` says whether it is news (#111). A conclusion (`deduced`, `inferred`) never replaces or refines what the person said: the qualifier's answer about such a note counts as unrelated (#149). `memory_write` (#126) calls it without the qualifier: ADR-0009 wants the qualifier's answers measured on a labeled PT-BR set before they act. So only the rules decide: an exact twin is a `NOOP`, and anything else is an `ADD`.
+Before a new memory is written, `decideWrite` says whether it is news (#111). A conclusion (`deduced`, `inferred`) never replaces or refines what the person said: the qualifier's answer about such a note counts as unrelated (#149). `memory_write` (#126) calls it without the qualifier: Kelpie's ADR-0009 wants the qualifier's answers measured on a labeled PT-BR set before they act. So only the rules decide: an exact twin is a `NOOP`, and anything else is an `ADD`.
 - **In the shadow** (#149): after the rules add a memory, the agent's qualifier makes the same decision, unawaited. Its action is logged next to the rules' `ADD`, actions only, never text or paths, and nothing acts on it.
 - **Measured:** on #149's set of 80 pairs, Clef chose right 92.5% of the time, with no wrong `SUPERSEDE` and one wrong `NOOP` ([spike](https://github.com/guedesdiogo/kelpie/blob/f033cf3/docs/spikes/memory-eval.md#write-decision-149)). Whether and above which probability it may act is the owner's call.
 - **The outcome:**
