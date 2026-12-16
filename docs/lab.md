@@ -18,7 +18,7 @@ No value below goes into the repo or through a chat. The repo is public, and the
 | Secret | `CLOUDFLARE_ACCOUNT_ID` | Zikaron's account |
 | Secret | `ZIKARON_GITHUB_APP_ID`, `ZIKARON_GITHUB_INSTALLATION_ID` | The `lab-zikaron` GitHub App and its installation on the lab's vault |
 | Secret | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | The Access team, and the AUD of the `lab-zikaron` application (not of `lab-zikaron-open`) |
-| Secret | `ZIKARON_CLIENTS` | The JSON of the test clients (below) |
+| Secret | `ZIKARON_CLIENTS` | The JSON of the test clients (below). Before adding a client, check that its name is not on the vault's list of retired names ([clients.md](clients.md#a-clients-name-is-never-reused)). |
 | Secret | `WORKER_URL` | The Worker's address, `https://lab-zikaron.<subdomain>.workers.dev`, exactly as wrangler prints it, with no trailing slash: that way the log masks it. If the token exists and this does not, the deploy fails before publishing, so the address does not go out unmasked |
 | Secret | `E2E_READER_CLIENT_ID`, `E2E_BUILDER_CLIENT_ID`, `E2E_OTHER_CLIENT_ID` and the three `E2E_*_CLIENT_SECRET` | The service tokens `lab-reader`, `lab-builder` and `lab-other` |
 | Secret | `E2E_VAULT_TOKEN` | The fine-grained GitHub token `lab-zikaron-e2e`, *Contents: Read and write* on the lab's vault only |
@@ -30,7 +30,7 @@ The environment secrets go in through `prumo-secrets aplicar`, which reads the n
 
 **The CI token** is a token of its own, with only *Account › Workers Scripts › Edit* and *Account › Account Settings › Read* on Zikaron's account, with no zone permission. Even so, it is valid for the whole account: the lab's token could publish over the production Worker of the same account. It is an accepted risk while production and the lab share the account; separating them takes another account.
 
-The three test clients, in `ZIKARON_CLIENTS` (the fields are in [api.md](api.md#the-deploy-configuration)):
+The three test clients, in `ZIKARON_CLIENTS` (the fields are in [api.md](api.md#the-deploy-configuration)). Before adding a client, check that its name is not on the vault's list of retired names ([clients.md](clients.md#a-clients-name-is-never-reused)).
 
 ```json
 {
@@ -60,6 +60,7 @@ The three test clients, in `ZIKARON_CLIENTS` (the fields are in [api.md](api.md#
    - create the application `lab-zikaron`, for the Worker's `workers.dev` address, with a *Service Auth* policy that includes the three tokens;
    - create the application `lab-zikaron-open`, with a *bypass* for the paths `/webhooks/github` and `/health`, which only states the environment and the commit. Without the one for `/health`, the deploy publishes, but its check fails and the run goes red;
    - write `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ZIKARON_CLIENTS` and the three Client IDs as secrets (`prumo-secrets aplicar`).
+     - Before adding a client, check that its name is not on the vault's list of retired names ([clients.md](clients.md#a-clients-name-is-never-reused)).
 6. **Webhook:** `CLOUDFLARE_ACCOUNT_ID=<account> scripts/webhook-lab.sh guedesdiogo/lab-zikaron-vault <WORKER_URL>`. The script generates the secret and writes it to the Worker and to the repository's webhook, without printing it.
 7. **The run's secrets:** `prumo-secrets aplicar`.
 8. **End-to-end run:** `gh workflow run e2e-lab.yml --ref main`.
