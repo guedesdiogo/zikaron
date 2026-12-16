@@ -85,7 +85,10 @@ export function provenance(origin: Origin | null, ownerGrade: boolean): string {
   return `origin: ${parts.join(", ")}`;
 }
 
-/** The block as it goes into the frontmatter, without the empty keys, in a fixed order. */
+/**
+ * The block as it goes into the frontmatter, without the empty keys, in a fixed order. `review` is
+ * the last one, next to the `updated` that follows the block (see `writeMemory`).
+ */
 export function originFields(origin: Origin): Record<string, string> {
   const fields: Record<string, string> = {
     client: origin.client,
@@ -93,7 +96,7 @@ export function originFields(origin: Origin): Record<string, string> {
     source: origin.source,
   };
   if (origin.evidence !== null) fields.evidence = origin.evidence;
-  if (origin.review !== null) fields.review = origin.review;
   if (origin.taint !== null) fields.taint = origin.taint;
+  if (origin.review !== null) fields.review = origin.review;
   return fields;
 }

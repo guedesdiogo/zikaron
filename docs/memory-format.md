@@ -619,11 +619,12 @@ origin:
   channel: provider       # provider | tool
   source: owner           # owner | agent | external
   evidence: "telegram:msg/123"   # optional, one line of up to 300 characters
-  review: pending         # optional: waits for the owner's "yes"
   taint: inherited        # optional: written over a tainted version
+  review: pending         # optional: waits for the owner's "yes"
 ```
 
 - **The vocabulary is closed.** An unknown key, a value outside the list, a `client` outside the pattern (lowercase, digits and hyphen, up to 40) or an evidence with a line break invalidates the whole block, with a warning. The note stays indexed.
+- **In a version that waits for the "yes", `review` is the last line of the block, and `updated` comes right below it,** at the end of the frontmatter. Removing `review: pending` then conflicts in git with any later version ([ADR-0006](adr/0006-the-yes-and-the-clients-own-notes.md)). The reader accepts any order.
 - **The index keeps the block in columns** (`origin_client`, `origin_channel`, `origin_source`, `origin_evidence`, `origin_review`, `origin_taint`), so the read rules of ADR-0001 become SQL, and `origin_invalid` when there was an `origin` that could not be read: a broken block, or a whole ignored frontmatter with an `origin:` line. Such a version never counts as the owner's (schema 5).
 - **The file does not decide trust on its own:** who wrote the blob counts more than the block (ADR-0001 §3).
 

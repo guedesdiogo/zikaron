@@ -127,11 +127,37 @@ describe("decideWrite", () => {
       ownerClaims: false,
     };
     expect(
-      decideWrite(KELPIE, { channel: "tool", source: "agent" }, { ...PLAIN, tainted: true }),
+      decideWrite(
+        KELPIE,
+        { channel: "tool", source: "agent" },
+        { ...PLAIN, client: "kelpie", tainted: true },
+      ),
     ).toMatchObject({ ok: true, origin: { taint: "inherited" } });
     expect(decideWrite(ALAN, { channel: "tool", source: "agent" }, PLAIN)).toMatchObject({
       ok: true,
       origin: { taint: null },
+    });
+  });
+
+  it("another client's note only changes on the owner's word", () => {
+    const pending = { ...PLAIN, pending: true };
+    const refused = { ok: false, reason: "not_own" };
+    expect(decideWrite(NOAH, { channel: "tool", source: "agent" }, pending)).toEqual(refused);
+    expect(decideWrite(NOAH, { channel: "provider", source: "external" }, pending)).toEqual(
+      refused,
+    );
+    // Over the tool channel, "the owner said" is a conclusion.
+    expect(decideWrite(NOAH, { channel: "tool", source: "owner" }, pending)).toEqual(refused);
+    // A version that doesn't say who wrote it belongs to no client.
+    expect(
+      decideWrite(NOAH, { channel: "tool", source: "agent" }, { ...PLAIN, client: null }),
+    ).toEqual(refused);
+    expect(decideWrite(NOAH, { channel: "provider", source: "owner" }, pending)).toMatchObject({
+      ok: true,
+      level: "explicit",
+    });
+    expect(decideWrite(ALAN, { channel: "tool", source: "agent" }, pending)).toMatchObject({
+      ok: true,
     });
   });
 
