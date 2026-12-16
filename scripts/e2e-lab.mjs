@@ -151,7 +151,8 @@ const mcpSearch = async (client, path) => {
   }
   return JSON.stringify(json.result).includes(path);
 };
-const mcpWrite = async (client, args) => {
+/** memory_write over MCP: the whole text of its answer. */
+const mcpWriteText = async (client, args) => {
   const json = await answered(
     client,
     "/mcp",
@@ -166,8 +167,12 @@ const mcpWrite = async (client, args) => {
   if (json.error !== undefined || json.result === undefined || json.result.isError === true) {
     throw new Error("memory_write failed");
   }
-  const text = json.result.content.map((part) => part.text).join("\n");
-  return /^Written: (\S+), version [0-9a-f]{12}\.$/.exec(text)?.[1] ?? "";
+  return json.result.content.map((part) => part.text).join("\n");
+};
+/** memory_write over MCP: the path its first line names, or "". */
+const mcpWrite = async (client, args) => {
+  const text = await mcpWriteText(client, args);
+  return /^Written: (\S+), version [0-9a-f]{12}\.$/.exec(text.split("\n")[0])?.[1] ?? "";
 };
 
 /** A JSON-RPC message to /mcp, as the client: the JSON it answers. */
@@ -491,6 +496,71 @@ async function lostShows() {
   check("a lost write shows up in the status: not proven, the commit came first", false);
 }
 
+/**
+ * #114: a new note's answer lists the similar notes its writer sees, inside the fence, and never
+ * one it can't see. Its outside note is confirmed by no step, so builder and other never see it.
+ */
+async function similarNotesCheck() {
+  const entities = [`${MARK} entidade`];
+  const outside = await answered("reader", "/v1/write", {
+    source: "external",
+    kind: "note",
+    title: `${MARK} parecida`,
+    body: "Nota sintética de fora.",
+    entities,
+  });
+  const outsidePath = outside.path ?? "";
+  if (outsidePath === "" || !(await until(60, () => searched("reader", outsidePath)))) {
+    check("reader writes and finds an outside note to be similar", false);
+    return;
+  }
+  const control = await answered("reader", "/v1/write", {
+    source: "agent",
+    kind: "note",
+    title: `${MARK} parecida R`,
+    body: "Nota sintética do reader.",
+    entities,
+  });
+  check(
+    "reader's similar notes name the outside note",
+    control.ok === true &&
+      control.action === "written" &&
+      (control.similar?.paths ?? []).includes(outsidePath),
+  );
+  const built = await answered("builder", "/v1/write", {
+    source: "agent",
+    kind: "note",
+    title: `${MARK} parecida B`,
+    body: "Nota sintética do builder.",
+    entities,
+  });
+  const builderPath = built.path ?? "";
+  check(
+    "builder's similar notes never name the outside note",
+    built.ok === true &&
+      built.action === "written" &&
+      !(built.similar?.paths ?? []).includes(outsidePath) &&
+      !(built.similar?.text ?? "").includes(outsidePath),
+  );
+  const text = await mcpWriteText("other", {
+    source: "agent",
+    kind: "note",
+    title: `${MARK} parecida C`,
+    body: "Nota sintética do other.",
+    entities,
+  });
+  const after = text.split("Similar notes you can see.")[1] ?? "";
+  check(
+    "other's similar notes name builder's note inside the fence, and not the outside note",
+    text.split("\n")[0].startsWith("Written: ") &&
+      text.includes("Similar notes you can see.") &&
+      (after.match(/<memory-[0-9a-f]{16} /g) ?? []).length === 1 &&
+      builderPath !== "" &&
+      after.includes(builderPath) &&
+      !text.includes(outsidePath),
+  );
+}
+
 async function rebuilt() {
   const ready = await until(300, async () => {
     const result = await call("reader", "/v1/search", { query: MARK, k: 1 });
@@ -610,6 +680,9 @@ async function main() {
   check("builder reads what the owner said", await seen("builder", saidPath));
   await claudeCode(saidPath, outsidePath);
   check("other does not see the outside note", !(await seen("other", outsidePath)));
+
+  // 5a. The similar notes of a new note (#114).
+  await similarNotesCheck();
 
   // 6. The owner confirms the outside note on GitHub, removing the review: pending.
   const file = await github("GET", `contents/${outsidePath}`);
