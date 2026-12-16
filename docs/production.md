@@ -22,6 +22,7 @@ No value below goes into the repo or through a chat. The Actions log shows the v
 | Secret | `CLOUDFLARE_ACCOUNT_ID` | Zikaron's account |
 | Secret | `ZIKARON_GITHUB_APP_ID`, `ZIKARON_GITHUB_INSTALLATION_ID` | The `zikaron` App and its installation on `kelpie-vault` |
 | Secret | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | The Access team and application of `zikaron` |
+| Secret | `ACCESS_OPERATOR_AUD`, `ZIKARON_OPERATOR` | The AUD of the `zikaron-operator` application and the operator's login ([Taking the vault's database back](#taking-the-vaults-database-back)). Without them, `/operator/` answers 404 |
 | Secret | `ZIKARON_CLIENTS` | The JSON of the real clients, with the flags of [ADR-0001](adr/0001-identidade-e-confianca.md) §7 ([api.md](api.md#the-deploy-configuration)). Before adding a client, check that its name is not on the vault's list of retired names ([clients.md](clients.md#a-clients-name-is-never-reused)). |
 | Secret | `WORKER_URL` | `https://zikaron.<subdomain>.workers.dev`, exactly as wrangler prints it, with no trailing slash (details below) |
 | Variable of the `prod` environment | `VAULT_REPOSITORY` | `guedesdiogo/kelpie-vault` |
@@ -139,3 +140,40 @@ To take Zikaron off `kelpie-vault` for good:
 - delete the webhook.
 
 Nothing of Zikaron stays in the vault besides the commits it made and the report.
+
+## Taking the vault's database back
+
+Cloudflare can take the vault's database back to any moment of the last 30 days. The operator does it, never an agent, when a client's writes damaged the memory: [ADR-0011](adr/0011-taking-the-database-back.md) has the decision, and the lab rehearses these steps ([lab.md](lab.md#rehearsing-a-recovery)). The vault itself does not go back: it gets one commit, to `.zikaron/recovery`, which changes no note.
+
+`<address>` is the environment's Worker address, which its `WORKER_URL` secret holds. The operator keeps it in their own notes.
+
+Once per environment:
+1. **The application.** In Access, create `zikaron-operator` as a self-hosted application, on the Worker's address, with the path `operator`. Give it:
+   - one Allow policy that includes only the operator's login;
+   - Access's second factor at the application, with a security key or biometrics only;
+   - a 15-minute session.
+2. **The two values.** Store the application's AUD as `ACCESS_OPERATOR_AUD` and the operator's login as `ZIKARON_OPERATOR`, as secrets of the environment (`prumo-secrets aplicar`). Deploy again, because the values reach the Worker only with a deploy:
+   - in the lab, re-run the last `lab.yml` run;
+   - in production, run `gh workflow run producao.yml --ref main -f tag=<the tag in production>`.
+3. **The tool.** Install `cloudflared` on the operator's device.
+
+Each time:
+4. **Pick the moment:** a few minutes before the damage, in UTC (`YYYY-MM-DDTHH:MM:SSZ`), within 30 days. The later the moment, the fewer notes lose the owner's trust.
+5. **Sign in:** `cloudflared access login https://<address>/operator/recovery`. If Access did not ask for the security key or the biometrics, stop and fix the policy first.
+6. **Go back:**
+
+   ```bash
+   cloudflared access curl https://<address>/operator/recovery -X POST -H 'content-type: application/json' --data '{"to":"<moment>"}'
+   ```
+
+   From here until the sync of step 9, clients' writes are refused or set aside.
+7. **Save `undo` and `recovery` at once.** `undo` goes in 1Password, in your own vault, as `zikaron <environment> recovery <date>`. Never paste it anywhere else.
+8. **Read the answer:**
+   - a 200 means the restore is armed and the object restarted;
+   - `409 erased_after` means the moment is at or before the floor, at `after`, for the reason in `cause`: pick a later moment;
+   - `503 unavailable` means GitHub failed and nothing changed: try again after 5 minutes, at most three times, then stop.
+9. **Sync:** the same call with `--data '{"sync":true}'`. The answer's `recovery` must equal step 7's. If it does not, or the answer is a 503, send it again after a minute, at most five times, then stop. If step 7's answer was lost, a `recovery` different from the one before step 6 is the new one.
+10. **Undo, if needed:** step 6 with `{"bookmark":"<undo>"}`, then steps 7 to 9. Undo before any erasure: after one, the undo is refused. The writes waiting at step 6 come back set aside.
+11. **Read the vault's git log for the window.** The daily report does not list the window's changes, because the records it reads went back with the database. Do not edit the folder `.zikaron/`.
+
+The other answers: `400 invalid_input` for a body other than one of the three above, `400 invalid_moment` for a moment in the future, older than 30 days or that Cloudflare refuses, `409 recovery_armed` when a recovery is already armed, and `422 restore_refused` when Cloudflare refuses the restore (the marker commit stays and changes nothing).

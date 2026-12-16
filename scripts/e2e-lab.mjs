@@ -3,6 +3,9 @@
 // no value is printed. Three test clients, as `ZIKARON_CLIENTS` configures them: `reader` (exposed,
 // ownerClaims), `builder` (privileged) and `other` (neither). The notes it writes keep Portuguese
 // synthetic text, like the test fixtures.
+//
+// With E2E_CHECK (a run mark) and E2E_EXPECT (`window` or `present`), it writes nothing and checks
+// the notes of that run against the table of the rehearsal of a recovery (#98, docs/lab.md).
 import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -24,7 +27,19 @@ const CLIENTS = Object.fromEntries(
     { id: env(`E2E_${name}_CLIENT_ID`), secret: env(`E2E_${name}_CLIENT_SECRET`) },
   ]),
 );
-const RUN = `${new Date().toISOString().slice(0, 16).replace(/\D/g, "")}${Math.random().toString(36).slice(2, 6)}`;
+const CHECK = process.env.E2E_CHECK || undefined;
+const EXPECT = process.env.E2E_EXPECT || undefined;
+if (
+  (CHECK === undefined) !== (EXPECT === undefined) ||
+  (CHECK !== undefined && !/^\d{12}[0-9a-z]{1,4}$/.test(CHECK)) ||
+  (EXPECT !== undefined && EXPECT !== "window" && EXPECT !== "present")
+) {
+  console.error("error: E2E_CHECK takes a run mark, and E2E_EXPECT window or present");
+  process.exit(1);
+}
+const RUN =
+  CHECK ??
+  `${new Date().toISOString().slice(0, 16).replace(/\D/g, "")}${Math.random().toString(36).slice(2, 6)}`;
 const MARK = `E2E ${RUN}`;
 /** `n` random hex characters: a fresh synthetic secret on each run. */
 const h = (n) =>
@@ -626,7 +641,44 @@ async function aliases() {
   check("a write that carries `aliases` is refused", refused.json?.reason === "aliases");
 }
 
+/** The path of the run's note with this title, as reader's search finds it, or "". */
+async function titled(title) {
+  const json = await answered("reader", "/v1/search", { query: title, k: 10 });
+  if (json.ok !== true || !Array.isArray(json.notes)) throw new Error("/v1/search failed");
+  return json.notes.find((note) => note.title === title)?.path ?? "";
+}
+
+/**
+ * The check of a run after a recovery (#98): its three notes, by the rehearsal's table. `window`
+ * is the database gone back to before the run, `present` the database back to the present. It
+ * writes nothing.
+ */
+async function checkRun() {
+  const outsidePath = await titled(`${MARK} pagina de fora`);
+  const saidPath = await titled(`${MARK} dito pelo dono`);
+  const ownersPath = `memory/notes/e2e-${RUN}-do-dono.md`;
+  check("the run's outside note is found", outsidePath !== "");
+  check("the run's note of what the owner said is found", saidPath !== "");
+  if (EXPECT === "window") {
+    check("the outside note: reader reads it", await seen("reader", outsidePath));
+    check("the outside note: builder does not", !(await seen("builder", outsidePath)));
+    check("what the owner said: builder reads it", await seen("builder", saidPath));
+    check("the owner's note: reader reads it", await seen("reader", ownersPath));
+    check("the owner's note: builder does not recall it", !(await recalled("builder", ownersPath)));
+  } else {
+    check("the outside note: builder reads it", await seen("builder", outsidePath));
+    check("what the owner said: builder reads it", await seen("builder", saidPath));
+    check("the owner's note: builder recalls it", await recalled("builder", ownersPath));
+  }
+}
+
 async function main() {
+  if (CHECK !== undefined) {
+    await checkRun();
+    console.log(`\n${passed}/${passed + failures.length} passed (check ${RUN}, ${EXPECT})`);
+    if (failures.length > 0) process.exitCode = 1;
+    return;
+  }
   // 1. Without a credential, the edge (or the Worker) refuses.
   const anonymous = await call(null, "/v1/pending", {});
   check("no credential: refused at the edge", [401, 302, 403].includes(anonymous.status));
