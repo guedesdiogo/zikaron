@@ -14,7 +14,7 @@ Project: `guedesdiogo/5`
 Language: en (owner's decision of 2026-10-25: public repos under `guedesdiogo` are written in English unless Diogo asks otherwise).
 
 - All prose in English: docs, ADRs, issues, PRs, commits and code comments. Identifiers in English.
-- The prumo protocol markers stay as the tooling reads them: the «**Revisão**» comment with `Resultado:` and `Pendentes:`, «**Aceite** ·», and the `run-name` «Produção vX.Y.Z» of `producao.yml`.
+- The prumo protocol markers stay as the tooling reads them: the «**Review**» comment with `Result:` and `Pending:`, «**Acceptance** ·», and the `run-name` «Produção vX.Y.Z» of `producao.yml`. The tooling also reads the Portuguese forms: «**Revisão**», `Resultado:`, `Pendentes:` and «**Aceite** ·».
 - Test fixtures may hold Portuguese text: the search, merge and summary tests exercise it.
 
 ## Flow
