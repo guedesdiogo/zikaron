@@ -7,7 +7,7 @@ import { MAX_REQUEST_BYTES } from "../src/http.ts";
 import { replaceBackendForTesting, replaceKeyFetcherForTesting } from "../src/index.ts";
 import { INSTRUCTIONS, PROTOCOL_VERSION, type TOOLS } from "../src/mcp.ts";
 import { MAX_QUESTION_CHARS, MAX_SEARCH_K, PENDING_LIMIT, SEARCH_K } from "../src/notes.ts";
-import { flush, mcp, send, tool, useAccess, v1, vaultStub, vaultWith } from "./access.ts";
+import { flush, mcp, modern, send, tool, useAccess, v1, vaultStub, vaultWith } from "./access.ts";
 
 beforeEach(async () => {
   await useAccess();
@@ -30,6 +30,11 @@ describe("identity", () => {
       expect(response.status, `${method} ${path}`).toBe(401);
       expect(await response.json()).toEqual({ error: "unauthorized" });
     }
+    // A 2026-07-28 request is refused before its era is read (#147).
+    expect(await modern(null, "server/discover")).toEqual({
+      status: 401,
+      body: { error: "unauthorized" },
+    });
     // A body that claims to be another client changes nothing: only the credential chooses.
     const spoofed = await send(null, "/v1/search", {
       body: JSON.stringify({ query: "café", client: "builder" }),
@@ -379,6 +384,36 @@ describe("memory_read and /v1/read with maxChars (#121)", () => {
 });
 
 describe("MCP", () => {
+  it("keeps the legacy answers with a legacy revision in the header (#147)", async () => {
+    const { body: listed } = await mcp("builder", { id: 1, method: "tools/list" });
+    const tools = (listed?.result as { tools: unknown } | undefined)?.tools;
+    // L1: each legacy revision in the header keeps the request legacy.
+    for (const version of ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]) {
+      const legacy = { meta: null, headers: { "MCP-Protocol-Version": version } };
+      const init = await modern("builder", "initialize", {}, legacy);
+      expect(init.status, version).toBe(200);
+      expect((init.body?.result as { protocolVersion: string } | undefined)?.protocolVersion).toBe(
+        PROTOCOL_VERSION,
+      );
+      const list = await modern("builder", "tools/list", {}, legacy);
+      expect(list.status, version).toBe(200);
+      expect(list.body?.result, version).toEqual({ tools });
+      const called = await modern(
+        "builder",
+        "tools/call",
+        { name: "memory_status", arguments: {} },
+        legacy,
+      );
+      expect(called.status, version).toBe(200);
+      expect(called.body?.result, version).not.toHaveProperty("resultType");
+    }
+    // L2: a bare server/discover, with no header and no _meta, stays legacy, as before.
+    expect(await mcp("builder", { id: 1, method: "server/discover" })).toEqual({
+      status: 200,
+      body: { jsonrpc: "2.0", id: 1, error: { code: -32601, message: "Method not found" } },
+    });
+  });
+
   it("initializes without state, with the protocol version and the tools", async () => {
     const init = await mcp("builder", {
       id: 1,

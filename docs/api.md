@@ -105,12 +105,15 @@ Every note has a version: the first 12 hexadecimal digits of its blob's SHA in g
 
 ## MCP (`POST /mcp`)
 
-The transport is MCP's Streamable HTTP, in its simplest mode:
+The transport is MCP's Streamable HTTP, in its simplest mode. The same address serves two eras of MCP (#147): the 2026-07-28 revision, where each request carries its version, and the legacy revisions, which start with `initialize`. In both:
 
 - **Stateless:** no `Mcp-Session-Id` and no SSE. Each POST carries one JSON-RPC 2.0 message and gets the response as `application/json`.
 - **A notification** (no `id`), or a client's response, gets 202 with no body.
 - **Batches** (a list of messages) are not accepted.
 - `GET /mcp` and any other method answer 405.
+- **The era of a request:** `initialize` is always legacy. An `MCP-Protocol-Version` header with a legacy revision (`2024-11-05`, `2025-03-26`, `2025-06-18` or `2025-11-25`) keeps a request legacy. Any other value in that header, or a version in `params._meta` without the header, makes it 2026-07-28. With neither, the request is legacy, read as `2025-03-26`.
+
+### The legacy revisions
 
 | Method | Response |
 |---|---|
@@ -119,14 +122,30 @@ The transport is MCP's Streamable HTTP, in its simplest mode:
 | `tools/list` | the seven tools below, with the JSON schema of their arguments |
 | `tools/call` | `{content: [{type: "text", text}], isError?}` |
 
+### The 2026-07-28 revision
+
+Each request carries the `MCP-Protocol-Version` and `Mcp-Method` headers, `Mcp-Name` on `tools/call`, and `params._meta` with `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities`. `clientInfo` decides nothing: the credential chooses the client. Every result carries `resultType: "complete"` and `_meta: {"io.modelcontextprotocol/serverInfo": {name: "zikaron", version}}`.
+
+| Method | Response |
+|---|---|
+| `server/discover` | `supportedVersions: ["2026-07-28"]`, `capabilities: {tools: {}}`, `instructions`, `ttlMs: 300000`, `cacheScope: "private"` |
+| `tools/list` | the seven tools, `ttlMs: 300000`, `cacheScope: "private"` |
+| `tools/call` | `{content: [{type: "text", text}], isError?}` |
+
+### Errors
+
 JSON-RPC errors:
 
 | Code | HTTP | When |
 |---|---|---|
 | -32700 | 400 | The body is not JSON (`id: null`) |
 | -32600 | 400 | A batch, a message without `jsonrpc: "2.0"`, a `method` that is not text, an `id` that is neither text nor a number (`id: null`) |
-| -32601 | 200 | A method the server does not have |
-| -32602 | 200 | `tools/call` of a tool that does not exist |
+| -32601 | 200; 404 in 2026-07-28 | A method the server does not have |
+| -32602 | 200 or 400 | `tools/call` of a tool that does not exist (200, in both eras); in 2026-07-28, a `params._meta` without the version or the capabilities (400) |
+| -32020 | 400 | 2026-07-28: a header that is missing or differs from the body (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`) |
+| -32022 | 400 | 2026-07-28: a version Zikaron doesn't speak; `data: {supported: ["2026-07-28", "2025-06-18"], requested}` |
+
+A 2026-07-28 request is checked in this order: `_meta`, the headers, the version.
 
 A tool that fails answers `isError: true` with a short text: the refusal's code and what to do, never a note's content. Example: `Refused (owners_note): The note counts as the owner's and does not change through this tool; write a new note.`
 

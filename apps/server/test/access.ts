@@ -151,6 +151,69 @@ export async function tool(
   return { text: result.content.map((part) => part.text).join("\n"), isError: !!result.isError };
 }
 
+/** The `_meta` of a 2026-07-28 request, as the SDKs send it. */
+export const MODERN_META = {
+  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+  "io.modelcontextprotocol/clientCapabilities": {},
+  "io.modelcontextprotocol/clientInfo": { name: "t", version: "0" },
+};
+
+/**
+ * A 2026-07-28 request to `/mcp`: the status and the JSON body. It sends the headers and `_meta`
+ * the SDKs send. `headers` replaces one of them by its exact name, and `null` removes it; `meta`
+ * replaces `_meta`, and `null` sends none; `id: null` sends a notification.
+ */
+export async function modern(
+  client: ClientName | null,
+  method: string,
+  params: Record<string, unknown> = {},
+  options: {
+    id?: string | number | null;
+    headers?: Record<string, string | null>;
+    meta?: Record<string, unknown> | null;
+  } = {},
+): Promise<{ status: number; body: Record<string, unknown> | null }> {
+  rpcId += 1;
+  const id = options.id === undefined ? rpcId : options.id;
+  const headers: Record<string, string | null> = {
+    Accept: "application/json, text/event-stream",
+    "MCP-Protocol-Version": "2026-07-28",
+    "Mcp-Method": method,
+    ...(method === "tools/call" && typeof params.name === "string"
+      ? { "Mcp-Name": params.name }
+      : {}),
+    ...options.headers,
+  };
+  const meta = options.meta === undefined ? MODERN_META : options.meta;
+  const message = {
+    jsonrpc: "2.0",
+    ...(id === null ? {} : { id }),
+    method,
+    params: meta === null ? params : { ...params, _meta: meta },
+  };
+  const sent: Record<string, string> = {};
+  for (const [name, value] of Object.entries(headers)) if (value !== null) sent[name] = value;
+  const response = await send(client, "/mcp", { body: JSON.stringify(message), headers: sent });
+  const text = await response.text();
+  return {
+    status: response.status,
+    body: text === "" ? null : (JSON.parse(text) as Record<string, unknown>),
+  };
+}
+
+/** A tool in the 2026-07-28 era: the result's text and whether it failed, as `tool()` gives them. */
+export async function modernTool(
+  client: ClientName,
+  name: string,
+  args: Record<string, unknown> = {},
+  meta: Record<string, unknown> = MODERN_META,
+): Promise<{ text: string; isError: boolean }> {
+  const { status, body } = await modern(client, "tools/call", { name, arguments: args }, { meta });
+  expect(status).toBe(200);
+  const result = body?.result as { content: { text: string }[]; isError?: boolean };
+  return { text: result.content.map((part) => part.text).join("\n"), isError: !!result.isError };
+}
+
 /** A test vault with these files, behind the Worker. */
 export function vaultWith(files: Record<string, string> = {}): FakeVaultBackend {
   const backend = new FakeVaultBackend({ "README.md": "# Vault", ...files });
