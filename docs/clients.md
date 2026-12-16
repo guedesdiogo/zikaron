@@ -4,10 +4,12 @@ Every client talks to the same Worker. What sets them apart is each one's config
 
 | Kind of client | Door | `exposed` | `privileged` | `ownerClaims` |
 |---|---|---|---|---|
-| An agent that reads outside content (Hermes) | `/v1/*` through the provider, `/mcp` through the tools | yes | no | yes |
+| An agent that reads outside content (Hermes) | `/v1/*` through the provider, `/mcp` through the tools | yes | no | only if the owner accepts the risk |
 | An agent that acts with the owner's authority (Hermes) | `/v1/*` through the provider, `/mcp` through the tools | no | yes | no |
 | Claude Code | `/mcp` | no | yes | no |
 | Obsidian | none: git and the webhook | — | — | — |
+
+**`ownerClaims` is a choice, not a default,** for an agent that reads outside content: an email that fools it can then pass for the owner's word. ADR-0001 says what the risk is, and its starting configuration (§7) accepts it.
 
 Each client has its own service token in Access. The Client ID and the Client Secret live in the client's environment, never in the repo or in a chat.
 
@@ -50,7 +52,7 @@ Hermes v0.22.5 has a single external provider active at a time. Its methods (`we
 **"The owner said" needs evidence** (ADR-0001 §2):
 - The provider sends `source: owner` only when the text to write is in the user's last message that `sync_turn` saw. It checks that in the provider itself, not in the model.
 - `evidence` carries that message's id (`telegram:<chat>/<message>` or the channel's format).
-- For the other clients, that write only counts as the owner's if the client that made it has `ownerClaims`. The agent that reads outside content starts with it (ADR-0001 §7).
+- For the other clients, that write only counts as the owner's if the client that made it has `ownerClaims`.
 
 **Scheduled routines do not write** (Q3): in a cron session (`skip_memory=False`), the provider refuses every write. If it sends one anyway, it must send `context: "cron"`, and the server refuses.
 
