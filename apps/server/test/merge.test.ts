@@ -1,3 +1,4 @@
+import { type Origin, writeMemory } from "@zikaron/memory";
 import { describe, expect, it } from "vitest";
 import { mergeOwnerWins } from "../src/merge.ts";
 
@@ -79,6 +80,41 @@ describe("mergeOwnerWins", () => {
       mergeOwnerWins("", "---\nkind: note\n---\n# A\n", "---\nkind: person\n---\n# B\n"),
     ).toBeNull();
   });
+
+  it.each([null, "inherited"] as const)(
+    'a "yes" overlaps with the next pending version of the note, with the taint %s',
+    async (taint) => {
+      const origin: Origin = {
+        client: "noah",
+        channel: "tool",
+        source: "external",
+        evidence: "gmail:msg/abc",
+        review: "pending",
+        taint,
+      };
+      const version = async (body: string, at: string, existing?: string) =>
+        (
+          await writeMemory(
+            {
+              scope: "global",
+              kind: "note",
+              title: "Recado",
+              body,
+              level: "inferred",
+              confidence: 0.8,
+              origin,
+            },
+            { at, ...(existing === undefined ? {} : { existing }) },
+          )
+        ).text;
+      const read = await version("O que o dono leu.", "2026-12-16T12:00:00.000Z");
+      const next = await version("O que o dono não leu.", "2026-12-16T12:00:01.000Z", read);
+      const yes = read.replace("  review: pending\n", "");
+      expect(yes).not.toBe(read);
+      // Git merges with the same three versions: an overlap is a conflict, which holds the file.
+      expect(mergeOwnerWins(read, yes, next)?.overlapped).toBe(true);
+    },
+  );
 
   it("takes the owner's first line ending for the whole file", () => {
     const owner = "# Ana\r\n\r\nMora no Porto.\n";

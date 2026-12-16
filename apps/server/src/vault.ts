@@ -842,8 +842,8 @@ export class Vault extends DurableObject<VaultEnv> {
    * - **Versions (Kelpie's #297):** `path` asks for the version the reader saw; a version written
    *   later, or a write still in the queue, is `changed`, and nothing is written.
    * - **The rule decides** the origin and the level, and refuses: a scheduled routine (`cron`),
-   *   `pinned`, an owner's note, a core note or an archived one. Over a tainted version, the new
-   *   one inherits the mark.
+   *   `pinned`, an owner's note, a core note, an archived one or another client's. Over a tainted
+   *   version, the new one inherits the mark.
    * - **Nothing new:** the same version again, or a note that already says the same and the reader
    *   sees, is `unchanged`, and nothing is written.
    * Title, body, summary, entities and evidence lose their secrets first. The commit summary never
@@ -1624,7 +1624,8 @@ export class Vault extends DurableObject<VaultEnv> {
    * Reconciles the writes queued for a path with the content a sync brought for it: the owner's
    * edit, merged with the server's latest write line by line from `base`, the owner's side winning
    * where they overlap. Without a common version, or when either side removed the file, the owner's
-   * edit wins whole. Writes that lost lines are set aside in `conflicts`.
+   * edit wins whole. So does the owner's "yes" to a version older than the queued one: it holds for
+   * the body the owner read (ADR-0006). Writes that lost lines are set aside in `conflicts`.
    */
   #settleQueued(
     path: string,
@@ -1683,8 +1684,12 @@ export class Vault extends DurableObject<VaultEnv> {
       this.#exec("DELETE FROM archived_tasks WHERE path = ?", path);
       return;
     }
+    const pending = (text: string) => parseNote(path, text)?.origin?.review === "pending";
     const result =
-      incoming !== null && base !== null && last.content !== null
+      incoming !== null &&
+      base !== null &&
+      last.content !== null &&
+      !(pending(base) && !pending(incoming) && pending(last.content))
         ? mergeOwnerWins(base, incoming, last.content)
         : null;
     // A merge that still holds conflict markers is never committed: the owner's edit wins whole.

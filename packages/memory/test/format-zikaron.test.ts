@@ -51,7 +51,7 @@ describe("the origin block", () => {
       { at: AT },
     );
     expect(text).toContain(
-      "origin:\n  client: noah\n  channel: provider\n  source: owner\n  evidence: telegram:msg/123\n  review: pending\n  taint: inherited\n",
+      "origin:\n  client: noah\n  channel: provider\n  source: owner\n  evidence: telegram:msg/123\n  taint: inherited\n  review: pending\nupdated:",
     );
     const note = readNote(memoryPath("global", "preference", CAFE.title), text);
     expect(note?.origin).toEqual({ ...NOAH, review: "pending", taint: "inherited" });
@@ -66,6 +66,25 @@ describe("the origin block", () => {
     expect(text).toContain(
       "origin:\n  client: noah\n  channel: provider\n  source: owner\nupdated:",
     );
+  });
+
+  it("a pending version ends with `review: pending` and `updated`, wherever the previous had them", async () => {
+    const pending: MemoryInput = {
+      ...CAFE,
+      origin: { ...NOAH, review: "pending", taint: "inherited" },
+    };
+    // `updated` away from `origin`, with the owner's key and comment between them.
+    const existing =
+      "---\nupdated: 2026-10-01T12:00:00Z\norigin:\n  client: noah\n  channel: tool\n  source: agent\n  review: pending\naliases: [Cafezinho] # the owner's\n---\n\n# Café\n\nx\n";
+    const { text } = await writeMemory(pending, { at: AT, existing });
+    expect(text).toContain(`\n  review: pending\nupdated: ${AT}\n---\n`);
+    expect(text).toContain("aliases: [Cafezinho] # the owner's\n");
+    // A comment above `updated` goes above `origin`, and the next version finds it there.
+    const commented = text.replace("\nupdated:", "\n# a comment of the owner's\nupdated:");
+    const next = (await writeMemory(pending, { at: AT, existing: commented })).text;
+    expect(next).toContain("\n# a comment of the owner's\norigin:\n");
+    expect(next).toContain(`\n  review: pending\nupdated: ${AT}\n---\n`);
+    expect((await writeMemory(pending, { at: AT, existing: next })).text).toBe(next);
   });
 
   it.each([

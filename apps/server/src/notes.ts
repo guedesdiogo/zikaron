@@ -124,6 +124,7 @@ export type WriteNoteResult =
         | "pinned"
         | "owners_note"
         | "core_note"
+        | "not_own"
         | "archived";
     };
 

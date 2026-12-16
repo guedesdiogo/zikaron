@@ -64,6 +64,7 @@ Obsidian does not call the API. It edits a clone of the vault, and obsidian-git 
 
 - **In a conflict with a queued write, the owner's edit wins:** the merge is three-way, and what the server loses is kept aside.
 - **To give a pending note the "yes",** delete the `review: pending` line from the `origin` block and save. An edit that breaks the block confirms nothing.
+- **The "yes" holds for the version you read** ([ADR-0006](adr/0006-the-yes-and-the-clients-own-notes.md)). If the client wrote a newer version meanwhile, git gives a conflict on the `review` line: read the new body before you resolve it. Do not set obsidian-git, or git, to resolve conflicts always for one side (`-X ours` or `-X theirs`): that hides this conflict.
 - **To archive,** set `archived: true`; to unarchive, remove it.
 - **To forget,** delete the file. It leaves the recall and stays in the git history.
 - **A file saved with conflict markers** is held: the Worker keeps showing the previous version until a push without markers.

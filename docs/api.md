@@ -69,7 +69,7 @@ After authentication, a path that does not exist answers 404 `{"error":"not_foun
 
 ## What each client reads and writes
 
-The rules are those of [ADR-0001](adr/0001-identidade-e-confianca.md), with the amendment of [ADR-0003](adr/0003-corrija-pela-palavra-do-dono.md). The server enforces them on every route.
+The rules are those of [ADR-0001](adr/0001-identidade-e-confianca.md), with the amendments of [ADR-0003](adr/0003-corrija-pela-palavra-do-dono.md) and [ADR-0006](adr/0006-the-yes-and-the-clients-own-notes.md). The server enforces them on every route.
 
 ### Reading
 
@@ -87,7 +87,8 @@ The rules are those of [ADR-0001](adr/0001-identidade-e-confianca.md), with the 
   - a scheduled routine (`context: cron`) does not write, archive or forget;
   - no request carries `pinned`;
   - no write changes a core note or an archived one;
-  - a note that counts as the owner's only changes on the owner's word: `source: owner`, through the provider, from a client with `ownerClaims`.
+  - a note that counts as the owner's only changes on the owner's word: `source: owner`, through the provider, from a client with `ownerClaims`;
+  - another client's note also only changes, or is archived, on the owner's word. A client with something to add writes a new note that links to it.
 - **The mark follows the note:** whoever writes over a tainted version passes `taint: inherited` to the new one.
 - **"Forget"** reaches only the client's own notes and the ones waiting for the "yes".
 - **Secrets** are removed from the title, the body, the abstract, the entities and the evidence before the write.
@@ -338,4 +339,4 @@ The rule's refusals are responses, with 200 and `ok: false`. The status changes 
 | `owners_note` | The note counts as the owner's, and the write is not the owner's word |
 | `core_note` | The note belongs to the core: pinned in the global scope or the client's, or in a `profile/` |
 | `archived` | The note is archived |
-| `not_own` | "Forget" of another client's note that is not waiting for the "yes" |
+| `not_own` | Another client's note: a new version or an archive without the owner's word, or a "forget" when it is not waiting for the "yes" |
