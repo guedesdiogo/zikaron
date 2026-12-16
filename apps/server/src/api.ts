@@ -4,7 +4,7 @@
 
 import { isObject, json, readJson } from "./http.ts";
 import type { Client } from "./identity.ts";
-import type { MemoryWriteInput, NoteClaim } from "./notes.ts";
+import { MAX_RECALL_EXCLUDE, type MemoryWriteInput, type NoteClaim } from "./notes.ts";
 import type { Vault } from "./vault.ts";
 
 type VaultStub = DurableObjectStub<Vault>;
@@ -44,6 +44,16 @@ function fieldProblems(
   return problems;
 }
 
+/** A recall's `exclude` (#124): absent, or the versions a session was given, up to a cap. */
+function excludeProblems(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  const versions =
+    Array.isArray(value) &&
+    value.length <= MAX_RECALL_EXCLUDE &&
+    value.every((each) => typeof each === "string" && /^[0-9a-f]{12}$/.test(each));
+  return versions ? [] : [`\`exclude\` must be a list of at most ${MAX_RECALL_EXCLUDE} versions`];
+}
+
 /** A provider write's claim: the channel comes from the route; `source`, from the request. */
 function claimOf(body: Body, fallback?: string): NoteClaim {
   return {
@@ -70,11 +80,12 @@ const ROUTES: Record<string, (body: Body, vault: VaultStub, client: string) => P
         body,
         { question: "string", budgetTokens: "number", includeArchived: "boolean" },
         ["question"],
-      );
+      ).concat(excludeProblems(body.exclude));
       if (problems.length > 0) return invalid(...problems);
       const recall = await vault.recall(client, body.question as string, {
         budgetTokens: body.budgetTokens as number | undefined,
         includeArchived: body.includeArchived as boolean | undefined,
+        ...(Array.isArray(body.exclude) ? { exclude: body.exclude as string[] } : {}),
       });
       return "reason" in recall ? answer(recall) : json(200, recall);
     },

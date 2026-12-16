@@ -917,6 +917,7 @@ describe("recall and the core (ADR-0001 §6)", () => {
       text: "",
       tokens: 0,
       paths: [],
+      versions: [],
       omitted: 0,
       status: "nothing_to_search",
     });

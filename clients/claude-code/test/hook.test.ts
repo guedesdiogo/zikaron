@@ -4,7 +4,15 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type Env, isServerBlock, MAX_CONTEXT_CHARS, QUESTION_CHARS, run } from "../src/hook.ts";
+import {
+  type Env,
+  isServerBlock,
+  MAX_CONTEXT_CHARS,
+  MAX_EXCLUDE,
+  QUESTION_CHARS,
+  run,
+  type Store,
+} from "../src/hook.ts";
 
 const ADDRESS = "https://zikaron.example";
 const ENV: Env = { ZIKARON_CLIENT_ID: "id-de-teste", ZIKARON_CLIENT_SECRET: "segredo-de-teste" };
@@ -70,8 +78,9 @@ async function invoke(
   stdin: string,
   env: Env,
   fetchFn: typeof fetch,
+  store?: Store,
 ): Promise<string> {
-  const out = await run(argv, stdin, env, fetchFn);
+  const out = await run(argv, stdin, env, fetchFn, store);
   expect(out).not.toContain("\n");
   for (const each of FORBIDDEN) expect(out, each).not.toContain(each);
   return out;
@@ -478,5 +487,160 @@ describe("against a local server", () => {
     const address = await slowServer(0);
     const out = await invoke(["recall", address], input(PROMPT), ENV, fetch);
     expect(JSON.parse(out).hookSpecificOutput.additionalContext).toBe(block());
+  });
+});
+
+describe("the versions a session already recalled (#124)", () => {
+  const V1 = "0123456789ab";
+  const V2 = "0123456789ac";
+  const SESSION = "sessao-sintetica";
+  const answered = (versions?: unknown) =>
+    served({
+      text: block(),
+      tokens: 10,
+      paths: ["memory/notes/ana.md"],
+      ...(versions === undefined ? {} : { versions }),
+    });
+  const started = (source?: string) =>
+    JSON.stringify({
+      session_id: SESSION,
+      hook_event_name: "SessionStart",
+      ...(source === undefined ? {} : { source }),
+    });
+  const added = (out: string) => JSON.parse(out).hookSpecificOutput.additionalContext;
+
+  /** A store that records its calls, reads `kept`, and rejects where `fails` says. */
+  function fakeStore(kept: string[] = [], fails: readonly string[] = []) {
+    const calls: unknown[][] = [];
+    const step = (name: string, ...args: unknown[]) => {
+      calls.push([name, ...args]);
+      if (fails.includes(name)) throw new Error("mensagem-do-erro");
+    };
+    const store: Store = {
+      read: async (session) => {
+        step("read", session);
+        return kept;
+      },
+      add: async (session, versions) => step("add", session, [...versions]),
+      reset: async (session) => step("reset", session),
+    };
+    return { store, calls };
+  }
+
+  it("sends the versions already recalled, and keeps the ones it brings", async () => {
+    const { store, calls } = fakeStore([V2]);
+    const { fn, calls: requests } = fakeFetch(answered([V1]));
+    const out = await invoke(["recall", ADDRESS], input(PROMPT), ENV, fn, store);
+    expect(added(out)).toBe(block());
+    expect(bodyOf(requests[0])).toEqual({ question: PROMPT, budgetTokens: 1000, exclude: [V2] });
+    expect(calls).toEqual([
+      ["read", SESSION],
+      ["add", SESSION, [V1]],
+    ]);
+  });
+
+  it("sends at most the last versions the server takes", async () => {
+    const kept = Array.from({ length: 150 }, (_, n) => n.toString(16).padStart(12, "0"));
+    const { store } = fakeStore(kept);
+    const { fn, calls } = fakeFetch(answered([V1]));
+    await invoke(["recall", ADDRESS], input(PROMPT), ENV, fn, store);
+    expect((bodyOf(calls[0]) as { exclude: string[] }).exclude).toEqual(kept.slice(-MAX_EXCLUDE));
+  });
+
+  it("without a session, neither reads nor keeps, and sends no exclude", async () => {
+    for (const session of [{}, { session_id: "" }, { session_id: 7 }]) {
+      const { store, calls } = fakeStore([V2]);
+      const { fn, calls: requests } = fakeFetch(answered([V1]));
+      await invoke(
+        ["recall", ADDRESS],
+        JSON.stringify({ ...session, prompt: PROMPT }),
+        ENV,
+        fn,
+        store,
+      );
+      expect(calls).toEqual([]);
+      expect(bodyOf(requests[0])).not.toHaveProperty("exclude");
+    }
+  });
+
+  it("touches no store for a command, an empty prompt or a client not configured", async () => {
+    const { store, calls } = fakeStore([V2]);
+    const { fn } = fakeFetch(answered([V1]));
+    await invoke(["recall", ADDRESS], input("/clear"), ENV, fn, store);
+    await invoke(["recall", ADDRESS], input("   "), ENV, fn, store);
+    await invoke(["recall", ADDRESS], input(PROMPT), {}, fn, store);
+    await invoke(["core", ADDRESS], started("clear"), {}, fn, store);
+    expect(calls).toEqual([]);
+  });
+
+  it("keeps nothing from an answer without versions", async () => {
+    for (const versions of [undefined, null]) {
+      const { store, calls } = fakeStore();
+      const { fn } = fakeFetch(answered(versions));
+      const out = await invoke(["recall", ADDRESS], input(PROMPT), ENV, fn, store);
+      expect(added(out)).toBe(block());
+      expect(calls).toEqual([["read", SESSION]]);
+    }
+    const { store, calls } = fakeStore();
+    const { fn } = fakeFetch(served({ text: "", tokens: 0, paths: [], versions: [] }));
+    expect(await invoke(["recall", ADDRESS], input(PROMPT), ENV, fn, store)).toBe("");
+    expect(calls).toEqual([["read", SESSION]]);
+  });
+
+  it("fails with bad_answer on malformed versions, and keeps none", async () => {
+    for (const versions of [V1, ["0123456789AB"], [V1, V2]]) {
+      const { store, calls } = fakeStore();
+      const { fn } = fakeFetch(answered(versions));
+      const out = await invoke(["recall", ADDRESS], input(PROMPT), ENV, fn, store);
+      expect(JSON.parse(out)).toEqual(failure("recall", "bad_answer"));
+      expect(calls).toEqual([["read", SESSION]]);
+    }
+  });
+
+  it("brings the memory even when the store fails", async () => {
+    for (const fails of [["read"], ["add"]]) {
+      const { store } = fakeStore([V2], fails);
+      const { fn, calls: requests } = fakeFetch(answered([V1]));
+      const out = await invoke(["recall", ADDRESS], input(PROMPT), ENV, fn, store);
+      expect(added(out)).toBe(block());
+      expect(Object.hasOwn(bodyOf(requests[0]) as object, "exclude")).toBe(fails[0] === "add");
+    }
+    const { store } = fakeStore([], ["reset"]);
+    const { fn } = fakeFetch(answered());
+    expect(added(await invoke(["core", ADDRESS], started("compact"), ENV, fn, store))).toBe(
+      block(),
+    );
+  });
+
+  it("starts the session over after /clear or a compaction, and only then", async () => {
+    for (const [source, resets] of [
+      ["clear", true],
+      ["compact", true],
+      ["startup", false],
+      ["resume", false],
+      [undefined, false],
+    ] as const) {
+      const { store, calls } = fakeStore();
+      const { fn } = fakeFetch(answered());
+      expect(added(await invoke(["core", ADDRESS], started(source), ENV, fn, store))).toBe(block());
+      expect(calls).toEqual(resets ? [["reset", SESSION]] : []);
+    }
+  });
+
+  it("without a store, keeps nothing and works as before", async () => {
+    const { fn, calls } = fakeFetch(answered([V1]));
+    expect(added(await invoke(["recall", ADDRESS], input(PROMPT), ENV, fn))).toBe(block());
+    expect(added(await invoke(["recall", ADDRESS], input(PROMPT), ENV, fn))).toBe(block());
+    expect(added(await invoke(["core", ADDRESS], started("clear"), ENV, fn))).toBe(block());
+    for (const call of calls) expect(bodyOf(call)).not.toHaveProperty("exclude");
+  });
+
+  it("loads the core as before from an input that is not an object", async () => {
+    for (const stdin of ["not json", "[]", "null"]) {
+      const { store, calls } = fakeStore();
+      const { fn } = fakeFetch(answered());
+      expect(added(await invoke(["core", ADDRESS], stdin, ENV, fn, store))).toBe(block());
+      expect(calls).toEqual([]);
+    }
   });
 });

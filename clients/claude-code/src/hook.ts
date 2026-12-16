@@ -53,9 +53,31 @@ export const QUIET_STATUSES: ReadonlySet<string> = new Set([
   "no_budget",
 ]);
 
+/** The server's MAX_RECALL_EXCLUDE: the versions a recall may leave out (#124). */
+export const MAX_EXCLUDE = 100;
+
+/**
+ * The versions each session was already given (#124), kept by the caller: cli.ts keeps them in a
+ * file, and NO_STORE keeps nothing. A failure of the store never costs the memory.
+ */
+export interface Store {
+  read(session: string): Promise<string[]>;
+  add(session: string, versions: readonly string[]): Promise<void>;
+  reset(session: string): Promise<void>;
+}
+
+export const NO_STORE: Store = {
+  read: async () => [],
+  add: async () => {},
+  reset: async () => {},
+};
+
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const BUDGET = /^[1-9][0-9]{0,3}$/;
 const OPEN = /^<memory-([0-9a-f]{16})[ >]/;
+const VERSION = /^[0-9a-f]{12}$/;
+/** The SessionStart sources whose conversation no longer holds the earlier recalls. */
+const STARTS_OVER = new Set(["clear", "compact"]);
 
 /** Why the hook brings no memory: the code its failure line carries. */
 class Failure extends Error {
@@ -75,6 +97,7 @@ export async function run(
   stdin: string,
   env: Env,
   fetchFn: typeof fetch,
+  store: Store = NO_STORE,
 ): Promise<string> {
   const name = argv[0];
   if (name !== "core" && name !== "recall") {
@@ -82,7 +105,7 @@ export async function run(
   }
   const event = EVENTS[name];
   try {
-    const block = await memory(name, argv[1], stdin, env, fetchFn);
+    const block = await memory(name, argv[1], stdin, env, fetchFn, store);
     if (block === "") return "";
     return JSON.stringify({
       hookSpecificOutput: { hookEventName: event.hookEventName, additionalContext: block },
@@ -109,6 +132,7 @@ async function memory(
   stdin: string,
   env: Env,
   fetchFn: typeof fetch,
+  store: Store,
 ): Promise<string> {
   const event = EVENTS[name];
   const body: Record<string, unknown> = {};
@@ -121,8 +145,31 @@ async function memory(
   }
   const { url, headers } = target(event.route, address, env);
   body.budgetTokens = budgetOf(env[event.budget]);
+  const { session, source } = sessionOf(stdin);
+  if (session !== "" && name === "core" && STARTS_OVER.has(source)) {
+    await store.reset(session).catch(() => undefined);
+  }
+  if (session !== "" && name === "recall") {
+    const known = (await store.read(session).catch(() => [])).slice(-MAX_EXCLUDE);
+    if (known.length > 0) body.exclude = known;
+  }
   const answer = await post(url, headers, body, event.timeoutMs, fetchFn);
-  return blockOf(answer);
+  const { block, versions } = blockOf(answer);
+  if (session !== "" && versions.length > 0) {
+    await store.add(session, versions).catch(() => undefined);
+  }
+  return block;
+}
+
+/** The session the hook's input names, and why it started; "" for each when it has none. */
+function sessionOf(stdin: string): { session: string; source: string } {
+  const input = parsed(stdin);
+  const field = (key: string) => {
+    const value =
+      typeof input === "object" && input !== null ? (input as Record<string, unknown>)[key] : null;
+    return typeof value === "string" ? value : "";
+  };
+  return { session: field("session_id"), source: field("source") };
 }
 
 /** The prompt in the hook's input, or "" when it has none. Input that is not JSON throws. */
@@ -187,26 +234,31 @@ async function post(
   }
 }
 
-/** The server's block from its answer, "" for an empty one. Anything else is a Failure. */
-function blockOf(answer: Answer): string {
+/**
+ * The server's block from its answer, "" for an empty one, with the versions of its notes. Anything
+ * else is a Failure.
+ */
+function blockOf(answer: Answer): { block: string; versions: string[] } {
   if (answer.status !== 200) throw new Failure(`http_${answer.status}`);
   if (!answer.type.includes("application/json")) throw new Failure("bad_answer");
-  const text = textOf(answer.text);
-  if (text === "") return "";
+  const { text, versions } = textOf(answer.text);
+  if (text === "") return { block: "", versions: [] };
   // A block that Claude Code cut would lose its closing tag.
   if (text.length > MAX_CONTEXT_CHARS || !isServerBlock(text)) throw new Failure("bad_answer");
-  return text;
+  return { block: text, versions };
 }
 
 /**
- * The `text` of the core's or the recall's JSON, which also has `tokens` and `paths`. Its `status`
- * comes first: a failure is the line's code, and a server before #119 sends none.
+ * The `text` of the core's or the recall's JSON, which also has `tokens` and `paths`, and the
+ * recall's `versions`, one per path (#124); a server before it sends none. Its `status` comes
+ * first: a failure is the line's code, and a server before #119 sends none.
  */
-function textOf(body: string): string {
+function textOf(body: string): { text: string; versions: string[] } {
   const value = parsed(body) as {
     text?: unknown;
     tokens?: unknown;
     paths?: unknown;
+    versions?: unknown;
     status?: unknown;
   } | null;
   const status = value?.status;
@@ -221,7 +273,16 @@ function textOf(body: string): string {
   ) {
     throw new Failure("bad_answer");
   }
-  return value.text;
+  const versions = value.versions ?? [];
+  // A bad version kept for the session would make each of its later recalls invalid.
+  if (
+    !Array.isArray(versions) ||
+    (value.versions != null && versions.length !== value.paths.length) ||
+    !versions.every((each) => typeof each === "string" && VERSION.test(each))
+  ) {
+    throw new Failure("bad_answer");
+  }
+  return { text: value.text, versions };
 }
 
 function parsed(text: string): unknown {

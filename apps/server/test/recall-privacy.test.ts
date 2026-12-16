@@ -72,7 +72,7 @@ describe("the question is neither stored nor logged", () => {
     const { recall, search, tool: refused } = await ask();
     expect(recall).toEqual({
       status: 200,
-      body: { text: "", tokens: 0, paths: [], omitted: 0, status: "unavailable" },
+      body: { text: "", tokens: 0, paths: [], versions: [], omitted: 0, status: "unavailable" },
     });
     expect(search).toEqual({ status: 503, body: { ok: false, reason: "unavailable" } });
     expect(refused.text.startsWith("Refused (unavailable)")).toBe(true);

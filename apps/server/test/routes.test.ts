@@ -7,7 +7,7 @@ import { MAX_REQUEST_BYTES } from "../src/http.ts";
 import { replaceBackendForTesting, replaceKeyFetcherForTesting } from "../src/index.ts";
 import { INSTRUCTIONS, PROTOCOL_VERSION, type TOOLS } from "../src/mcp.ts";
 import { MAX_QUESTION_CHARS, MAX_SEARCH_K, PENDING_LIMIT, SEARCH_K } from "../src/notes.ts";
-import { mcp, send, tool, useAccess, v1, vaultStub, vaultWith } from "./access.ts";
+import { flush, mcp, send, tool, useAccess, v1, vaultStub, vaultWith } from "./access.ts";
 
 beforeEach(async () => {
   await useAccess();
@@ -104,6 +104,7 @@ describe("identity", () => {
       text: "",
       tokens: 0,
       paths: [],
+      versions: [],
       omitted: 0,
       status: "unauthorized",
     });
@@ -112,6 +113,7 @@ describe("identity", () => {
 
 describe("the status of the core and the recall (#119)", () => {
   const EMPTY = { text: "", tokens: 0, paths: [], omitted: 0 };
+  const RECALL_EMPTY = { ...EMPTY, versions: [] };
   const QUESTION = { question: "onde mora a Ana?" };
 
   it("tells a client the vault doesn't know, before the vault being off", async () => {
@@ -121,7 +123,7 @@ describe("the status of the core and the recall (#119)", () => {
       const stub = vaultStub();
       expect(await stub.core("ninguem")).toEqual({ ...EMPTY, status: "unauthorized" });
       expect(await stub.recall("ninguem", QUESTION.question)).toEqual({
-        ...EMPTY,
+        ...RECALL_EMPTY,
         status: "unauthorized",
       });
     }
@@ -135,7 +137,7 @@ describe("the status of the core and the recall (#119)", () => {
     });
     expect(await v1("builder", "recall", QUESTION)).toEqual({
       status: 200,
-      body: { ...EMPTY, status: "vault_off" },
+      body: { ...RECALL_EMPTY, status: "vault_off" },
     });
   });
 
@@ -147,14 +149,14 @@ describe("the status of the core and the recall (#119)", () => {
     });
     expect(await v1("builder", "recall", { ...QUESTION, budgetTokens: 0 })).toEqual({
       status: 200,
-      body: { ...EMPTY, status: "no_budget" },
+      body: { ...RECALL_EMPTY, status: "no_budget" },
     });
   });
 
   it("tells a question with nothing to search", async () => {
     expect(await v1("builder", "recall", { question: "ok" })).toEqual({
       status: 200,
-      body: { ...EMPTY, status: "nothing_to_search" },
+      body: { ...RECALL_EMPTY, status: "nothing_to_search" },
     });
   });
 
@@ -171,7 +173,7 @@ describe("the status of the core and the recall (#119)", () => {
       });
       expect(await v1("builder", "recall", QUESTION)).toEqual({
         status: 200,
-        body: { ...EMPTY, status: "unavailable" },
+        body: { ...RECALL_EMPTY, status: "unavailable" },
       });
     } finally {
       quiet.mockRestore();
@@ -189,7 +191,7 @@ describe("the status of the core and the recall (#119)", () => {
     });
     expect(await v1("builder", "recall", { question: "qual é a cor do protótipo?" })).toEqual({
       status: 200,
-      body: { ...EMPTY, status: "ok" },
+      body: { ...RECALL_EMPTY, status: "ok" },
     });
     expect((await v1("builder", "core")).body.status).toBe("ok");
   });
@@ -211,7 +213,64 @@ describe("the status of the core and the recall (#119)", () => {
   });
 });
 
+describe("/v1/recall with exclude (#124)", () => {
+  const QUESTION = { question: "o que diz o zircão do laboratório?", budgetTokens: 8_000 };
+  const recalled = async (body: Record<string, unknown>) =>
+    (await v1("builder", "recall", body)).body as {
+      paths: string[];
+      versions: string[];
+      omitted: number;
+    };
+
+  it("leaves out the versions already recalled before its limit, so the next notes come", async () => {
+    const files: Record<string, string> = {};
+    for (let n = 1; n <= 12; n += 1) {
+      files[`memory/notes/zircao-${n}.md`] =
+        `# Zircão ${n}\n\nO zircão do laboratório ${n} diz a medida ${n}.\n`;
+    }
+    vaultWith(files);
+    const first = await recalled(QUESTION);
+    expect(first.paths).toHaveLength(10);
+    expect(first.versions).toHaveLength(10);
+    for (const version of first.versions) expect(version).toMatch(/^[0-9a-f]{12}$/);
+    const second = await recalled({ ...QUESTION, exclude: first.versions });
+    expect(second.paths).toHaveLength(2);
+    expect(second.omitted).toBe(0);
+    expect(new Set([...first.paths, ...second.paths]).size).toBe(12);
+  });
+
+  it("brings a corrected note again, with its new version", async () => {
+    const backend = vaultWith({
+      "memory/notes/zircao.md": "# Zircão\n\nO zircão do laboratório diz a medida antiga.\n",
+    });
+    const first = await recalled(QUESTION);
+    expect(first.paths).toEqual(["memory/notes/zircao.md"]);
+    backend.push({
+      "memory/notes/zircao.md": "# Zircão\n\nO zircão do laboratório diz a medida nova.\n",
+    });
+    await flush();
+    const again = await recalled({ ...QUESTION, exclude: first.versions });
+    expect(again.paths).toEqual(["memory/notes/zircao.md"]);
+    expect(again.versions[0]).not.toBe(first.versions[0]);
+  });
+
+  it("takes a null or empty exclude as none", async () => {
+    vaultWith({
+      "memory/notes/zircao.md": "# Zircão\n\nO zircão do laboratório diz a medida.\n",
+    });
+    const none = await recalled(QUESTION);
+    expect(none.paths).toEqual(["memory/notes/zircao.md"]);
+    for (const exclude of [null, []]) {
+      const same = await recalled({ ...QUESTION, exclude });
+      expect([same.paths, same.versions]).toEqual([none.paths, none.versions]);
+    }
+  });
+});
+
 describe("the /v1 API", () => {
+  const EXCLUDE_PROBLEM = "`exclude` must be a list of at most 100 versions";
+  const TOO_MANY = Array.from({ length: 101 }, () => "0123456789ab");
+
   it("only accepts POST with a JSON object, on routes that exist", async () => {
     expect((await send("builder", "/v1/nada", { body: "{}" })).status).toBe(404);
     expect((await send("builder", "/", { method: "GET" })).status).toBe(404);
@@ -237,6 +296,10 @@ describe("the /v1 API", () => {
   it.each([
     ["recall", {}, "`question` is required"],
     ["recall", { question: 1 }, "`question` must be a string"],
+    ["recall", { question: "onde mora a Ana?", exclude: "0123456789ab" }, EXCLUDE_PROBLEM],
+    ["recall", { question: "onde mora a Ana?", exclude: TOO_MANY }, EXCLUDE_PROBLEM],
+    ["recall", { question: "onde mora a Ana?", exclude: ["XYZ"] }, EXCLUDE_PROBLEM],
+    ["recall", { question: "onde mora a Ana?", exclude: ["0123456789AB"] }, EXCLUDE_PROBLEM],
     ["core", { budgetTokens: "mil" }, "`budgetTokens` must be a number"],
     ["search", { query: "café", includeArchived: "sim" }, "`includeArchived` must be a boolean"],
     ["search", {}, "`query` is required"],
@@ -282,6 +345,7 @@ describe("the /v1 API", () => {
       text: "",
       tokens: 0,
       paths: [],
+      versions: [],
       omitted: 0,
       status: "vault_off",
     });

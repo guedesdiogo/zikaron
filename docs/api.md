@@ -211,7 +211,7 @@ zikaron: the sync with GitHub stopped; 2 notes you can see wait for the owner's 
 ### `/v1/recall`
 
 ```json
-{ "question": "where does Ana live now?", "budgetTokens": 1000, "includeArchived": false }
+{ "question": "where does Ana live now?", "budgetTokens": 1000, "includeArchived": false, "exclude": [] }
 ```
 
 The memories that answer the question, in a fenced block within the budget: 1,000 tokens by default, 8,000 at most.
@@ -224,10 +224,16 @@ The memories that answer the question, in a fenced block within the budget: 1,00
   - each note states its origin on the line right below the header, and its dates on the next one ([memory-format.md](memory-format.md#the-dates-line)). Both end with the same id as the block, so a note's body cannot forge them.
 
 ```json
-{ "text": "<memory-…>\n## Title (path) [id]\norigin: owner [id]\nrecorded 2026-12-16 [id]\n…\n</memory-…>", "tokens": 540, "paths": ["…"], "omitted": 0, "status": "ok" }
+{ "text": "<memory-…>\n## Title (path) [id]\norigin: owner [id]\nrecorded 2026-12-16 [id]\n…\n</memory-…>", "tokens": 540, "paths": ["…"], "versions": ["…"], "omitted": 0, "status": "ok" }
 ```
 
 `omitted` counts the notes the search found that did not fit in the budget. The search returns at most its first few notes, so the count stays within them. A note cut to fit counts as in the block.
+
+**A session's recall (#124).**
+- **`versions`** gives the version of each note in `paths`, in the same order, a note cut to fit included. It is the `version` that `memory_read` and `memory_search` show, so a corrected note has a new one.
+- **`exclude`** takes the versions a session was already given: at most 100, each of 12 lowercase hex characters. Anything else is `invalid`, and `null` counts as absent.
+- **The recall leaves those versions out before its limit,** so the next notes take their place, and `omitted` does not count them.
+- **The server keeps nothing per session:** the client sends the list each time. Claude Code's hooks do ([clients.md](clients.md#what-leaves-the-computer-and-to-whom)), and Hermes's provider sends none.
 
 The origin line is one of these:
 - `origin: owner`, when the version counts as the owner's;

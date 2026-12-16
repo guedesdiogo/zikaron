@@ -442,6 +442,8 @@ export interface Packed {
   tokens: number;
   /** The notes packed, in order. */
   paths: string[];
+  /** The version of each note packed, in the order of `paths` (#124). */
+  versions: string[];
   /** The distinct hits with a version that the budget left out; a note cut to fit is packed. */
   omitted: number;
 }
@@ -517,8 +519,14 @@ export function pack(index: MemoryIndex, hits: readonly SearchHit[], options: Pa
   // The block's frame, and the blank lines between notes, come out of the room first.
   let left = room - open.length - close.length - 2;
   // `fromBody`: the text shown so far is the body's start, not the abstract.
-  const entries: { path: string; head: string; text: string; body: string; fromBody: boolean }[] =
-    [];
+  const entries: {
+    path: string;
+    version: string;
+    head: string;
+    text: string;
+    body: string;
+    fromBody: boolean;
+  }[] = [];
   const seen = new Set<string>();
   for (const hit of hits) {
     if (seen.has(hit.path)) continue;
@@ -534,14 +542,16 @@ export function pack(index: MemoryIndex, hits: readonly SearchHit[], options: Pa
       version.abstract === null ? cut(body, DESCRIPTOR_CHARS) : inert(version.abstract);
     const cost = head.length + descriptor.length + 2;
     const fromBody = version.abstract === null;
+    const shown = version.blobSha.slice(0, 12);
     if (cost <= left) {
-      entries.push({ path: hit.path, head, text: descriptor, body, fromBody });
+      entries.push({ path: hit.path, version: shown, head, text: descriptor, body, fromBody });
       left -= cost;
       continue;
     }
     if (left - head.length - 2 >= MIN_ENTRY_CHARS) {
       entries.push({
         path: hit.path,
+        version: shown,
         head,
         text: cut(descriptor, left - head.length - 2),
         body: "",
@@ -566,12 +576,13 @@ export function pack(index: MemoryIndex, hits: readonly SearchHit[], options: Pa
   }
   // Every entry is one of these notes, so the rest are the ones the budget left out.
   const omitted = notesIn(index, hits) - entries.length;
-  if (entries.length === 0) return { text: "", tokens: 0, paths: [], omitted };
+  if (entries.length === 0) return { text: "", tokens: 0, paths: [], versions: [], omitted };
   const text = `${open}\n${entries.map((entry) => `${entry.head}${entry.text}`).join("\n\n")}\n${close}`;
   return {
     text,
     tokens: Math.ceil(text.length / CHARS_PER_TOKEN),
     paths: entries.map((entry) => entry.path),
+    versions: entries.map((entry) => entry.version),
     omitted,
   };
 }
