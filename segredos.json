@@ -55,6 +55,23 @@
       "instrucao": "Access › Applications › the lab-zikaron application (not lab-zikaron-open) › the Application Audience (AUD) Tag."
     },
     {
+      "nome": "ACCESS_OPERATOR_AUD",
+      "destino": "gh",
+      "ambiente": "lab",
+      "repo": "guedesdiogo/zikaron",
+      "origem": "humano",
+      "link": "https://one.dash.cloudflare.com/",
+      "instrucao": "Access › Applications › the lab-zikaron-operator application (#98, docs/production.md) › the Application Audience (AUD) Tag."
+    },
+    {
+      "nome": "ZIKARON_OPERATOR",
+      "destino": "gh",
+      "ambiente": "lab",
+      "repo": "guedesdiogo/zikaron",
+      "origem": "humano",
+      "instrucao": "The operator's login: the one email the Allow policy of lab-zikaron-operator includes."
+    },
+    {
       "nome": "ZIKARON_CLIENTS",
       "destino": "gh",
       "ambiente": "lab",
@@ -187,6 +204,23 @@
       "origem": "humano",
       "link": "https://one.dash.cloudflare.com/",
       "instrucao": "Access › Applications › the zikaron application (not zikaron-open) › the Application Audience (AUD) Tag."
+    },
+    {
+      "nome": "ACCESS_OPERATOR_AUD",
+      "destino": "gh",
+      "ambiente": "prod",
+      "repo": "guedesdiogo/zikaron",
+      "origem": "humano",
+      "link": "https://one.dash.cloudflare.com/",
+      "instrucao": "Access › Applications › the zikaron-operator application (#98, docs/production.md) › the Application Audience (AUD) Tag."
+    },
+    {
+      "nome": "ZIKARON_OPERATOR",
+      "destino": "gh",
+      "ambiente": "prod",
+      "repo": "guedesdiogo/zikaron",
+      "origem": "humano",
+      "instrucao": "The operator's login: the one email the Allow policy of zikaron-operator includes."
     },
     {
       "nome": "ZIKARON_CLIENTS",

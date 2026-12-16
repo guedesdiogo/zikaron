@@ -3,6 +3,7 @@ import { handleApi } from "./api.ts";
 import { json, readUpTo } from "./http.ts";
 import { type Client, type Clients, clientOf, type KeyFetcher, parseClients } from "./identity.ts";
 import { handleMcp } from "./mcp.ts";
+import { handleOperator, isOperatorPath } from "./operator.ts";
 import { VAULT_NAME, type VaultEnv } from "./vault.ts";
 
 export { replaceRecoveryForTesting } from "./recovery.ts";
@@ -105,6 +106,13 @@ export default {
     if (request.method === "POST" && pathname === WEBHOOK_PATH) return receiveWebhook(request, env);
     if (request.method === "GET" && pathname === HEALTH_PATH) {
       return json(200, { status: "ok", environment: env.ZIKARON_ENV, commit: env.ZIKARON_COMMIT });
+    }
+    // The operator's route has an Access application and a check of its own (#98).
+    if (isOperatorPath(pathname)) {
+      return handleOperator(request, env, {
+        vault: () => vaultOf(env),
+        ...(fetcherForTesting === undefined ? {} : { fetcher: fetcherForTesting }),
+      });
     }
     // Everything else goes through Access: the credential picks the client, never the request.
     const client = await authenticate(request, env);

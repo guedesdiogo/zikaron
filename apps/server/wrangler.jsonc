@@ -18,6 +18,8 @@
   // AUD, and ZIKARON_CLIENTS the JSON from each service token's Client ID to the client (`name`,
   // `exposed`, `privileged`, `ownerClaims`). Empty, nobody gets in: routes other than the webhook
   // and /health answer 401, or 500 without the clients' configuration.
+  // ACCESS_OPERATOR_AUD is the AUD of the operator's own Access application, and ZIKARON_OPERATOR
+  // the operator's login (#98). Empty, /operator/ answers 404 to everyone.
   // ZIKARON_ENV and ZIKARON_COMMIT are the published environment and commit, which /health returns;
   // the deploy (.github/workflows/deploy.yml) also passes them as `--var`.
   "vars": {
@@ -26,6 +28,8 @@
     "VAULT_REPOSITORY": "",
     "ACCESS_TEAM_DOMAIN": "",
     "ACCESS_AUD": "",
+    "ACCESS_OPERATOR_AUD": "",
+    "ZIKARON_OPERATOR": "",
     "ZIKARON_CLIENTS": "",
     "ZIKARON_ENV": "",
     "ZIKARON_COMMIT": ""
@@ -50,6 +54,8 @@
         "VAULT_REPOSITORY": "",
         "ACCESS_TEAM_DOMAIN": "",
         "ACCESS_AUD": "",
+        "ACCESS_OPERATOR_AUD": "",
+        "ZIKARON_OPERATOR": "",
         "ZIKARON_CLIENTS": "",
         "ZIKARON_ENV": "",
         "ZIKARON_COMMIT": ""
@@ -71,6 +77,8 @@
         "VAULT_REPOSITORY": "",
         "ACCESS_TEAM_DOMAIN": "",
         "ACCESS_AUD": "",
+        "ACCESS_OPERATOR_AUD": "",
+        "ZIKARON_OPERATOR": "",
         "ZIKARON_CLIENTS": "",
         "ZIKARON_ENV": "",
         "ZIKARON_COMMIT": ""

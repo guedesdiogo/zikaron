@@ -2,3 +2,4 @@
 config · biome.json · files.includes · the ratchet files come from the prumo template, in its style · 2027-03-16
 testes · packages/vault/test/github-answers.test.ts · 5 · the tested method was removed by #41 · 2027-03-15
 testes · packages/vault/test/github.test.ts · 13 · the tested method was removed by #41 · 2027-03-15
+config-opaca · apps/server/vitest.config.ts · - · the operator's two test bindings, synthetic, that #98's plan adds next to ACCESS_AUD · 2027-03-16

@@ -13,6 +13,9 @@ const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
 export const TEAM_DOMAIN = "https://time-teste.cloudflareaccess.com";
 export const AUD = "aud-teste";
 export const URL_BASE = "https://zikaron.test";
+/** The operator's application and login in vitest.config.ts (#98). */
+export const OPERATOR_AUD = "aud-operador-teste";
+export const OPERATOR = "operadora@exemplo.test";
 
 /** The service token Client ID of each client in the test configuration. */
 export const IDS = {
@@ -59,16 +62,24 @@ export async function useAccess(): Promise<void> {
 
 /** An Access service token JWT for a Client ID, valid now. */
 export async function tokenFor(clientId: string): Promise<string> {
+  return signed({ aud: [AUD], sub: "", common_name: clientId });
+}
+
+/** An Access login JWT for a person, valid now: an `email`, and no `common_name`. */
+export async function personToken(email: string, aud = OPERATOR_AUD): Promise<string> {
+  return signed({ aud: [aud], sub: "pessoa-teste", email });
+}
+
+/** A JWT the test team signs, of type `app`, valid for an hour unless `claims` says otherwise. */
+export async function signed(claims: Record<string, unknown>): Promise<string> {
   const seconds = Math.floor(Date.now() / 1000);
   const header = jsonPart({ alg: "RS256", kid: "k1", typ: "JWT" });
   const payload = jsonPart({
     type: "app",
-    aud: [AUD],
     iss: TEAM_DOMAIN,
     iat: seconds - 10,
     exp: seconds + 3600,
-    sub: "",
-    common_name: clientId,
+    ...claims,
   });
   const signature = await crypto.subtle.sign(
     "RSASSA-PKCS1-v1_5",

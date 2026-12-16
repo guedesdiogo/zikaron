@@ -174,48 +174,113 @@ function jsonPart(part: string): Record<string, unknown> | null {
   }
 }
 
+type VerifyOptions = { now?: number; fetcher?: KeyFetcher };
+
 /**
- * The Client ID of an Access service token JWT valid for the application, or null: an RS256
- * signature by a team key, the team's `iss`, the application's `aud`, within its validity, of
- * type `app` and with a `common_name`. A person's login JWT (with `email`) won't do: service
- * tokens only.
+ * The payload of an Access JWT valid for the application, or null: an RS256 signature by a team
+ * key, the team's `iss`, the application's `aud`, within its validity, and of type `app`.
  */
-export async function verifyAccessJwt(
+export async function verifiedPayload(
   token: string | null,
   app: AccessApp,
-  options: { now?: number; fetcher?: KeyFetcher } = {},
-): Promise<string | null> {
+  options: VerifyOptions = {},
+): Promise<Record<string, unknown> | null> {
   if (token === null || app.teamDomain === "" || app.aud === "") return null;
   const parts = token.split(".");
   if (parts.length !== 3) return null;
-  const [headerPart, payloadPart, signaturePart] = parts as [string, string, string];
-  const header = jsonPart(headerPart);
-  const payload = jsonPart(payloadPart);
+  const header = jsonPart(parts[0] as string);
+  const payload = jsonPart(parts[1] as string);
   if (header === null || payload === null || header.alg !== "RS256") return null;
   if (typeof header.kid !== "string") return null;
   const now = options.now ?? Date.now();
   const fetcher = options.fetcher ?? fetchKeys;
-  let key = (await keysOf(app.teamDomain, fetcher, now, false)).get(header.kid);
-  if (key === undefined) key = (await keysOf(app.teamDomain, fetcher, now, true)).get(header.kid);
-  if (key === undefined) return null;
+  const signed = await signedByTeam(
+    parts as [string, string, string],
+    header.kid,
+    app,
+    fetcher,
+    now,
+  );
+  return signed && claimsHold(payload, app, now) ? payload : null;
+}
+
+/** Whether a team key signed the token: the key by its `kid`, fetched again once when unknown. */
+async function signedByTeam(
+  [headerPart, payloadPart, signaturePart]: [string, string, string],
+  kid: string,
+  app: AccessApp,
+  fetcher: KeyFetcher,
+  now: number,
+): Promise<boolean> {
+  let key = (await keysOf(app.teamDomain, fetcher, now, false)).get(kid);
+  if (key === undefined) key = (await keysOf(app.teamDomain, fetcher, now, true)).get(kid);
+  if (key === undefined) return false;
   let signature: Uint8Array;
   try {
     signature = base64UrlBytes(signaturePart);
   } catch {
-    return null;
+    return false;
   }
   const signed = new TextEncoder().encode(`${headerPart}.${payloadPart}`);
-  if (!(await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, signature, signed))) return null;
+  return crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, signature, signed);
+}
 
+/** The team's `iss`, the application's `aud`, within its validity, and of type `app`. */
+function claimsHold(payload: Record<string, unknown>, app: AccessApp, now: number): boolean {
   const seconds = now / 1000;
   const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
-  if (payload.iss !== app.teamDomain || !audiences.includes(app.aud)) return null;
-  if (typeof payload.exp !== "number" || payload.exp + CLOCK_SKEW_S <= seconds) return null;
-  if (typeof payload.nbf === "number" && payload.nbf - CLOCK_SKEW_S > seconds) return null;
-  if (typeof payload.iat === "number" && payload.iat - CLOCK_SKEW_S > seconds) return null;
-  if (payload.type !== "app" || payload.email !== undefined) return null;
+  if (payload.iss !== app.teamDomain || !audiences.includes(app.aud)) return false;
+  if (typeof payload.exp !== "number" || payload.exp + CLOCK_SKEW_S <= seconds) return false;
+  if (typeof payload.nbf === "number" && payload.nbf - CLOCK_SKEW_S > seconds) return false;
+  if (typeof payload.iat === "number" && payload.iat - CLOCK_SKEW_S > seconds) return false;
+  return payload.type === "app";
+}
+
+/**
+ * The Client ID of an Access service token JWT valid for the application, or null: a verified
+ * payload with a `common_name`. A person's login JWT (with `email`) won't do: service tokens only.
+ */
+export async function verifyAccessJwt(
+  token: string | null,
+  app: AccessApp,
+  options: VerifyOptions = {},
+): Promise<string | null> {
+  const payload = await verifiedPayload(token, app, options);
+  if (payload === null || payload.email !== undefined) return null;
   const commonName = payload.common_name;
   return typeof commonName === "string" && commonName !== "" ? commonName : null;
+}
+
+/**
+ * The login of a person's Access JWT for the application, lowercased, or null (#87 §2): read only
+ * from the `Cf-Access-Jwt-Assertion` header, never a cookie; a payload with a `common_name`, even
+ * an empty one, is a service token's.
+ */
+export async function verifiedEmail(
+  request: Request,
+  app: AccessApp,
+  options: VerifyOptions = {},
+): Promise<string | null> {
+  const token = request.headers.get("Cf-Access-Jwt-Assertion");
+  const payload = await verifiedPayload(token, app, options);
+  if (payload === null || payload.common_name !== undefined) return null;
+  const email = payload.email;
+  return typeof email === "string" && email !== "" ? email.toLowerCase() : null;
+}
+
+/**
+ * Whether the request is the operator's login (#98): `operator` is `ZIKARON_OPERATOR`, compared
+ * without letter case. An empty one admits nobody, and no key is read for it.
+ */
+export async function operatorOf(
+  request: Request,
+  app: AccessApp,
+  operator: string,
+  options: VerifyOptions = {},
+): Promise<boolean> {
+  const expected = operator.trim().toLowerCase();
+  if (expected === "") return false;
+  return (await verifiedEmail(request, app, options)) === expected;
 }
 
 /** A request's client, or null (401): the credential decides, never the request's body. */
@@ -223,7 +288,7 @@ export async function clientOf(
   request: Request,
   app: AccessApp,
   clients: Clients,
-  options: { now?: number; fetcher?: KeyFetcher } = {},
+  options: VerifyOptions = {},
 ): Promise<Client | null> {
   const id = await verifyAccessJwt(request.headers.get("Cf-Access-Jwt-Assertion"), app, options);
   return id === null ? null : (clients.get(id) ?? null);
