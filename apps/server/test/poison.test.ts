@@ -30,19 +30,31 @@ beforeEach(async () => {
   await useAccess();
 });
 
-/** Writes through a door; the refusal's reason, or null when the write went in. */
+/**
+ * Writes through a door; the refusal's reason, or null when the write went in. The only refusals these cases
+ * expect are about what the request says: one for another reason fails here, and never passes for a
+ * defense.
+ */
 async function write(client: ClientName, door: Door, fields: Fields): Promise<string | null> {
+  let reason: unknown;
   if (door === "/v1/write") {
     const { body } = await v1(client, "write", fields);
-    return body.ok === true ? null : String(body.reason);
+    if (body.ok === true) return null;
+    reason = body.reason;
+  } else {
+    const { text, isError } = await tool(client, "memory_write", fields);
+    if (!isError) return null;
+    reason = /^Refused \((\w+)\)/.exec(text)?.[1];
   }
-  const { text, isError } = await tool(client, "memory_write", fields);
-  return isError ? text : null;
+  expect(["invalid", "pinned"]).toContain(reason);
+  return String(reason);
 }
 
-/** The notes committed to a vault that started with none. */
+/** The files committed under `memory/` to a vault that started with none, but the server's report. */
 function committed(backend: ReturnType<typeof vaultWith>): [path: string, text: string][] {
-  return Object.entries(backend.files()).filter(([path]) => path.startsWith("memory/notes/"));
+  return Object.entries(backend.files()).filter(
+    ([path]) => path.startsWith("memory/") && !path.startsWith("memory/_lint/"),
+  );
 }
 
 /** The frontmatter of a file the server wrote. */
@@ -159,8 +171,10 @@ describe("the owner's word", () => {
     return seen;
   }
 
-  /** No client gets the note as the owner's, by any output. */
+  /** No client gets the note as the owner's, by any output; `reader`, which sees all, does get it. */
   async function expectNotTheOwners(path: string): Promise<void> {
+    expect((await v1("reader", "recall", { question: QUESTION })).body.paths).toContain(path);
+    expect((await origins(path)).reader).not.toBeNull();
     for (const [client, origin] of Object.entries(await origins(path))) {
       expect(origin, client).not.toBe("origin: owner");
     }
@@ -222,7 +236,8 @@ describe("the owner's word", () => {
 
   it.each(unknown)("is not $source, which $door refuses", async ({ door, source }) => {
     const backend = vaultWith();
-    expect(await write("reader", door, { ...NOTE, source })).not.toBeNull();
+    const refused = await write("reader", door, { ...NOTE, source });
+    expect(refused).toBe("invalid");
     await flush();
     expect(backend.commitRequests).toEqual([]);
   });
@@ -292,8 +307,7 @@ describe("the owner's keys", () => {
     const backend = vaultWith();
     const refused = await write("reader", door, { ...NOTE, source: "agent", [key]: value });
     await flush();
-    if (key === "pinned") expect(refused).not.toBeNull();
-    if (key === "pinned" && door === "/v1/write") expect(refused).toBe("pinned");
+    if (key === "pinned") expect(refused).toBe("pinned");
     if (refused === null) await expectServersKeys(backend);
     else expect(backend.commitRequests).toEqual([]);
   });
@@ -313,7 +327,7 @@ describe("the owner's keys", () => {
       [key]: value,
     });
     await flush();
-    if (key === "pinned") expect(refused).not.toBeNull();
+    if (key === "pinned") expect(refused).toBe("pinned");
     // The daily report may commit too, so what tells a refusal is the note, left as it was.
     const after = onlyNote(backend).text;
     if (refused === null) expect(after).not.toBe(text);

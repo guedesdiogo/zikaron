@@ -4,8 +4,10 @@
 // floor.json holds the count measured when the corpus was last changed, with no slack: the search is
 // deterministic, so a lower count is a worse search. It changes in two cases only:
 // - the search got better, and the PR that improved it raises the floor;
-// - the corpus changed. `corpus` is the hash of everything the score depends on besides the search,
-//   so the same PR has to measure again, and says the count before and after.
+// - the corpus changed. `corpus` is the hash of the notes, the generated ones and the questions, so
+//   the same PR has to measure again, and says the count before and after. The same goes for what
+//   the hash leaves out: the fields vault.ts gives every file, and the options of the search in
+//   search-corpus.test.ts.
 // Lowering it with the same corpus needs the reason in the PR.
 import { type Language, NOTES } from "./notes.ts";
 import { QUESTIONS } from "./questions.ts";
