@@ -4,6 +4,7 @@
 - Date: 2026-10-24
 - Issue: [#1](https://github.com/guedesdiogo/zikaron/issues/1)
 - Accepted by Diogo with the plan of #1, on 2026-10-24
+- Amended by: [ADR-0009](0009-models-capture-and-generated-notes.md), the models come back as functions the owner turns on, with the evaluation of the search
 
 ## Context
 
