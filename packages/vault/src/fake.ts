@@ -2,7 +2,6 @@ import type {
   CommitOutcome,
   CommitRequest,
   FileChange,
-  PullRequest,
   VaultBackend,
   VaultDiff,
   VaultSnapshot,
@@ -21,12 +20,6 @@ export class FakeVaultBackend implements VaultBackend {
   readonly #branches = new Map<string, string>();
   /** Every commit request Kelpie made, accepted or not. */
   readonly commitRequests: CommitRequest[] = [];
-  readonly pullRequests: (PullRequest & {
-    branch: string;
-    base: string;
-    title: string;
-    body: string;
-  })[] = [];
   #count = 0;
 
   constructor(files: Record<string, string> = {}) {
@@ -147,17 +140,5 @@ export class FakeVaultBackend implements VaultBackend {
 
   async deleteBranch(name: string): Promise<void> {
     this.#branches.delete(name);
-  }
-
-  async openPullRequest(request: {
-    branch: string;
-    base: string;
-    title: string;
-    body: string;
-  }): Promise<PullRequest> {
-    const number = this.pullRequests.length + 1;
-    const pull = { number, url: `https://github.test/vault/pull/${number}`, ...request };
-    this.pullRequests.push(pull);
-    return { number, url: pull.url };
   }
 }

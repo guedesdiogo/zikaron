@@ -93,26 +93,6 @@ describe("GitHubVaultBackend, on unexpected answers", () => {
     expect((await failure(tree({}).snapshot("abc"))).message).toBe("GitHub tree answered 200");
   });
 
-  it("fails a branch GitHub didn't create, and accepts deleting one already gone", async () => {
-    const vault = vaultAnswering({
-      "POST /repos/owner/vault/git/refs": json(422, { message: "Reference already exists" }),
-      "DELETE /repos/owner/vault/git/refs/heads/kelpie/gone": () =>
-        new Response(null, { status: 404 }),
-      "DELETE /repos/owner/vault/git/refs/heads/kelpie/locked": json(422, {}),
-    });
-    expect((await failure(vault.createBranch("kelpie/x", "abc"))).status).toBe(422);
-    await expect(vault.deleteBranch("kelpie/gone")).resolves.toBeUndefined();
-    expect((await failure(vault.deleteBranch("kelpie/locked"))).status).toBe(422);
-  });
-
-  it("fails a pull request answered without its number", async () => {
-    const vault = vaultAnswering({ "POST /repos/owner/vault/pulls": json(201, {}) });
-    const request = { branch: "kelpie/x", base: "main", title: "t", body: "b" };
-    expect((await failure(vault.openPullRequest(request))).message).toBe(
-      "GitHub open pull request answered 201",
-    );
-  });
-
   it("retries a rate-limited commit later, and reports any other refusal", async () => {
     const commitWith = (type: string) =>
       vaultAnswering({

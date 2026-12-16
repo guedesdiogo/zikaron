@@ -87,4 +87,15 @@ describe("FakeVaultBackend", () => {
       "knowledge/b.md": "# B",
     });
   });
+
+  it("moves a branch the way the server's tests need", async () => {
+    const vault = new FakeVaultBackend({ "AGENTS.md": "# Rules" });
+    const head = (await vault.branchHead("main")) ?? "";
+    await vault.createBranch("trunk", head);
+    expect(await vault.branchHead("trunk")).toBe(head);
+    await expect(vault.createBranch("trunk", head)).rejects.toThrow("branch trunk exists");
+    await expect(vault.createBranch("other", "f".repeat(40))).rejects.toThrow("no commit");
+    await vault.deleteBranch("main");
+    expect(await vault.branchHead("main")).toBeNull();
+  });
 });

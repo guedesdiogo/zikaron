@@ -155,10 +155,6 @@ function fakeGitHub(
       }
       return json(200, { data: { repository } });
     }
-    if (path === "/repos/owner/vault/git/refs") return json(201, { ref: "refs/heads/x" });
-    if (path === "/repos/owner/vault/pulls") {
-      return json(201, { number: 12, html_url: "https://github.com/owner/vault/pull/12" });
-    }
     return json(404, { message: "Not Found" });
   };
   return { fetch: fetchFn as typeof fetch, calls, tokens: () => tokens };
@@ -377,27 +373,6 @@ describe("GitHubVaultBackend", () => {
       deletions: ["missing.md"],
     });
     expect(outcome).toEqual({ kind: "refused", reason: "UNPROCESSABLE" });
-  });
-
-  it("opens a pull request from a new branch", async () => {
-    const github = fakeGitHub({});
-    const vault = backend(github);
-    await vault.createBranch("kelpie/skill-x", HEAD);
-    expect(
-      await vault.openPullRequest({
-        branch: "kelpie/skill-x",
-        base: "main",
-        title: "t",
-        body: "b",
-      }),
-    ).toEqual({ number: 12, url: "https://github.com/owner/vault/pull/12" });
-    expect(github.calls.at(-2)?.body).toEqual({ ref: "refs/heads/kelpie/skill-x", sha: HEAD });
-    expect(github.calls.at(-1)?.body).toEqual({
-      title: "t",
-      body: "b",
-      head: "kelpie/skill-x",
-      base: "main",
-    });
   });
 
   it("names the failed call without the token", async () => {
