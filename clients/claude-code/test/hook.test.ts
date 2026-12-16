@@ -382,6 +382,55 @@ describe("failures", () => {
   });
 });
 
+describe("statuses (#119)", () => {
+  /** An answer with `status`; JSON drops an undefined one, as a server before #119 sends. */
+  const withStatus = (text: string, status: unknown) =>
+    served({
+      text,
+      tokens: Math.ceil(text.length / 4),
+      paths: text === "" ? [] : ["memory/notes/ana.md"],
+      omitted: 0,
+      status,
+    });
+  const runWith = (event: "core" | "recall", answer: () => Response) =>
+    invoke([event, ADDRESS], input(PROMPT), ENV, fakeFetch(answer).fn);
+
+  it("prints the failure line for unauthorized, vault_off and unavailable, even with a block", async () => {
+    for (const event of ["core", "recall"] as const) {
+      for (const status of ["unauthorized", "vault_off", "unavailable"]) {
+        for (const text of ["", block()]) {
+          expect(JSON.parse(await runWith(event, withStatus(text, status))), status).toEqual(
+            failure(event, status),
+          );
+        }
+      }
+    }
+  });
+
+  it("keeps today's behavior for ok, nothing_to_search, no_budget and no status", async () => {
+    for (const event of ["core", "recall"] as const) {
+      const [hookEventName] = LINES[event];
+      for (const status of ["ok", "nothing_to_search", "no_budget", undefined]) {
+        expect(await runWith(event, withStatus("", status)), String(status)).toBe("");
+      }
+      for (const status of ["ok", undefined]) {
+        expect(
+          JSON.parse(await runWith(event, withStatus(block(), status))),
+          String(status),
+        ).toEqual({ hookSpecificOutput: { hookEventName, additionalContext: block() } });
+      }
+    }
+  });
+
+  it("fails with bad_answer on a status it doesn't know", async () => {
+    for (const status of ["quebrado", "", 1, null]) {
+      expect(JSON.parse(await runWith("recall", withStatus("", status))), String(status)).toEqual(
+        failure("recall", "bad_answer"),
+      );
+    }
+  });
+});
+
 describe("against a local server", () => {
   let server: Server | undefined;
   const timers: NodeJS.Timeout[] = [];
