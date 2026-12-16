@@ -10,10 +10,9 @@
 #   gh workflow run producao.yml --ref main -f tag=v0.1.0
 #
 # Repo variables: PRUMO_DONOS (who requests production, comma-separated) and PRUMO_MENTOR (who
-# gives the «Aceite», default guedesdiogo). In the producao environment, which accepts deploys only
-# from main and the v* tags: the VAULT_REPOSITORY variable and the deploy.yml secrets, with
-# PRODUCAO_URL in place of STAGING_URL. The repo is public: the Worker's address is a secret, never
-# a variable.
+# gives the «Aceite», default guedesdiogo). In the prod environment, which accepts deploys only
+# from main and the v* tags: the VAULT_REPOSITORY variable and the deploy.yml secrets.
+# The repo is public: the Worker's address is a secret, never a variable.
 
 # producao.sh reads the tag in production from the name of the last green run, so the «Produção»
 # prefix stays as it is. A pre-release run skips every job, so it carries another name and never
@@ -40,7 +39,7 @@ on:
 permissions:
   contents: read
 
-# One production run at a time, and the one running always finishes. Not `deploy-producao`: that is
+# One production run at a time, and the one running always finishes. Not `deploy-prod`: that is
 # the group of the deploy.yml job, and a workflow that shares the group with one of its own jobs
 # deadlocks. A pre-release has a group of its own, so it never takes a production run's place in
 # the queue.
@@ -84,9 +83,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       # The tag decides what goes out, so rolling back is the same run with an older tag. The green
-      # CI is that of the push to main. Here staging is another workflow (staging.yml), which
+      # CI is that of the push to main. Here the lab is another workflow (lab.yml), which
       # publishes after each green CI on main and is not part of this check: it does not prove that
-      # staging received the commit (AMB-04), only that its CI passed.
+      # the lab received the commit (AMB-04), only that its CI passed.
       - name: Published release, on main, with green CI
         id: release
         env:
@@ -166,14 +165,14 @@ jobs:
             .github/scripts/producao.sh trava "$TAG" "$SHA"
           fi
 
-  # The secrets go by name: inside the deploy.yml job, which declares the producao environment,
-  # the environment's value applies, never staging's.
+  # The secrets go by name: inside the deploy.yml job, which declares the prod environment,
+  # the environment's value applies, never the lab's.
   producao:
     name: Production
     needs: [gate, trava]
     uses: ./.github/workflows/deploy.yml
     with:
-      environment: producao
+      environment: prod
       ref: ${{ needs.gate.outputs.sha }}
     secrets:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -183,4 +182,4 @@ jobs:
       ACCESS_TEAM_DOMAIN: ${{ secrets.ACCESS_TEAM_DOMAIN }}
       ACCESS_AUD: ${{ secrets.ACCESS_AUD }}
       ZIKARON_CLIENTS: ${{ secrets.ZIKARON_CLIENTS }}
-      PRODUCAO_URL: ${{ secrets.PRODUCAO_URL }}
+      WORKER_URL: ${{ secrets.WORKER_URL }}

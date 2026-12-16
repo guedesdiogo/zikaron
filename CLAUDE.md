@@ -55,7 +55,7 @@ node .github/scripts/catraca.mjs sessao
 - **Logs carry only counts and codes,** never a note's text, title or path.
 - **Secrets never go through the chat** or the agent's context. A machine-generated one goes through a pipeline (`openssl rand -base64 32 | wrangler secret put NAME`); a third-party one (the GitHub App key, the Cloudflare token) through `prumo-secrets`.
 - **No infrastructure identifier in the repo:** IPs, instance ids, accounts, zones, bot handles.
-- **Deploy only through CI.** Production only by release, on Diogo's order.
+- **Deploy only through CI.** The lab is published on every merge, and its resources take the prefix `lab-`; production's take none. Production only by release, on Diogo's order.
 - **The server never force-pushes** and never rewrites the vault's history. Truly deleting is Diogo's job, by hand.
 
 ## Where things are

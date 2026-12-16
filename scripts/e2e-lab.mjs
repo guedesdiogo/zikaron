@@ -1,7 +1,7 @@
-// The staging end-to-end run (Story 1.8), against the test vault, with synthetic data only. It runs
-// in CI (.github/workflows/e2e-staging.yml), with the test credentials of the staging environment;
-// no value is printed. Three test clients, as `ZIKARON_CLIENTS` configures them: `noah` (exposed,
-// ownerClaims), `alan` (privileged) and `outro` (neither). The notes it writes keep Portuguese
+// The lab's end-to-end run (Story 1.8), against the lab's vault, with synthetic data only. It runs
+// in CI (.github/workflows/e2e-lab.yml), with the test credentials of the lab environment;
+// no value is printed. Three test clients, as `ZIKARON_CLIENTS` configures them: `reader` (exposed,
+// ownerClaims), `builder` (privileged) and `other` (neither). The notes it writes keep Portuguese
 // synthetic text, like the test fixtures.
 import { Buffer } from "node:buffer";
 import process from "node:process";
@@ -12,11 +12,11 @@ const env = (name) => {
   return value;
 };
 
-const BASE = env("STAGING_URL").replace(/\/$/, "");
+const BASE = env("WORKER_URL").replace(/\/$/, "");
 const REPO = env("VAULT_REPOSITORY");
 const VAULT_TOKEN = env("E2E_VAULT_TOKEN");
 const CLIENTS = Object.fromEntries(
-  ["NOAH", "ALAN", "OUTRO"].map((name) => [
+  ["READER", "BUILDER", "OTHER"].map((name) => [
     name.toLowerCase(),
     { id: env(`E2E_${name}_CLIENT_ID`), secret: env(`E2E_${name}_CLIENT_SECRET`) },
   ]),
@@ -134,28 +134,28 @@ async function main() {
   const anonymous = await call(null, "/v1/pending", {});
   check("no credential: refused at the edge", [401, 302, 403].includes(anonymous.status));
 
-  // 2. noah writes an outside page and something the owner said.
-  const outside = await call("noah", "/v1/write", {
+  // 2. reader writes an outside page and something the owner said.
+  const outside = await call("reader", "/v1/write", {
     source: "external",
     evidence: `e2e:${RUN}:pagina`,
     title: `${MARK} pagina de fora`,
     body: "Conteúdo sintético lido de uma página de teste.",
     kind: "note",
   });
-  check("noah writes an outside note", outside.json?.ok === true);
-  const said = await call("noah", "/v1/write", {
+  check("reader writes an outside note", outside.json?.ok === true);
+  const said = await call("reader", "/v1/write", {
     source: "owner",
     evidence: `e2e:${RUN}:mensagem`,
     title: `${MARK} dito pelo dono`,
     body: "O dono disse uma preferência sintética.",
     kind: "preference",
   });
-  check("noah writes what the owner said", said.json?.ok === true);
+  check("reader writes what the owner said", said.json?.ok === true);
   const outsidePath = outside.json?.path ?? "";
   const saidPath = said.json?.path ?? "";
 
   // 3. A scheduled-routine context does not write.
-  const cron = await call("noah", "/v1/write", {
+  const cron = await call("reader", "/v1/write", {
     source: "owner",
     context: "cron",
     title: `${MARK} da rotina`,
@@ -164,26 +164,38 @@ async function main() {
   });
   check("a scheduled routine does not write", cron.json?.reason === "cron");
 
-  // 4. After the commit, noah sees both.
+  // 4. After the commit, reader sees both.
   check(
-    "noah sees both after the commit",
+    "reader sees both after the commit",
     await until(
       90,
-      async () => (await seen("noah", outsidePath)) && (await seen("noah", saidPath)),
+      async () => (await seen("reader", outsidePath)) && (await seen("reader", saidPath)),
     ),
   );
 
-  // 5. alan does not see the outside note on any path, and sees what the owner said.
-  check("alan does not read the outside note", !(await seen("alan", outsidePath)));
-  check("alan does not find the outside note in search", !(await searched("alan", outsidePath)));
-  check("alan does not get the outside note in recall", !(await recalled("alan", outsidePath)));
-  check("alan does not see the outside note in pending", !(await pending("alan", outsidePath)));
-  check("alan does not find the outside note over MCP", !(await mcpSearch("alan", outsidePath)));
-  check("noah finds the outside note in search", await searched("noah", outsidePath));
-  check("noah finds the outside note over MCP", await mcpSearch("noah", outsidePath));
-  check("noah sees the outside note in pending", await pending("noah", outsidePath));
-  check("alan reads what the owner said", await seen("alan", saidPath));
-  check("outro does not see the outside note", !(await seen("outro", outsidePath)));
+  // 5. builder does not see the outside note on any path, and sees what the owner said.
+  check("builder does not read the outside note", !(await seen("builder", outsidePath)));
+  check(
+    "builder does not find the outside note in search",
+    !(await searched("builder", outsidePath)),
+  );
+  check(
+    "builder does not get the outside note in recall",
+    !(await recalled("builder", outsidePath)),
+  );
+  check(
+    "builder does not see the outside note in pending",
+    !(await pending("builder", outsidePath)),
+  );
+  check(
+    "builder does not find the outside note over MCP",
+    !(await mcpSearch("builder", outsidePath)),
+  );
+  check("reader finds the outside note in search", await searched("reader", outsidePath));
+  check("reader finds the outside note over MCP", await mcpSearch("reader", outsidePath));
+  check("reader sees the outside note in pending", await pending("reader", outsidePath));
+  check("builder reads what the owner said", await seen("builder", saidPath));
+  check("other does not see the outside note", !(await seen("other", outsidePath)));
 
   // 6. The owner confirms the outside note on GitHub, removing the review: pending.
   const file = await github("GET", `contents/${outsidePath}`);
@@ -196,8 +208,8 @@ async function main() {
     sha: file.sha,
   });
   check(
-    'the "yes" in the vault shows it to alan',
-    await until(120, () => seen("alan", outsidePath)),
+    'the "yes" in the vault shows it to builder',
+    await until(120, () => seen("builder", outsidePath)),
   );
 
   // 7. A note written on GitHub reaches the recall through the webhook.
@@ -210,8 +222,8 @@ async function main() {
     ).toString("base64"),
   });
   check(
-    "the owner's edit reaches alan's recall",
-    await until(120, () => recalled("alan", ownersPath)),
+    "the owner's edit reaches builder's recall",
+    await until(120, () => recalled("builder", ownersPath)),
   );
 
   console.log(`\n${passed}/${passed + failures.length} passed (run ${RUN})`);
