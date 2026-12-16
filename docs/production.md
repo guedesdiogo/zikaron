@@ -48,6 +48,7 @@ No value below goes into the repo or through a chat. The repo is public, and the
 4. **First release:** `v0.1.0`, on the operator's order (below).
    - It publishes the Worker and checks `/health`.
    - Without the App's key, the vault stays off.
+   - The vault's place is chosen on the first call that reaches it, with South America as the hint (`apps/server/src/index.ts`), and does not change later. `/health` does not reach the vault.
    - Without Access and the clients, every route besides `/health` and the webhook is refused: 401, or 500 without the clients' configuration.
 5. **The App's key in the Worker.** In a terminal, in the repo's directory:
 

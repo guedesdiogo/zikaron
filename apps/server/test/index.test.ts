@@ -4,6 +4,7 @@ import { FakeVaultBackend } from "@zikaron/vault/fake";
 import { describe, expect, it } from "vitest";
 import worker, { MAX_WEBHOOK_BYTES, replaceBackendForTesting } from "../src/index.ts";
 import { VAULT_NAME, type VaultEnv } from "../src/vault.ts";
+import { send, useAccess } from "./access.ts";
 
 /** A request as the Worker receives it, with Cloudflare's `cf` properties. */
 const IncomingRequest = Request<unknown, IncomingRequestCfProperties>;
@@ -106,6 +107,38 @@ describe("the Worker's webhook route", () => {
       expect(response.status, `${request.method} ${request.url}`).toBe(401);
       expect(await response.json()).toEqual({ error: "unauthorized" });
     }
+  });
+});
+
+describe("the place of the vault", () => {
+  /** The test's namespace, recording the name and the options the Worker asks for. */
+  function recordingEnv() {
+    const asked: Parameters<VaultEnv["VAULT"]["getByName"]>[] = [];
+    const VAULT = {
+      getByName(...args: Parameters<VaultEnv["VAULT"]["getByName"]>) {
+        asked.push(args);
+        return env.VAULT.getByName(...args);
+      },
+    } as VaultEnv["VAULT"];
+    return { asked, recording: { ...env, VAULT } };
+  }
+
+  // Whichever call comes first decides where the vault stays, so each one has to ask for the place.
+  it("is asked for by the webhook", async () => {
+    await syncedVault();
+    const { asked, recording } = recordingEnv();
+    const response = await worker.fetch(delivery("push", await signed(push), push), recording);
+    expect(response.status).toBe(202);
+    expect(asked).toEqual([[VAULT_NAME, { locationHint: "sam" }]]);
+  });
+
+  it("is asked for by the API", async () => {
+    await useAccess();
+    await syncedVault();
+    const { asked, recording } = recordingEnv();
+    const response = await send("reader", "/v1/pending", { body: "{}" }, recording);
+    expect(response.status).toBe(200);
+    expect(asked).toEqual([[VAULT_NAME, { locationHint: "sam" }]]);
   });
 });
 

@@ -28,6 +28,11 @@ function errorName(error: unknown): string {
   return error instanceof Error ? error.name : "unknown error";
 }
 
+/** Placed on its first call and never moved: https://developers.cloudflare.com/durable-objects/reference/data-location/ */
+function vaultOf(env: VaultEnv) {
+  return env.VAULT.getByName(VAULT_NAME, { locationHint: "sam" });
+}
+
 /**
  * The largest body the webhook reads before checking the signature: GitHub caps deliveries at
  * 25 MB, and a vault push stays far below that.
@@ -62,7 +67,7 @@ async function receiveWebhook(request: Request, env: VaultEnv): Promise<Response
     return new Response(null, { status: 400 });
   }
   const push = parsePushEvent(payload);
-  if (push) await env.VAULT.getByName(VAULT_NAME).requestSync(push.ref);
+  if (push) await vaultOf(env).requestSync(push.ref);
   return new Response(null, { status: 202 });
 }
 
@@ -103,7 +108,7 @@ export default {
     // Everything else goes through Access: the credential picks the client, never the request.
     const client = await authenticate(request, env);
     if (client instanceof Response) return client;
-    const vault = env.VAULT.getByName(VAULT_NAME);
+    const vault = vaultOf(env);
     if (pathname === "/mcp") {
       if (request.method !== "POST") {
         return json(405, { error: "method_not_allowed" }, { Allow: "POST" });
