@@ -416,6 +416,8 @@ export interface Packed {
   tokens: number;
   /** The notes packed, in order. */
   paths: string[];
+  /** The distinct hits with a version that the budget left out; a note cut to fit is packed. */
+  omitted: number;
 }
 
 export const CHARS_PER_TOKEN = 4;
@@ -480,11 +482,18 @@ export function pack(index: MemoryIndex, hits: readonly SearchHit[], options: Pa
   const entries: { path: string; head: string; text: string; body: string; fromBody: boolean }[] =
     [];
   const seen = new Set<string>();
+  // Once a note doesn't fit, the rest are only counted.
+  let full = false;
+  let omitted = 0;
   for (const hit of hits) {
     if (seen.has(hit.path)) continue;
     seen.add(hit.path);
     const version = index.versionOf(hit.path, hit.commit);
     if (version === null) continue;
+    if (full) {
+      omitted += 1;
+      continue;
+    }
     const title = oneLine(version.title, HEADING_TITLE_CHARS);
     const origin = provenanceLine(index, version, policy);
     // The origin line carries the block's id, as the heading does: a note's body can't forge it.
@@ -508,8 +517,10 @@ export function pack(index: MemoryIndex, hits: readonly SearchHit[], options: Pa
         fromBody,
       });
       left = 0;
+    } else {
+      omitted += 1;
     }
-    break;
+    full = true;
   }
   // Budget left over: the best notes' bodies, after their abstracts.
   for (const entry of entries) {
@@ -524,11 +535,12 @@ export function pack(index: MemoryIndex, hits: readonly SearchHit[], options: Pa
       left -= added.length;
     }
   }
-  if (entries.length === 0) return { text: "", tokens: 0, paths: [] };
+  if (entries.length === 0) return { text: "", tokens: 0, paths: [], omitted };
   const text = `${open}\n${entries.map((entry) => `${entry.head}${entry.text}`).join("\n\n")}\n${close}`;
   return {
     text,
     tokens: Math.ceil(text.length / CHARS_PER_TOKEN),
     paths: entries.map((entry) => entry.path),
+    omitted,
   };
 }
