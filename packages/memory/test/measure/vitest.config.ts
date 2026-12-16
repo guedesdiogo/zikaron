@@ -10,5 +10,8 @@ export default defineConfig({
     include: ["test/measure/*.measure.ts"],
     testTimeout: 900_000,
     hookTimeout: 900_000,
+    // The numbers are the measure's output: print them, though the test passes.
+    silent: false,
+    reporters: ["verbose"],
   },
 });
