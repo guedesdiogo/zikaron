@@ -462,6 +462,18 @@ export function blockId(): string {
   return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/** The notes `pack` can show: each path's first hit, when the index still has its version. */
+function notesIn(index: MemoryIndex, hits: readonly SearchHit[]): number {
+  const seen = new Set<string>();
+  let notes = 0;
+  for (const hit of hits) {
+    if (seen.has(hit.path)) continue;
+    seen.add(hit.path);
+    if (index.versionOf(hit.path, hit.commit) !== null) notes += 1;
+  }
+  return notes;
+}
+
 /**
  * Hits as one block of reference text within a token budget. Every note first shows its abstract,
  * or the start of its body, best first; budget left over then goes to the best notes' full bodies.
@@ -482,18 +494,11 @@ export function pack(index: MemoryIndex, hits: readonly SearchHit[], options: Pa
   const entries: { path: string; head: string; text: string; body: string; fromBody: boolean }[] =
     [];
   const seen = new Set<string>();
-  // Once a note doesn't fit, the rest are only counted.
-  let full = false;
-  let omitted = 0;
   for (const hit of hits) {
     if (seen.has(hit.path)) continue;
     seen.add(hit.path);
     const version = index.versionOf(hit.path, hit.commit);
     if (version === null) continue;
-    if (full) {
-      omitted += 1;
-      continue;
-    }
     const title = oneLine(version.title, HEADING_TITLE_CHARS);
     const origin = provenanceLine(index, version, policy);
     // The origin line carries the block's id, as the heading does: a note's body can't forge it.
@@ -517,10 +522,8 @@ export function pack(index: MemoryIndex, hits: readonly SearchHit[], options: Pa
         fromBody,
       });
       left = 0;
-    } else {
-      omitted += 1;
     }
-    full = true;
+    break;
   }
   // Budget left over: the best notes' bodies, after their abstracts.
   for (const entry of entries) {
@@ -535,6 +538,8 @@ export function pack(index: MemoryIndex, hits: readonly SearchHit[], options: Pa
       left -= added.length;
     }
   }
+  // Every entry is one of these notes, so the rest are the ones the budget left out.
+  const omitted = notesIn(index, hits) - entries.length;
   if (entries.length === 0) return { text: "", tokens: 0, paths: [], omitted };
   const text = `${open}\n${entries.map((entry) => `${entry.head}${entry.text}`).join("\n\n")}\n${close}`;
   return {
