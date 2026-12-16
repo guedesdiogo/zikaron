@@ -26,8 +26,23 @@ jobs:
       - uses: ./.github/actions/setup
       - run: bun run lint
       - run: bun run typecheck
-      # The tests, once, with coverage: each workspace fails below its own floor.
+      # The tests, once, with coverage: each workspace fails below its 80% limit. The cobertura job
+      # compares the reports with the floors.
       - run: bun run test:coverage
+      - name: Coverage reports
+        if: ${{ !cancelled() }}
+        run: |
+          printf '%s\n' "$GITHUB_WORKSPACE" > "$RUNNER_TEMP/raiz"
+          find . \( -name node_modules -o -name .git \) -prune -o \
+            \( -path '*/coverage/coverage-summary.json' -o -name lcov.info -o -name cover.out \) -print \
+            | tar -czf "$RUNNER_TEMP/cobertura.tgz" -T - -C "$RUNNER_TEMP" raiz
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cobertura-${{ github.job }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/cobertura.tgz
+          retention-days: 1
+          overwrite: true
 
   workflows:
     name: Workflow lint
@@ -61,11 +76,64 @@ jobs:
         with:
           fail-on-severity: high
 
+  # The ratchet (the prumo's docs/designs/catraca.md): the ruler from the tip of the base, applied
+  # to what the PR adds.
+  catraca:
+    name: Catraca
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci --prefix .github/catraca --ignore-scripts --no-audit --no-fund
+      - env:
+          MODO: ${{ github.event_name == 'pull_request' && 'pr' || 'main' }}
+        run: node .github/scripts/catraca.mjs "$MODO"
+
+  # Coverage against the floor: the reports that the test jobs leave in the cobertura-* artifact.
+  cobertura:
+    name: Cobertura
+    needs: [checks]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cobertura-*
+          path: ${{ runner.temp }}/cobertura
+      # With a single artifact, download-artifact puts it at the folder's root, without the
+      # subfolder named after it.
+      - name: Unpack each artifact into a folder
+        run: |
+          i=0
+          for f in "$RUNNER_TEMP"/cobertura/cobertura.tgz "$RUNNER_TEMP"/cobertura/*/cobertura.tgz; do
+            [ -e "$f" ] || continue
+            i=$((i + 1))
+            mkdir -p "$RUNNER_TEMP/relatorios/$i"
+            tar -xzf "$f" -C "$RUNNER_TEMP/relatorios/$i"
+          done
+      - env:
+          RELATORIOS: ${{ runner.temp }}/relatorios
+        run: node .github/scripts/catraca.mjs cobertura
+
   # The only check the main ruleset requires: a new gate does not change the ruleset.
   ci-passed:
     name: CI passed
     if: always()
-    needs: [checks, workflows, dependency-review]
+    needs: [checks, catraca, cobertura, workflows, dependency-review]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

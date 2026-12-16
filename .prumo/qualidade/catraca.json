@@ -1,0 +1,48 @@
+{
+  "versao": 1,
+  "excluir": ["**/worker-configuration.d.ts"],
+  "naoProduto": [
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/__tests__/**",
+    "**/test/**",
+    "**/tests/**",
+    "**/e2e/**",
+    "**/*_test.go",
+    "**/testdata/**",
+    "docs/**",
+    "**/*.md",
+    ".github/**",
+    ".claude/**",
+    "prumo/**"
+  ],
+  "arquivosDeTeste": [
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/__tests__/**",
+    "**/test/**",
+    "**/tests/**",
+    "**/e2e/**",
+    "**/*_test.go"
+  ],
+  "apiPublica": [],
+  "hostsProprios": [],
+  "configs": ["**/biome.json", "**/biome.jsonc", "**/.oxlintrc*.json", "**/tsconfig*.json"],
+  "tsconfigReferencia": "tsconfig.base.json",
+  "configsOpacas": ["**/vitest.config.*", "**/vite.config.*", "**/playwright.config.*"],
+  "metricas": {
+    "supressao": "erro",
+    "any": "erro",
+    "catch-vazio": "erro",
+    "teste-pulado": "erro",
+    "testes": "erro",
+    "comentario": "aviso",
+    "funcao-complexidade": { "modo": "aviso", "limite": 15 },
+    "funcao-tamanho": { "modo": "aviso", "limite": 100 },
+    "funcao-parametros": { "modo": "aviso", "limite": 6 },
+    "config": "erro",
+    "config-opaca": "aviso",
+    "cobertura": "erro",
+    "codigo-morto": "desligada"
+  }
+}

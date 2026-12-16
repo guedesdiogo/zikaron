@@ -1,0 +1,13 @@
+{
+  "name": "prumo-catraca",
+  "private": true,
+  "description": "As dependências fixadas da catraca do prumo (docs/designs/catraca.md, seção 14). No projeto, a pasta vai para o .github/catraca/, e a CI roda o npm ci nela.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "jsonc-parser": "3.3.1",
+    "oxc-parser": "0.161.0"
+  }
+}

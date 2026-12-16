@@ -1,0 +1,13 @@
+{
+  "tolerancia": 0.5,
+  "pacotes": {
+    "apps/server": { "lines": 96.89, "statements": 96.05, "functions": 98.52, "branches": 92.11 },
+    "packages/memory": {
+      "lines": 99.08,
+      "statements": 97.39,
+      "functions": 98.91,
+      "branches": 91.58
+    },
+    "packages/vault": { "lines": 92.8, "statements": 91.16, "functions": 89.83, "branches": 85.71 }
+  }
+}
