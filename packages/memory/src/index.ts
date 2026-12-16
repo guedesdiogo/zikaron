@@ -114,6 +114,7 @@ export {
 export {
   asksAboutThePast,
   bodyWithoutHeading,
+  datesLine,
   isSessionRecall,
   needsMemory,
   oneLine,

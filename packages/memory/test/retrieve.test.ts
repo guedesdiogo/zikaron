@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   asksAboutThePast,
   coreBlock,
+  datesLine,
   isSessionRecall,
   MemoryIndex,
   type MemoryInput,
@@ -585,6 +586,44 @@ describe("retrieve", () => {
     await withMemories("empty", [BRUNO], (index) => {
       expect(retrieve(index, "?! 🎉")).toEqual([]);
     });
+  });
+});
+
+describe("datesLine (#120)", () => {
+  const at = (text: string) => Date.parse(text);
+  const both = {
+    recordedAt: at("2026-12-16T10:00:00Z"),
+    validFrom: at("2026-11-01T00:00:00Z"),
+    invalidAt: at("2027-01-01T00:00:00Z"),
+  };
+
+  it("says when the vault recorded the version, and the validity it has", () => {
+    expect(datesLine(both)).toBe("recorded 2026-12-16 · valid from 2026-11-01 until 2027-01-01");
+    expect(datesLine({ ...both, invalidAt: null })).toBe(
+      "recorded 2026-12-16 · valid from 2026-11-01",
+    );
+    expect(datesLine({ ...both, validFrom: null })).toBe(
+      "recorded 2026-12-16 · valid until 2027-01-01",
+    );
+    expect(datesLine({ ...both, validFrom: null, invalidAt: null })).toBe("recorded 2026-12-16");
+  });
+
+  it("gives each date as a UTC calendar date", () => {
+    expect(datesLine({ ...both, validFrom: at("2026-03-01T01:00:00+03:00") })).toContain(
+      "valid from 2026-02-28 ",
+    );
+    expect(datesLine({ ...both, recordedAt: at("2026-12-16T23:59:59.999Z") })).toMatch(
+      /^recorded 2026-12-16 /,
+    );
+    expect(datesLine({ ...both, recordedAt: at("2026-12-17T00:00:00.000Z") })).toMatch(
+      /^recorded 2026-12-17 /,
+    );
+  });
+
+  it("pads the year to four digits", () => {
+    expect(datesLine({ ...both, validFrom: at("0999-01-01T00:00:00Z") })).toContain(
+      "valid from 0999-01-01 ",
+    );
   });
 });
 

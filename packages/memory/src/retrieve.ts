@@ -410,6 +410,32 @@ export function provenanceLine(
   return oneLine(provenance(version.origin, trust?.ownerGrade ?? false), PROVENANCE_CHARS);
 }
 
+/** An instant's UTC calendar date, `YYYY-MM-DD`, with the year padded to four digits. */
+function isoDate(ms: number): string {
+  const date = new Date(ms);
+  const pad = (value: number, width: number) => String(value).padStart(width, "0");
+  return `${pad(date.getUTCFullYear(), 4)}-${pad(date.getUTCMonth() + 1, 2)}-${pad(date.getUTCDate(), 2)}`;
+}
+
+/**
+ * A version's dates line (#120): the day the vault recorded it, its ingestion time, and the days
+ * its validity starts and ends when it has them, world time. Built from numbers only, so nothing a
+ * note holds reaches it.
+ */
+export function datesLine(version: {
+  recordedAt: number;
+  validFrom: number | null;
+  invalidAt: number | null;
+}): string {
+  const recorded = `recorded ${isoDate(version.recordedAt)}`;
+  const from = version.validFrom === null ? null : isoDate(version.validFrom);
+  const until = version.invalidAt === null ? null : isoDate(version.invalidAt);
+  if (from !== null && until !== null) return `${recorded} · valid from ${from} until ${until}`;
+  if (from !== null) return `${recorded} · valid from ${from}`;
+  if (until !== null) return `${recorded} · valid until ${until}`;
+  return recorded;
+}
+
 export interface Packed {
   text: string;
   /** Four characters to a token, the estimate ai-memory's evaluation uses. */
