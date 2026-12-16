@@ -213,13 +213,32 @@ describe("what waits for the owner, in the report (#115)", () => {
       [
         "Writes that did not reach the vault",
         "",
-        "Writes a client made that never reached the vault: the owner's edit to the same note won, or GitHub refused the write. Their text stays in Zikaron; the link is the note at that path now.",
+        "Writes a client made that never reached the vault: the owner's edit to the same note won, GitHub refused the write, or a recovery of the database set it aside. Their text stays in Zikaron; the link is the note at that path now.",
         "",
         "- [[memory/notes/c|C]]: other, the owner's edit won, on 2026-10-21",
         "- `memory/notes/a.md`: zikaron, GitHub refused it, on 2026-10-20",
         "- [[memory/notes/b|B]]: reader, the owner's edit won, on 2026-10-20",
         "- [[memory/notes/b|B]]: other, GitHub refused it, on 2026-10-20",
       ].join("\n"),
+    );
+  });
+
+  it("16. says a recovery of the database set a write aside (#98)", () => {
+    const findings = {
+      ...FULL,
+      lost: [
+        {
+          id: 9,
+          path: "memory/notes/c.md",
+          title: "C",
+          client: "other",
+          reason: "recovery" as const,
+          at: Date.UTC(2026, 9, 22),
+        },
+      ],
+    };
+    expect(sectionOf(memoryReport(findings) ?? "", "Writes that did not reach")).toContain(
+      "- [[memory/notes/c|C]]: other, a recovery of the database set it aside, on 2026-10-22",
     );
   });
 

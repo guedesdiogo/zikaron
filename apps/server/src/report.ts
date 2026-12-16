@@ -8,6 +8,13 @@ import { type NoteRef, noteLink, pathCode } from "@zikaron/memory";
 const REPORT_ENTRIES = 200;
 const GROUP_NOTES = 10;
 
+/** How the report says why a write did not reach the vault. */
+const LOST_REASONS = {
+  owner_won: "the owner's edit won",
+  refused: "GitHub refused it",
+  recovery: "a recovery of the database set it aside",
+} as const;
+
 /** What the daily routine finds. The clients follow the client name pattern. */
 export interface ReportFindings {
   /** The sync's stops that ended in the last week: 2 rounds or more, or no good sync for 30 minutes. */
@@ -18,7 +25,7 @@ export interface ReportFindings {
     path: string;
     title: string | null;
     client: string;
-    reason: "owner_won" | "refused";
+    reason: "owner_won" | "refused" | "recovery";
     at: number;
   }[];
   /** The files held by a conflict. `title` is null when no note is at the path now. */
@@ -102,14 +109,12 @@ function episodesSection(episodes: ReportFindings["episodes"]): string | null {
 function lostSection(lost: ReportFindings["lost"]): string | null {
   return section(
     "Writes that did not reach the vault",
-    "Writes a client made that never reached the vault: the owner's edit to the same note won, or GitHub refused the write. Their text stays in Zikaron; the link is the note at that path now.",
+    "Writes a client made that never reached the vault: the owner's edit to the same note won, GitHub refused the write, or a recovery of the database set it aside. Their text stays in Zikaron; the link is the note at that path now.",
     [...lost]
       .sort((a, b) => b.at - a.at || byPath(a, b) || a.id - b.id)
       .map(
         (write) =>
-          `- ${linked(write)}: ${write.client}, ${
-            write.reason === "owner_won" ? "the owner's edit won" : "GitHub refused it"
-          }, on ${day(write.at)}`,
+          `- ${linked(write)}: ${write.client}, ${LOST_REASONS[write.reason]}, on ${day(write.at)}`,
       ),
   );
 }

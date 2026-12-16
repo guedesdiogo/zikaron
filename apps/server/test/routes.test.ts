@@ -383,7 +383,7 @@ describe("the status (#115)", () => {
       pending: 0,
       held: 0,
       queued: 0,
-      lost: { ownerWon: 0, refused: 0, lastAt: null },
+      lost: { ownerWon: 0, refused: 0, recovery: 0, lastAt: null },
     });
   });
 
@@ -397,7 +397,7 @@ describe("the status (#115)", () => {
       "Index: ready.",
       'Waiting for the owner\'s "yes", that you can see: 0 notes.',
       "Yours, held by a conflict the owner has to resolve: 0 notes. Yours, still queued for GitHub: 0 writes.",
-      "Your writes that did not reach the vault: 0 (the owner's edit won: 0; GitHub refused: 0).",
+      "Your writes that did not reach the vault: 0 (the owner's edit won: 0; GitHub refused: 0; a recovery of the database set it aside: 0).",
     ]);
 
     const at = Date.parse("2026-12-01T10:20:30.400Z");
@@ -419,7 +419,7 @@ describe("the status (#115)", () => {
       "Index: behind GitHub's head, or not synced yet.",
       'Waiting for the owner\'s "yes", that you can see: unknown while the index is behind.',
       "Yours, held by a conflict the owner has to resolve: unknown while the index is behind. Yours, still queued for GitHub: unknown while the index is behind.",
-      "Your writes that did not reach the vault: 1 (the owner's edit won: 0; GitHub refused: 1); the newest on 2026-12-01T10:20Z.",
+      "Your writes that did not reach the vault: 1 (the owner's edit won: 0; GitHub refused: 1; a recovery of the database set it aside: 0); the newest on 2026-12-01T10:20Z.",
     ]);
     expect(stopped.join("\n")).not.toContain("memory/");
 

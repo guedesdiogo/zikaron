@@ -133,7 +133,8 @@ export interface VaultStatus {
   /** The asking client's own writes still in the queue; null unless the index is ready. */
   queued: number | null;
   /** The asking client's own lost writes; `lastAt`, the newest one's ISO 8601 time, or null. */
-  lost: { ownerWon: number; refused: number; lastAt: string | null };
+  /** By reason; `recovery`, a write a recovery of the database set aside (#98). */
+  lost: { ownerWon: number; refused: number; recovery: number; lastAt: string | null };
 }
 
 /** The status never answers `rebuilding`: its body says so (#115). */
