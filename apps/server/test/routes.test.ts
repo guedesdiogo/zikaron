@@ -2,7 +2,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { READ_PAGE_CHARS } from "@zikaron/memory";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_REQUEST_BYTES } from "../src/http.ts";
 import { replaceBackendForTesting, replaceKeyFetcherForTesting } from "../src/index.ts";
 import { INSTRUCTIONS, PROTOCOL_VERSION, type TOOLS } from "../src/mcp.ts";
@@ -93,12 +93,118 @@ describe("identity", () => {
       ),
     ).toEqual({ ok: false, reason: "unauthorized" });
     expect(await stub.pending("ninguem")).toEqual({ ok: false, reason: "unauthorized" });
-    expect(await stub.core("ninguem")).toEqual({ text: "", tokens: 0, paths: [], omitted: 0 });
+    expect(await stub.core("ninguem")).toEqual({
+      text: "",
+      tokens: 0,
+      paths: [],
+      omitted: 0,
+      status: "unauthorized",
+    });
     expect(await stub.recall("ninguem", "onde mora a Ana?")).toEqual({
       text: "",
       tokens: 0,
       paths: [],
+      omitted: 0,
+      status: "unauthorized",
     });
+  });
+});
+
+describe("the status of the core and the recall (#119)", () => {
+  const EMPTY = { text: "", tokens: 0, paths: [], omitted: 0 };
+  const QUESTION = { question: "onde mora a Ana?" };
+
+  it("tells a client the vault doesn't know, before the vault being off", async () => {
+    // Over HTTP the Worker answers 401 first; the vault's own answer is for the RPC callers.
+    for (const off of [false, true]) {
+      if (off) replaceBackendForTesting(null);
+      const stub = vaultStub();
+      expect(await stub.core("ninguem")).toEqual({ ...EMPTY, status: "unauthorized" });
+      expect(await stub.recall("ninguem", QUESTION.question)).toEqual({
+        ...EMPTY,
+        status: "unauthorized",
+      });
+    }
+  });
+
+  it("tells the vault being off, with 200 and the empty block", async () => {
+    replaceBackendForTesting(null);
+    expect(await v1("builder", "core")).toEqual({
+      status: 200,
+      body: { ...EMPTY, status: "vault_off" },
+    });
+    expect(await v1("builder", "recall", QUESTION)).toEqual({
+      status: 200,
+      body: { ...EMPTY, status: "vault_off" },
+    });
+  });
+
+  it("tells a budget of 0", async () => {
+    vaultWith({ "memory/notes/ana.md": "# Ana mora no Porto\n\nA Ana mora no Porto.\n" });
+    expect(await v1("builder", "core", { budgetTokens: 0 })).toEqual({
+      status: 200,
+      body: { ...EMPTY, status: "no_budget" },
+    });
+    expect(await v1("builder", "recall", { ...QUESTION, budgetTokens: 0 })).toEqual({
+      status: 200,
+      body: { ...EMPTY, status: "no_budget" },
+    });
+  });
+
+  it("tells a question with nothing to search", async () => {
+    expect(await v1("builder", "recall", { question: "ok" })).toEqual({
+      status: 200,
+      body: { ...EMPTY, status: "nothing_to_search" },
+    });
+  });
+
+  it("tells an index that failed", async () => {
+    const backend = vaultWith({});
+    backend.snapshot = async () => {
+      throw new Error("falha de teste");
+    };
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await v1("builder", "core")).toEqual({
+      status: 200,
+      body: { ...EMPTY, status: "unavailable" },
+    });
+    expect(await v1("builder", "recall", QUESTION)).toEqual({
+      status: 200,
+      body: { ...EMPTY, status: "unavailable" },
+    });
+    quiet.mockRestore();
+  });
+
+  it("answers ok to a note found, to nothing found and to the core", async () => {
+    vaultWith({ "memory/notes/ana.md": "# Ana mora no Porto\n\nA Ana mora no Porto.\n" });
+    const found = await v1("builder", "recall", QUESTION);
+    expect(found.status).toBe(200);
+    expect(found.body).toMatchObject({
+      paths: ["memory/notes/ana.md"],
+      omitted: 0,
+      status: "ok",
+    });
+    expect(await v1("builder", "recall", { question: "qual é a cor do protótipo?" })).toEqual({
+      status: 200,
+      body: { ...EMPTY, status: "ok" },
+    });
+    expect((await v1("builder", "core")).body.status).toBe("ok");
+  });
+
+  it("counts in the recall the notes the budget left out", async () => {
+    const body = "A padaria do bairro abre cedo. ".repeat(60).slice(0, 1_500);
+    vaultWith({
+      "memory/notes/padaria-centro.md": `# Padaria do Centro\n\n${body}\n`,
+      "memory/notes/padaria-porto.md": `# Padaria do Porto\n\n${body}\n`,
+    });
+    const question = { question: "quando abre a padaria do bairro?" };
+    const tight = (await v1("builder", "recall", { ...question, budgetTokens: 200 })).body;
+    expect(tight.status).toBe("ok");
+    expect(tight.omitted).toBeGreaterThanOrEqual(1);
+    expect((tight.omitted as number) + (tight.paths as string[]).length).toBe(2);
+    const roomy = (await v1("builder", "recall", { ...question, budgetTokens: 8_000 })).body;
+    expect(roomy).toMatchObject({ omitted: 0, status: "ok" });
+    expect(roomy.paths).toHaveLength(2);
   });
 });
 
@@ -166,11 +272,14 @@ describe("the /v1 API", () => {
       tokens: 0,
       paths: [],
       omitted: 0,
+      status: "vault_off",
     });
     expect((await v1("builder", "recall", { question: "onde mora a Ana?" })).body).toEqual({
       text: "",
       tokens: 0,
       paths: [],
+      omitted: 0,
+      status: "vault_off",
     });
   });
 });
