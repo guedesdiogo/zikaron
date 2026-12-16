@@ -627,6 +627,14 @@ describe("the versions a session already recalled (#124)", () => {
     }
   });
 
+  it("without a store, keeps nothing and works as before", async () => {
+    const { fn, calls } = fakeFetch(answered([V1]));
+    expect(added(await invoke(["recall", ADDRESS], input(PROMPT), ENV, fn))).toBe(block());
+    expect(added(await invoke(["recall", ADDRESS], input(PROMPT), ENV, fn))).toBe(block());
+    expect(added(await invoke(["core", ADDRESS], started("clear"), ENV, fn))).toBe(block());
+    for (const call of calls) expect(bodyOf(call)).not.toHaveProperty("exclude");
+  });
+
   it("loads the core as before from an input that is not an object", async () => {
     for (const stdin of ["not json", "[]", "null"]) {
       const { store, calls } = fakeStore();
