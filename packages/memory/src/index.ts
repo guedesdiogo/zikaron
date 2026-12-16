@@ -73,6 +73,7 @@ export {
   isMemoryId,
   LEVELS,
   type Level,
+  MAX_ALIASES,
   MAX_SOURCES,
   type Note,
   readNote,

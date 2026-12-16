@@ -198,12 +198,13 @@ export async function writeMemory(
     options.existing === undefined ? null : splitFrontmatter(options.existing).yaml;
   let doc = new Document({});
   if (existingYaml !== null && existingYaml.trim() !== "") {
-    // The reader's limits apply: past them, or with aliases, the reader would ignore the result.
+    // The reader's limits apply: past them, or with YAML anchors and aliases, the reader would
+    // ignore the result.
     doc =
       existingYaml.length > MAX_FRONTMATTER_LENGTH
         ? new Document([])
         : parseDocument(existingYaml, { uniqueKeys: true });
-    if (doc.errors.length > 0 || !isMap(doc.contents) || hasAliases(doc)) {
+    if (doc.errors.length > 0 || !isMap(doc.contents) || hasYamlAliases(doc)) {
       throw new MemoryFormatError([
         "the existing file's frontmatter can't be read; fix it before writing a new version",
       ]);
@@ -214,6 +215,8 @@ export async function writeMemory(
     ? existingId
     : await shortSha256(`${input.scope}\n${input.kind}\n${title}\n${body}`);
 
+  // The keys Kelpie manages. `aliases` stays out: it is the owner's (#103), so a new version keeps
+  // the file's, with its comments, in its place, and no write sets or removes it.
   const fields: [string, unknown][] = [
     ["id", id],
     ["kind", input.kind],
@@ -278,7 +281,7 @@ function endWithReview(map: YAMLMap): void {
   map.items.push(origin, updated);
 }
 
-function hasAliases(doc: Document): boolean {
+function hasYamlAliases(doc: Document): boolean {
   try {
     doc.toJS({ maxAliasCount: 0 });
     return false;
