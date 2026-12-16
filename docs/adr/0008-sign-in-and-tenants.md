@@ -67,6 +67,7 @@ ADR-0001 rejected MCP's OAuth for two reasons. The clients supported it unevenly
 ### 5. One GitHub App, and proof of whose vault it is
 
 - All tenants of an environment share one GitHub App, with *Contents: Read and write* and *Metadata: Read-only*. The customer installs it on the vault's repository only.
+- **The App belongs to Diogo's account and is public,** because GitHub [only lets the owner's account install a private one](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/making-a-github-app-public-or-private). Anyone can install it. Without an invitation and the checks below, that leads to no vault, and Zikaron reads nothing from the repository.
 - **Being able to see an installation does not prove ownership.** [GitHub's list](https://docs.github.com/en/rest/apps/installations) includes the installations a mere collaborator can read, and the `installation_id` in the return address [can be forged](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-setup-url). A repository becomes a vault only when, asked with the person's own GitHub token:
   - it belongs to **the person's own account**, not to an organization;
   - the installation covers it;
