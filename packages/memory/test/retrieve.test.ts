@@ -707,8 +707,36 @@ describe("pack", () => {
           text: "",
           tokens: 0,
           paths: [],
+          versions: [],
           omitted: 0,
         });
+      },
+    );
+  });
+
+  it("gives the version of each note packed, in the order of its paths (#124)", async () => {
+    await withMemories(
+      "pack-versions",
+      [
+        { ...big("Ana Souza"), abstract: "Irmã do Rafael, mora no Porto." },
+        big("Bruno Lima"),
+        big("Carla Mendes"),
+      ],
+      (index) => {
+        const hits = retrieve(index, "palavra", { limit: 10 });
+        const versionOf = (path: string) => {
+          const commit = hits.find((hit) => hit.path === path)?.commit ?? "";
+          return index.versionOf(path, commit)?.blobSha.slice(0, 12);
+        };
+        const all = pack(index, hits, { budgetTokens: 8_000 });
+        expect(all.paths).toHaveLength(3);
+        expect(all.versions).toEqual(all.paths.map(versionOf));
+        for (const version of all.versions) expect(version).toMatch(/^[0-9a-f]{12}$/);
+        // A note cut to fit counts as packed, so it gives its version too.
+        const cut = pack(index, hits, { budgetTokens: 120 });
+        expect(cut.paths.length).toBeGreaterThan(0);
+        expect(cut.versions).toEqual(cut.paths.map(versionOf));
+        expect(pack(index, [], { budgetTokens: 400 }).versions).toEqual([]);
       },
     );
   });
@@ -728,6 +756,7 @@ describe("pack", () => {
           text: "",
           tokens: 0,
           paths: [],
+          versions: [],
           omitted: 3,
         });
         expect(pack(index, hits, { budgetTokens: 8_000 }).omitted).toBe(0);

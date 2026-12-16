@@ -1269,7 +1269,9 @@ export class Vault extends DurableObject<VaultEnv> {
    * The memories that answer a question, in the fence (#110), without vectors or rerank: the
    * `needsMemory` gate, the search with the reader's policy, without the expired ones, and the
    * packing into the budget (1,000 tokens by default, 8,000 at most). A failure answers an empty
-   * block, with the `status` that says why (#119), in the core's order, then the gate.
+   * block, with the `status` that says why (#119), in the core's order, then the gate. `exclude`
+   * holds versions the session already recalled (#124): they leave before the limit, so the next
+   * notes take their place, and `omitted` doesn't count them.
    */
   async recall(
     name: string,
@@ -1277,12 +1279,14 @@ export class Vault extends DurableObject<VaultEnv> {
     options: {
       budgetTokens?: number | null | undefined;
       includeArchived?: boolean | null | undefined;
+      exclude?: readonly string[] | undefined;
     } = {},
   ): Promise<RecallResult | Rebuilding> {
     const empty = (status: MemoryStatus): RecallResult => ({
       text: "",
       tokens: 0,
       paths: [],
+      versions: [],
       omitted: 0,
       status,
     });
@@ -1295,13 +1299,21 @@ export class Vault extends DurableObject<VaultEnv> {
     if (!needsMemory(text)) return empty("nothing_to_search");
     try {
       if (!(await this.#memoryReady())) return REBUILDING;
+      const excluded = new Set(options?.exclude ?? []);
       const hits = retrieve(this.#memory, text, {
-        limit: RECALL_LIMIT,
+        limit: RECALL_LIMIT + excluded.size,
         notExpiredAt: Date.now(),
         reader: who.policy,
         includeArchived: options?.includeArchived === true,
       });
-      const packed = pack(this.#memory, hits, { budgetTokens: budget, reader: who.policy });
+      const unseen = hits.filter(
+        (hit) =>
+          !excluded.has(this.#memory.versionOf(hit.path, hit.commit)?.blobSha.slice(0, 12) ?? ""),
+      );
+      const packed = pack(this.#memory, unseen.slice(0, RECALL_LIMIT), {
+        budgetTokens: budget,
+        reader: who.policy,
+      });
       return { ...packed, status: "ok" };
     } catch (error) {
       console.error("Vault: recall failed", errorName(error));

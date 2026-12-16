@@ -87,6 +87,8 @@ export interface RecallResult {
   text: string;
   tokens: number;
   paths: string[];
+  /** The version of each note in `paths`, in its order: what a session sends back in `exclude`. */
+  versions: string[];
   /** The notes found that the budget left out. */
   omitted: number;
   status: MemoryStatus;
@@ -218,6 +220,8 @@ export const MAX_QUESTION_CHARS = 2_000;
 export const RECALL_TOKENS = 1_000;
 export const MAX_RECALL_TOKENS = 8_000;
 export const RECALL_LIMIT = 10;
+/** The versions a recall may leave out, already recalled in a session (#124). */
+export const MAX_RECALL_EXCLUDE = 100;
 /** The core (#112): the default budget and the ceiling. */
 export const CORE_TOKENS = 1_000;
 export const MAX_CORE_TOKENS = 4_000;
