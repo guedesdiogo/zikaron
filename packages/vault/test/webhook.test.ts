@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FakeVaultBackend } from "../src/fake.ts";
-import { parsePushEvent, verifyWebhookSignature } from "../src/index.ts";
+import { gitBlobSha, parsePushEvent, verifyWebhookSignature } from "../src/index.ts";
 
 async function sign(secret: string, body: string): Promise<string> {
   const key = await crypto.subtle.importKey(
@@ -60,11 +60,13 @@ describe("FakeVaultBackend", () => {
     const first = (await vault.branchHead("main")) ?? "";
     expect((await vault.snapshot(first)).files.map((f) => f.path)).toEqual(["AGENTS.md"]);
     const pushed = vault.push({ "knowledge/a.md": "# A", "AGENTS.md": null });
-    expect((await vault.diff(first, pushed))?.changes.map((c) => [c.path, c.content])).toEqual([
+    const diff = await vault.diff(first, pushed);
+    if (diff === "rewritten") throw new Error("pushed descends from first");
+    expect(diff?.changes.map((c) => [c.path, c.content])).toEqual([
       ["AGENTS.md", null],
       ["knowledge/a.md", "# A"],
     ]);
-    expect(await vault.diff(pushed, first)).toBeNull();
+    expect(await vault.diff(pushed, first)).toBe("rewritten");
     const stale = await vault.commit({
       branch: "main",
       expectedHead: first,
@@ -86,6 +88,26 @@ describe("FakeVaultBackend", () => {
       "knowledge/a.md": "# A",
       "knowledge/b.md": "# B",
     });
+  });
+
+  it("gives the recovery's marker, and a null diff at its limit, as GitHub does (#98)", async () => {
+    const vault = new FakeVaultBackend({ "AGENTS.md": "# Rules" });
+    const first = (await vault.branchHead("main")) ?? "";
+    expect(await vault.snapshot(first)).not.toHaveProperty("marker");
+    const marked = vault.push({ ".zikaron/recovery": "one" });
+    const diff = await vault.diff(first, marked);
+    if (diff === null || diff === "rewritten") throw new Error("marked descends from first");
+    expect(diff.marker).toBe(await gitBlobSha("one"));
+    expect(diff.changes).toEqual([]);
+    expect((await vault.snapshot(marked)).marker).toBe(await gitBlobSha("one"));
+    // The same marker, or none, is no new version.
+    const later = vault.push({ "AGENTS.md": "# New" });
+    expect(await vault.diff(marked, later)).not.toHaveProperty("marker");
+    const gone = vault.push({ ".zikaron/recovery": null });
+    expect(await vault.diff(later, gone)).not.toHaveProperty("marker");
+    vault.diffLimit = 1;
+    expect(await vault.diff(first, later)).toBeNull();
+    expect(await vault.diff(marked, marked)).toEqual({ from: marked, to: marked, changes: [] });
   });
 
   it("moves a branch the way the server's tests need", async () => {

@@ -9,9 +9,17 @@ export interface VaultFile {
   blobSha: string;
 }
 
+/**
+ * The file only a recovery of the server's database writes (#98): a hidden folder, so it never
+ * enters the working copy. A new blob here tells the sync that its database went back.
+ */
+export const MARKER_PATH = ".zikaron/recovery";
+
 export interface VaultSnapshot {
   commit: string;
   files: VaultFile[];
+  /** The blob SHA of `MARKER_PATH` at this commit, when the tree has it. */
+  marker?: string;
 }
 
 /** A file a diff added or changed (`content`), or removed (`content: null`). */
@@ -25,6 +33,8 @@ export interface VaultDiff {
   from: string;
   to: string;
   changes: FileChange[];
+  /** The blob SHA of a new version of `MARKER_PATH`, only when the diff lists one. */
+  marker?: string;
 }
 
 export interface CommitRequest {
@@ -55,10 +65,11 @@ export interface VaultBackend {
   /** The vault's text files at a commit. */
   snapshot(commit: string): Promise<VaultSnapshot>;
   /**
-   * What changed from one commit to a later one. Null when `to` doesn't descend from `from` (a
-   * force-push) or the diff is too large to list: the caller then takes a snapshot.
+   * What changed from one commit to a later one. `"rewritten"` when `to` doesn't descend from
+   * `from` (a force-push, or `from` no longer exists), and null when the diff is too large to list:
+   * the caller takes a snapshot for both.
    */
-  diff(from: string, to: string): Promise<VaultDiff | null>;
+  diff(from: string, to: string): Promise<VaultDiff | "rewritten" | null>;
   commit(request: CommitRequest): Promise<CommitOutcome>;
 }
 

@@ -2041,7 +2041,9 @@ export class Vault extends DurableObject<VaultEnv> {
     if (remote === null) throw new Error(`the vault has no branch ${branch}`);
     const head = this.#get("head");
     if (remote !== head) {
-      const diff = head === null ? null : await backend.diff(head, remote);
+      const listed = head === null ? null : await backend.diff(head, remote);
+      // A rewritten history is synced from a snapshot, as a diff too large to list is.
+      const diff = listed === "rewritten" ? null : listed;
       const snapshot = diff === null ? await backend.snapshot(remote) : null;
       const previous = head;
       const changed = this.ctx.storage.transactionSync(() => {

@@ -760,14 +760,13 @@ describe("Vault", () => {
     backend.diff = async (from, to) => {
       const result = await diff(from, to);
       // As GitHub's adapter does for a file past 1 MiB: it reports the file gone.
-      return (
-        result && {
-          ...result,
-          changes: result.changes.map((change) =>
-            change.path === "knowledge/growing.md" ? { path: change.path, content: null } : change,
-          ),
-        }
-      );
+      if (result === null || result === "rewritten") return result;
+      return {
+        ...result,
+        changes: result.changes.map((change) =>
+          change.path === "knowledge/growing.md" ? { path: change.path, content: null } : change,
+        ),
+      };
     };
     backend.push({ "knowledge/growing.md": "# Now huge" });
     await stub.requestSync("refs/heads/main");

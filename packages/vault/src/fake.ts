@@ -6,7 +6,7 @@ import type {
   VaultDiff,
   VaultSnapshot,
 } from "./backend.ts";
-import { isVaultText } from "./backend.ts";
+import { isVaultText, MARKER_PATH } from "./backend.ts";
 import { gitBlobSha } from "./blob-sha.ts";
 
 interface Commit {
@@ -20,6 +20,8 @@ export class FakeVaultBackend implements VaultBackend {
   readonly #branches = new Map<string, string>();
   /** Every commit request Kelpie made, accepted or not. */
   readonly commitRequests: CommitRequest[] = [];
+  /** A diff with this many changes or more answers null, as GitHub's compare does past 300 files. */
+  diffLimit = Number.POSITIVE_INFINITY;
   #count = 0;
 
   constructor(files: Record<string, string> = {}) {
@@ -82,18 +84,20 @@ export class FakeVaultBackend implements VaultBackend {
   }
 
   async snapshot(commit: string): Promise<VaultSnapshot> {
+    const all = this.#commit(commit).files;
     const files = await Promise.all(
-      [...this.#commit(commit).files]
+      [...all]
         .filter(([path]) => isVaultText(path))
         .map(async ([path, content]) => ({ path, content, blobSha: await gitBlobSha(content) })),
     );
-    return { commit, files };
+    const marker = all.get(MARKER_PATH);
+    return { commit, files, ...(marker === undefined ? {} : { marker: await gitBlobSha(marker) }) };
   }
 
-  async diff(from: string, to: string): Promise<VaultDiff | null> {
+  async diff(from: string, to: string): Promise<VaultDiff | "rewritten" | null> {
     let cursor: string | null = to;
     while (cursor !== null && cursor !== from) cursor = this.#commit(cursor).parent;
-    if (cursor === null) return null;
+    if (cursor === null) return "rewritten";
     const before = this.#commit(from).files;
     const after = this.#commit(to).files;
     const changes: FileChange[] = [];
@@ -106,10 +110,15 @@ export class FakeVaultBackend implements VaultBackend {
           : { path, content, blobSha: await gitBlobSha(content) },
       );
     }
+    if (changes.length >= this.diffLimit) return null;
+    const marker = after.get(MARKER_PATH);
     return {
       from,
       to,
       changes: changes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+      ...(marker === undefined || marker === before.get(MARKER_PATH)
+        ? {}
+        : { marker: await gitBlobSha(marker) }),
     };
   }
 

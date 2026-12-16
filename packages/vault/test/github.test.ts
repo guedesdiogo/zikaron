@@ -25,6 +25,8 @@ function fakeGitHub(
     changedLinks?: string[];
     /** Folders GraphQL answers with no object. */
     lostFolders?: string[];
+    /** How the recovery's marker shows in the tree and the compare (#98). */
+    marker?: "added" | "removed";
   } = {},
 ) {
   // Symbolic links, by path, and the target each one's blob holds; the diff lists `changedLinks`.
@@ -66,6 +68,9 @@ function fakeGitHub(
             size: 10,
           })),
           { path: "memory", type: "tree", sha: "t1" },
+          ...(options.marker === "added"
+            ? [{ path: ".zikaron/recovery", type: "blob", sha: "sha-marker", size: 10 }]
+            : []),
           { path: ".obsidian/workspace.md", type: "blob", sha: "s1", size: 10 },
           { path: "photo.png", type: "blob", sha: "s2", size: 10 },
           { path: "huge.md", type: "blob", sha: "s3", size: 2_000_000 },
@@ -87,6 +92,9 @@ function fakeGitHub(
           { filename: "photo.png", status: "added", sha: "y" },
           { filename: "knowledge/huge.md", status: "added", sha: "sha-knowledge/huge.md" },
           ...changedLinks.map((p) => ({ filename: p, status: "added", sha: `sha-${p}` })),
+          ...(options.marker === undefined
+            ? []
+            : [{ filename: ".zikaron/recovery", status: options.marker, sha: "sha-marker" }]),
         ],
       });
     }
@@ -243,8 +251,36 @@ describe("GitHubVaultBackend", () => {
         { path: "memory/notes/b.md", content: "# B", blobSha: "sha-memory/notes/b.md" },
       ],
     });
-    // A force-push: the caller takes a snapshot.
-    expect(await vault.diff(HEAD, BASE)).toBeNull();
+    // A force-push: the caller takes a snapshot, and knows the history was rewritten (#98).
+    expect(await vault.diff(HEAD, BASE)).toBe("rewritten");
+  });
+
+  it("tells the recovery's marker apart, in a snapshot and a diff, and keeps it out of the files (#98)", async () => {
+    // The files the compare lists, so it reads them.
+    const files = {
+      "memory/notes/a.md": "# A",
+      "memory/notes/b.md": "# B",
+      "knowledge/huge.md": "past the size limit",
+    };
+    const added = backend(fakeGitHub(files, { marker: "added" }));
+    const snapshot = await added.snapshot(HEAD);
+    expect(snapshot.marker).toBe("sha-marker");
+    expect(snapshot.files.map((file) => file.path)).not.toContain(".zikaron/recovery");
+    const diff = await added.diff(BASE, HEAD);
+    if (diff === null || diff === "rewritten") throw new Error("HEAD descends from BASE");
+    expect(diff.marker).toBe("sha-marker");
+    expect(diff.changes.map((change) => change.path)).not.toContain(".zikaron/recovery");
+    // A removed marker is no new version, and a tree without one has none.
+    const removed = backend(fakeGitHub(files, { marker: "removed" }));
+    const gone = await removed.diff(BASE, HEAD);
+    if (gone === null || gone === "rewritten") throw new Error("HEAD descends from BASE");
+    expect(gone).not.toHaveProperty("marker");
+    expect(await removed.snapshot(HEAD)).not.toHaveProperty("marker");
+  });
+
+  it("takes a compare GitHub can't find for a rewritten history (#98)", async () => {
+    const vault = backend(fakeGitHub({}));
+    expect(await vault.diff("c".repeat(40), HEAD)).toBe("rewritten");
   });
 
   it("skips symbolic links, whose blob holds a path rather than a note, in a snapshot and a diff", async () => {
@@ -271,6 +307,7 @@ describe("GitHubVaultBackend", () => {
       "top.md",
     ]);
     const diff = await vault.diff(BASE, HEAD);
+    if (diff === "rewritten") throw new Error("HEAD descends from BASE");
     // Added as links, they leave the working copy, as a snapshot leaves them out.
     expect(diff?.changes).toContainEqual({ path: "memory/notes/link.md", content: null });
     expect(diff?.changes).toContainEqual({ path: "agents.md", content: null });
