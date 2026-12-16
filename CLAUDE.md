@@ -4,6 +4,9 @@ Zikaron is Diogo's shared memory server: a Worker on Cloudflare, the single writ
 
 Project: `guedesdiogo/5`
 
+- Profile: dev
+- Autonomy: autônomo
+  - ajuste `fila: nao` · 2026-12-16 · «podemos avançar»
 - EGM artifact directory: .egm
 
 ## Language
