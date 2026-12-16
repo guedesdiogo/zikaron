@@ -6,6 +6,7 @@ import {
   blockId,
   bodyWithoutHeading,
   CHARS_PER_TOKEN,
+  datesLine,
   HEADING_PATH_CHARS,
   HEADING_TITLE_CHARS,
   inert,
@@ -93,7 +94,8 @@ function frameOf(
 /**
  * The core as one block, within a token budget: the notes the owner pinned in the global scope or
  * the agent's own, then the owner's profile, then the agent's self-model (its own `profile/`
- * folder), each by path, each note once, with its provenance under its heading (ADR-0001 §6).
+ * folder), each by path, each note once, with its provenance under its heading (ADR-0001 §6) and
+ * its dates under that (#120).
  * Notes go in whole: one that doesn't fit is skipped and counted, and the next one tried. The
  * block is fenced as #110's is, with a random id, so a note can't step out of it or pass for
  * another. The budget holds by construction.
@@ -161,7 +163,7 @@ function fill(
     );
     if (version === null) continue;
     const origin = provenanceLine(index, version, options.reader ?? UNCLAIMED);
-    const head = `## ${oneLine(version.title, HEADING_TITLE_CHARS)} (${oneLine(path, HEADING_PATH_CHARS)}) [${id}]\n${origin} [${id}]\n`;
+    const head = `## ${oneLine(version.title, HEADING_TITLE_CHARS)} (${oneLine(path, HEADING_PATH_CHARS)}) [${id}]\n${origin} [${id}]\n${datesLine(version)} [${id}]\n`;
     const entry = `${head}${inert(bodyWithoutHeading(version.title, version.body))}`;
     const cost = entry.length + (room.separated || entries.length > 0 ? 2 : 0);
     if (cost > left) {

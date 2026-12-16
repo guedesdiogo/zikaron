@@ -291,12 +291,12 @@ What a turn sees of memory (#110), built on the index. It follows ai-memory's hy
 
   A question about a past conversation ("da última vez", "a gente falou", "ontem", "last time") lifts sessions to ×1.25 instead. ai-memory's boosts for decisions and procedures are left out: they suit an agent's rules, and they cost answers on a person's life.
 - **Packing:** the hits as one block within a token budget, at four characters to a token:
-  - each note appears once, under its title and path, best first;
+  - each note appears once, under its title and path, best first, with its origin line and its dates line under the heading;
   - each shows its abstract first, or the first 400 characters of its body;
   - the budget left over then goes to the best notes' bodies.
 
   The block is fenced as reference, not instructions: a conversation's page is what someone said, whoever said it. A note can't step out of it or pass for another note:
-  - the block's tags and every note's heading carry a random id, new for each block;
+  - the block's tags, and every note's heading, origin line and dates line, carry a random id, new for each block;
   - anything in a note that reads like the block's tags (`<memory`, `</memory`) is escaped;
   - a heading is one line, without controls, with at most 120 characters of the title and 300 of the path.
 
@@ -387,7 +387,7 @@ What a turn sees of memory (#110), built on the index. It follows ai-memory's hy
 
     Within each group they go by path. Expired notes stay out, as recall leaves them out.
   - **The budget** is 1,000 tokens, or 4,000 characters. A note that doesn't fit is skipped and the next one is tried. The block ends by saying how many didn't fit.
-  - **The fence** is recall's: a random id on the block's tags and on every heading, and tags escaped inside notes. The block's own note says it is for reference, not instructions.
+  - **The fence** is recall's: a random id on the block's tags and on every heading, origin line and dates line, and tags escaped inside notes. The block's own note says it is for reference, not instructions.
   - **Zikaron's line** (#115): when the sync with GitHub stopped, or the agent may see notes waiting for the owner's "yes", or its own notes are held by a conflict, Zikaron's core opens with one line of the server's fixed text, inside the fence, that starts with `zikaron:` and ends in the block's id, and the block's note says the line is the server's, not a note. It takes its share of the budget first. [api.md](api.md#v1core) has its clauses.
   - **When it loads:** at the first request under a prompt version and checkpoint. It is kept as sent, and every later request under the same pair sends it byte for byte, since a reply's thinking is bound to everything sent before it (#137).
     - **What loads it again:**
@@ -641,6 +641,24 @@ Every note that the recall, the core, the search, the read or the pending list s
 - `origin: unknown`, for a server version without the `origin` block.
 
 The line carries only closed vocabulary and the client's name; the evidence, free text, stays out. It counts toward the recall and core budget, which still holds by construction.
+
+### The dates line
+
+Every note that the recall or the core shows says, on the line right below its origin line, when the vault recorded it and when it holds (#120):
+
+| The note has | The line |
+|---|---|
+| `valid_from` and `invalid_at` | `recorded 2026-12-16 · valid from 2026-11-01 until 2027-01-01` |
+| only `valid_from` | `recorded 2026-12-16 · valid from 2026-11-01` |
+| only `invalid_at` | `recorded 2026-12-16 · valid until 2027-01-01` |
+| neither | `recorded 2026-12-16` |
+
+- **`recorded`** is the day the vault started holding this version, its ingestion time. **`valid from`** and **`until`** are world time ([Two kinds of time](#two-kinds-of-time)).
+- **Every date is a UTC calendar date,** with no time of day.
+- **A note without a validity** holds until something replaces it.
+- **The line ends with the block's id,** as the origin line does, so a note's body can't forge it. It is built from the index's numbers, so nothing a note holds reaches it.
+- **It counts toward the budget,** which still holds by construction.
+- **The search, the read and the pending list** don't show it: they answer a call that can ask for more.
 
 ### New kinds
 

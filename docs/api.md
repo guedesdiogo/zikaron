@@ -221,10 +221,10 @@ The memories that answer the question, in a fenced block within the budget: 1,00
 - **The block is data, not instruction:**
   - the block's tags and each note's header carry a random id;
   - `<memory` is escaped inside the notes;
-  - each note states its origin on the line right below the header, which ends with the same id as the block: a note's body cannot forge that line.
+  - each note states its origin on the line right below the header, and its dates on the next one ([memory-format.md](memory-format.md#the-dates-line)). Both end with the same id as the block, so a note's body cannot forge them.
 
 ```json
-{ "text": "<memory-…>\n## Title (path) [id]\norigin: owner\n…\n</memory-…>", "tokens": 540, "paths": ["…"], "omitted": 0, "status": "ok" }
+{ "text": "<memory-…>\n## Title (path) [id]\norigin: owner [id]\nrecorded 2026-12-16 [id]\n…\n</memory-…>", "tokens": 540, "paths": ["…"], "omitted": 0, "status": "ok" }
 ```
 
 `omitted` counts the notes the search found that did not fit in the budget. The search returns at most its first few notes, so the count stays within them. A note cut to fit counts as in the block.
