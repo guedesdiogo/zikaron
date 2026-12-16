@@ -8,7 +8,9 @@
       "!**/*.md",
       "!.github/workflows/portao.yml",
       "!.github/scripts/portao.mjs",
-      "!.github/scripts/regua.mjs"
+      "!.github/scripts/regua.mjs",
+      "!.github/scripts/catraca.mjs",
+      "!.github/catraca"
     ]
   },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },

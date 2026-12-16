@@ -37,9 +37,12 @@ bun install --frozen-lockfile
 bun run lint
 bun run typecheck
 bun run test:coverage
+npm ci --prefix .github/catraca --ignore-scripts  # once per checkout
+node .github/scripts/catraca.mjs sessao
 ```
 
-- Each workspace keeps at least 80% of statements, branches, functions and lines (the floor comes from Kelpie).
+- Each workspace keeps at least 80% of statements, branches, functions and lines (the limit comes from Kelpie). The ratchet also holds each one at its floor, in `.prumo/qualidade/coverage-floor.json`, with 0.5 points of slack. A floor goes up in a normal PR; lowering one takes an ADR and Diogo's order. A new workspace brings its floor.
+- The ratchet refuses a new `any`, lint suppression, empty `catch`, skipped or removed test, and a looser config. A false alarm takes a line in `.prumo/qualidade/excecoes`, with the reason and an expiry of at most 90 days. CI accepts the line of the PR itself, so the Review checks the reason.
 - The tests run in workerd (`@cloudflare/vitest-plugin`), so the index uses the real SQLite and FTS5.
 - Every trust rule (identity, write, read, taint, fence) has a test.
 
