@@ -5,8 +5,8 @@
 # publishes its tag's commit. A pre-release publishes nothing. The agent creates the release with
 #   .github/scripts/producao.sh release <patch|minor|major|vX.Y.Z> --publicar
 # (a production deploy: only with the owner's order in the turn; git-guard F checks it). Rolling
-# back is a Run workflow from main with the tag. So is `forcar`, which records that a release went
-# out without the mentor's «Aceite» (optional since prumo D56):
+# back is a Run workflow from main with the tag. With `forcar`, the run publishes the tag too, and also
+# records that it went out without the mentor's «Aceite» (optional since prumo D56):
 #   gh workflow run producao.yml --ref main -f tag=v0.1.0
 #
 # Repo variables: PRUMO_DONOS (who requests production, comma-separated) and PRUMO_MENTOR (who
@@ -29,7 +29,7 @@ on:
         type: string
         required: true
       forcar:
-        description: Record that a release went out without the mentor's «Aceite», which is optional; only an owner, with the reason
+        description: Publishes the tag and also records that it went out without the mentor's «Aceite», which is optional (an owner only, with the reason)
         type: boolean
         default: false
       motivo:

@@ -110,7 +110,7 @@ An issue with the `critico` label asks for the mentor's «Aceite» (`PRUMO_MENTO
 - **The range** goes from the tag that is in production (the name of the last green run, «Produção vX.Y.Z») to the new tag's commit. A run whose deploy did not turn green does not count as production: its issues are warned again with the following releases.
 - **The issues that count** are the ones the PRs in the range close. Only the mentor's comment counts, as above.
 - **Without the «Aceite»,** the "Critico warning" job prints a `::warning::`, the run summary lists the issues, and the deploy goes on. `release --publicar` warns the same on stderr and creates the release. A failed GitHub read still fails the job.
-- **Forcing** is no longer needed to publish: it only records the release that went without the «Aceite». It is an owner's call, with the reason:
+- **Forcing** is no longer needed to publish. It publishes the tag like any other run, so it is a production deploy, and it also records that the release went without the «Aceite». It is an owner's call, with the reason:
 
   ```bash
   gh workflow run producao.yml --ref main -f tag=vX.Y.Z -f forcar=true -f motivo="<why>"
