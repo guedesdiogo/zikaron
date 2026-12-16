@@ -528,8 +528,8 @@ async function similarNotesCheck() {
     entities,
   });
   const outsidePath = outside.path ?? "";
-  if (outsidePath === "" || !(await until(60, () => searched("reader", outsidePath)))) {
-    check("reader writes and finds an outside note to be similar", false);
+  if (outsidePath === "" || !(await seen("reader", outsidePath))) {
+    check("reader writes and reads an outside note to be similar", false);
     return;
   }
   const control = similarOf(
