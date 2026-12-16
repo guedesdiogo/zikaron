@@ -2,11 +2,17 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import {
+  foldKey,
+  gitBlobSha,
   gitBlobShaSync,
   type IndexDump,
   MemoryIndex,
   type MemoryInput,
   memoryPath,
+  REBUILD_STEP_BYTES,
+  REBUILD_STEP_FILES,
+  type ReaderPolicy,
+  rebuildBatch,
   SCHEMA_VERSION,
   writeMemory,
 } from "../src/index.ts";
@@ -487,7 +493,8 @@ describe("rebuild", () => {
     const v1 = await writeMemory(ANA, { at: "2026-10-01T01:00:00Z" });
     await apply({
       [ANA_PATH]: v1.text,
-      "memory/places/lisboa.md": "# Lisboa\n\nCidade da [[Ana Souza]].",
+      "memory/places/lisboa.md":
+        "---\naliases: [Lisbon, Olisipo] # the owner's\n---\n# Lisboa\n\nCidade da [[Ana Souza]].",
       "knowledge/receitas.md": "# Receitas\n\nBolo de fubá.",
       "agents/kelpie/SOUL.md": "# Persona",
     });
@@ -671,6 +678,298 @@ describe("the synchronous calls (#84)", () => {
       const result = await index.applyCommit(step("a#1", said("Antiga.")));
       expect(result.written).toEqual([SAID]);
       expect(index.current(SAID)?.blobSha).toBe(gitBlobShaSync(said("Antiga.")));
+    });
+  });
+});
+
+describe("aliases (#103)", () => {
+  /** A note in the vault's format, with the owner's `aliases` and its entities. */
+  const file = (title: string, options: { aliases?: string[]; entities?: string[] } = {}) =>
+    [
+      "---",
+      ...(options.aliases ? [`aliases: [${options.aliases.join(", ")}]`] : []),
+      ...(options.entities ? [`entities: [${options.entities.join(", ")}]`] : []),
+      "---",
+      `# ${title}`,
+      "",
+      `Uma nota sobre ${title}.`,
+      "",
+    ].join("\n");
+  const CELIA = "memory/people/celia-duarte.md";
+  const MENTION = "memory/notes/visita.md";
+
+  it("finds a note by its alias, and by its title first", async () => {
+    await withIndex("alias-search", async (index) => {
+      await index.applyCommit(
+        new FakeVault().commit({
+          [CELIA]: file("Célia Duarte", { aliases: ["Celinha"] }),
+          // A note whose body says the title's words, but isn't titled with them.
+          [MENTION]: "# Visita\n\nA Célia Duarte veio jantar.\n",
+        }),
+      );
+      expect(index.search("Celinha").map((hit) => hit.path)).toEqual([CELIA]);
+      expect(index.search("Célia Duarte").map((hit) => hit.path)[0]).toBe(CELIA);
+      expect(index.current(CELIA)?.aliases).toEqual(["Celinha"]);
+      expect(index.current(MENTION)?.aliases).toEqual([]);
+    });
+  });
+
+  it("makes the aliased note the alias's page in the entity lookup", async () => {
+    await withIndex("alias-entity", async (index) => {
+      await index.applyCommit(
+        new FakeVault().commit({
+          [MENTION]: file("Visita", { entities: ["Celinha"] }),
+          [CELIA]: file("Célia Duarte", { aliases: ["Celinha"] }),
+          // Another note titled with the alias: the name has two pages.
+          "memory/people/celinha.md": file("Celinha", { entities: ["Celinha"] }),
+          "memory/notes/outra.md": file("Outra", { entities: ["Celinha"] }),
+        }),
+      );
+      const paths = (options = {}) =>
+        index.entityHits([foldKey("Celinha")], options).map((hit) => hit.path);
+      // Both pages, in path order, before the notes that only mention the name.
+      expect(paths()).toEqual([
+        CELIA,
+        "memory/people/celinha.md",
+        "memory/notes/outra.md",
+        MENTION,
+      ]);
+      // Without aliases, the aliased note is no longer found by that name.
+      expect(paths({ aliases: false })).toEqual([
+        "memory/people/celinha.md",
+        "memory/notes/outra.md",
+        MENTION,
+      ]);
+    });
+  });
+
+  it("counts a version once per key, for the weight and for the cap", async () => {
+    await withIndex("alias-once", async (index) => {
+      await index.applyCommit(
+        new FakeVault().commit({
+          // The same name as an alias and as an entity: one note, one page.
+          [CELIA]: file("Célia Duarte", { aliases: ["Celinha"], entities: ["Celinha"] }),
+          [MENTION]: file("Visita", { entities: ["Celinha", "Tiradentes"] }),
+          "memory/notes/serra.md": file("Serra", { entities: ["Tiradentes"] }),
+        }),
+      );
+      expect(
+        index.entityHits([foldKey("Celinha"), foldKey("Tiradentes")]).map((hit) => hit.path),
+      ).toEqual([CELIA, MENTION, "memory/notes/serra.md"]);
+    });
+  });
+
+  it("brings the aliased note as a neighbour of a note that names the alias", async () => {
+    await withIndex("alias-neighbours", async (index) => {
+      await index.applyCommit(
+        new FakeVault().commit({
+          [MENTION]: file("Visita", { entities: ["Celinha"] }),
+          [CELIA]: file("Célia Duarte", { aliases: ["Celinha"] }),
+          "memory/notes/longe.md": file("Longe"),
+        }),
+      );
+      expect(index.neighbours(MENTION).map((hit) => hit.path)).toEqual([CELIA]);
+    });
+  });
+
+  describe("for every reader mode, finds through an alias exactly what the title finds", () => {
+    const origin = (client: string, source: string) =>
+      `origin:\n  client: ${client}\n  channel: tool\n  source: ${source}\n  review: pending\n`;
+    /** Each note is titled `Titulo <name>`, has the alias `Apelido <name>` and names its title. */
+    const NOTES: Record<string, { origin: string; authored: boolean }> = {
+      dono: { origin: "", authored: false },
+      // Outside content a client brought: tainted, so never for a `privileged` reader.
+      externa: { origin: origin("reader", "external"), authored: true },
+      agente: { origin: origin("builder", "agent"), authored: true },
+      outro: { origin: origin("other", "agent"), authored: true },
+    };
+    const text = (name: string, block: string) =>
+      `---\naliases: [Apelido ${name}]\nentities: [Titulo ${name}]\n${block}---\n\n# Titulo ${name}\n\nTexto.\n`;
+    const policy = (client: string, mode: ReaderPolicy["mode"]): ReaderPolicy => ({
+      client,
+      mode,
+      trusted: ["builder", "other"],
+      ownerClaims: [],
+    });
+
+    it.each([
+      ["exposed", policy("reader", "exposed"), ["agente", "dono", "externa", "outro"]],
+      ["privileged", policy("builder", "privileged"), ["agente", "dono", "outro"]],
+      ["plain", policy("other", "plain"), ["agente", "dono", "outro"]],
+    ] as const)("%s", async (mode, reader, expected) => {
+      await withIndex(`alias-reader-${mode}`, async (index) => {
+        const files: Record<string, string> = {};
+        const authored: string[] = [];
+        for (const [name, note] of Object.entries(NOTES)) {
+          files[`memory/notes/${name}.md`] = text(name, note.origin);
+          if (note.authored) authored.push(await gitBlobSha(text(name, note.origin)));
+        }
+        index.markAuthored(authored);
+        await index.applyCommit(new FakeVault().commit(files));
+        const found = (lookup: (name: string) => { path: string }[]) =>
+          Object.keys(NOTES)
+            .filter((name) => lookup(name).some((hit) => hit.path === `memory/notes/${name}.md`))
+            .sort();
+        const search = (prefix: string) => (name: string) =>
+          index.search(`${prefix} ${name}`, { reader, limit: 100 });
+        const entity = (prefix: string) => (name: string) =>
+          index.entityHits([foldKey(`${prefix} ${name}`)], { reader, limit: 100 });
+        expect(found(search("Apelido"))).toEqual(expected);
+        expect(found(search("Apelido"))).toEqual(found(search("Titulo")));
+        expect(found(entity("Apelido"))).toEqual(expected);
+        expect(found(entity("Apelido"))).toEqual(found(entity("Titulo")));
+      });
+    });
+  });
+});
+
+describe("the rebuild's mark (#103)", () => {
+  const rebuildMark = (storage: DurableObjectStorage) =>
+    storage.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'rebuild'").toArray();
+
+  it("is set only when a stored index of another schema starts over", async () => {
+    await withIndex("mark-schema", async (index, storage) => {
+      // A fresh storage has nothing to rebuild.
+      expect(index.rebuilding()).toBe(false);
+      expect(new MemoryIndex(storage).rebuilding()).toBe(false);
+      await index.applyCommit(new FakeVault().commit({ [ANA_PATH]: "# Ana" }));
+      storage.sql.exec("UPDATE meta SET value = '5' WHERE key = 'schema_version'");
+      const reopened = new MemoryIndex(storage);
+      expect(reopened.rebuilding()).toBe(true);
+      expect(rebuildMark(storage)).toEqual([{ value: "1" }]);
+      expect(reopened.currentPaths()).toEqual([]);
+      // Opening it again at the same schema keeps the mark.
+      expect(new MemoryIndex(storage).rebuilding()).toBe(true);
+      reopened.finishRebuild();
+      expect(reopened.rebuilding()).toBe(false);
+      expect(rebuildMark(storage)).toEqual([]);
+    });
+  });
+
+  it("is deleted by every full rebuild, and set by none", async () => {
+    await withIndex("mark-rebuilds", async (index, storage) => {
+      const vault = new FakeVault();
+      const head = vault.commit({ [ANA_PATH]: "# Ana" });
+      const restart = () => {
+        storage.sql.exec("UPDATE meta SET value = '5' WHERE key = 'schema_version'");
+        return new MemoryIndex(storage);
+      };
+      let reopened = restart();
+      storage.transactionSync(() => reopened.rebuildNow([head], []));
+      expect(reopened.rebuilding()).toBe(false);
+      reopened = restart();
+      await reopened.rebuild([head]);
+      expect(reopened.rebuilding()).toBe(false);
+      // Without the mark, a rebuild doesn't set it.
+      storage.transactionSync(() => reopened.rebuildNow([head], []));
+      await reopened.rebuild([head]);
+      expect(reopened.rebuilding()).toBe(false);
+      expect(index.currentPaths()).toEqual([ANA_PATH]);
+    });
+  });
+
+  it("rebuildNow of the history gives the incremental index, aliases included", async () => {
+    await withIndex("mark-rebuild-now", async (index, storage) => {
+      const vault = new FakeVault();
+      await index.applyCommit(
+        vault.commit({ "memory/places/lisboa.md": "---\naliases: [Olisipo]\n---\n# Lisboa\n" }),
+      );
+      await index.applyCommit(
+        vault.commit({
+          "memory/places/lisboa.md": "---\naliases: [Lisbon, Olisipo]\n---\n# Lisboa\n",
+          "memory/places/porto.md": "---\naliases: Invicta\n---\n# Porto\n",
+        }),
+      );
+      const before = index.dump();
+      expect(before.aliases.map(({ key, name }) => [key, name])).toEqual([
+        ["olisipo", "Olisipo"],
+        ["lisbon", "Lisbon"],
+        ["olisipo", "Olisipo"],
+        ["invicta", "Invicta"],
+      ]);
+      storage.transactionSync(() => index.rebuildNow(vault.history, []));
+      expect(index.dump()).toEqual(before);
+    });
+  });
+});
+
+describe("the rebuild in batches (#103)", () => {
+  const sized = (bytes: number[]) => bytes.map((size, at) => ({ path: `${at}`, bytes: size }));
+  const paths = (files: { path: string }[]) => files.map((file) => file.path);
+
+  it("has the plan's limits", () => {
+    expect([REBUILD_STEP_FILES, REBUILD_STEP_BYTES]).toEqual([200, 2_000_000]);
+  });
+
+  it("cuts at the file limit and at the byte limit, a limit reached exactly included", () => {
+    const limits = { files: 3, bytes: 100 };
+    expect(paths(rebuildBatch(sized([1, 1, 1, 1]), limits))).toEqual(["0", "1", "2"]);
+    expect(paths(rebuildBatch(sized([40, 40, 40]), limits))).toEqual(["0", "1"]);
+    expect(paths(rebuildBatch(sized([40, 60, 1]), limits))).toEqual(["0", "1"]);
+    expect(rebuildBatch([], limits)).toEqual([]);
+  });
+
+  it("always takes the first file, even one above the byte limit", () => {
+    expect(
+      paths(
+        rebuildBatch(sized([REBUILD_STEP_BYTES + 1, 1]), {
+          files: REBUILD_STEP_FILES,
+          bytes: REBUILD_STEP_BYTES,
+        }),
+      ),
+    ).toEqual(["0"]);
+  });
+
+  it("stopped after two batches, resumes on a new index and ends as one commit", async () => {
+    const files: Record<string, string> = {};
+    for (let at = 0; at < 8; at += 1) {
+      files[`memory/notes/n${at}.md`] =
+        `---\naliases: [Apelido ${at}]\nentities: [Assunto ${at % 3}]\n---\n# Nota ${at}\n\nVer [[n${(at + 1) % 8}]].\n`;
+    }
+    files["agents/kelpie/SOUL.md"] = "# Persona";
+    const vault = new FakeVault();
+    const whole = vault.commit(files);
+    /** What batches make differ: the commit ids, their order and the ingestion times. */
+    const strip = (dump: IndexDump) => ({
+      versions: dump.versions.map(({ commit, recordedAt, ...rest }) => rest),
+      entities: dump.entities.map(({ commit, ...rest }) => rest),
+      aliases: dump.aliases.map(({ commit, ...rest }) => rest),
+      links: dump.links.map(({ commit, ...rest }) => rest),
+    });
+    let reference: ReturnType<typeof strip> | undefined;
+    await withIndex("batches-one", async (index) => {
+      await index.applyCommit(whole);
+      reference = strip(index.dump());
+    });
+    await withIndex("batches-steps", async (_index, storage) => {
+      storage.sql.exec("UPDATE meta SET value = '5' WHERE key = 'schema_version'");
+      const sorted = Object.entries(files)
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([path, content]) => ({
+          path,
+          content,
+          bytes: new TextEncoder().encode(content).length,
+        }));
+      /** One step: the next batch of files the index doesn't hold yet. */
+      const step = (index: MemoryIndex, at: number) => {
+        const held = new Set(index.currentPaths());
+        const missing = sorted.filter(({ path }) => !held.has(path) && !path.startsWith("agents/"));
+        const batch = rebuildBatch(missing, { files: 3, bytes: REBUILD_STEP_BYTES });
+        storage.transactionSync(() =>
+          index.applyNow({ sha: `step-${at}`, committedAt: whole.committedAt, changes: batch }, []),
+        );
+        return batch.length;
+      };
+      const first = new MemoryIndex(storage);
+      expect(first.rebuilding()).toBe(true);
+      expect([step(first, 1), step(first, 2)]).toEqual([3, 3]);
+      // A restart: nothing is kept in memory, and the index says where it stands.
+      const second = new MemoryIndex(storage);
+      expect(second.rebuilding()).toBe(true);
+      expect(second.currentPaths()).toHaveLength(6);
+      expect([step(second, 3), step(second, 4)]).toEqual([2, 0]);
+      second.finishRebuild();
+      expect(strip(second.dump())).toEqual(reference);
     });
   });
 });

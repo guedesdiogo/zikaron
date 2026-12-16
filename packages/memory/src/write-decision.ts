@@ -158,7 +158,8 @@ export async function decideWrite(
   const keys = normalizeEntities(input.entities ?? []).map((entity) => entity.key);
   const lookups = [
     index.titled(input.title, scoped),
-    keys.length > 0 ? index.entityHits(keys, scoped) : [],
+    // Without aliases: a note titled with another's alias isn't taken for it (#103).
+    keys.length > 0 ? index.entityHits(keys, { ...scoped, aliases: false }) : [],
     options.vector === undefined ? [] : close(index, scoped, options.vector, options.bands),
   ].map((hits) => hits.filter((hit) => hit.kind === input.kind && !excluded.has(hit.path)));
   // In turn, so a lookup with many hits doesn't crowd out the others.

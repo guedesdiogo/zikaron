@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import {
   asksAboutThePast,
+  coreBlock,
   isSessionRecall,
   MemoryIndex,
   type MemoryInput,
@@ -745,5 +746,31 @@ describe("pack", () => {
       expect(large.tokens).toBeGreaterThan(small.tokens);
       expect(large.tokens).toBeLessThanOrEqual(4_000);
     });
+  });
+});
+
+describe("aliases (#103)", () => {
+  it("find a note, and never show up in the recall or the core", async () => {
+    await runInDurableObject(
+      env.INDEX_HOST.getByName("retrieve-alias"),
+      async (_instance, state) => {
+        const index = new MemoryIndex(state.storage);
+        const path = "memory/people/celia-duarte.md";
+        await index.applyCommit(
+          new FakeVault().commit({
+            [path]:
+              "---\npinned: true\naliases: [Zqmarcadorx]\nentities: [Célia Duarte]\n---\n\n# Célia Duarte\n\nMadrinha.\n",
+          }),
+        );
+        const hits = retrieve(index, "Onde mora a Zqmarcadorx?", { limit: 10 });
+        expect(hits.map((hit) => hit.path)).toEqual([path]);
+        const packed = pack(index, hits, { budgetTokens: 4_000 });
+        expect(packed.paths).toEqual([path]);
+        expect(packed.text).not.toMatch(/zqmarcadorx/i);
+        const core = coreBlock(index, { agentId: "kelpie", budgetTokens: 4_000, now: Date.now() });
+        expect(core.paths).toEqual([path]);
+        expect(core.text).not.toMatch(/zqmarcadorx/i);
+      },
+    );
   });
 });
