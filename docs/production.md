@@ -44,7 +44,7 @@ No value below goes into the repo or through a chat. The repo is public, and the
    - The account's `workers.dev` subdomain shows up under *Workers & Pages*, in the dashboard.
    - The vault variable: `gh variable set VAULT_REPOSITORY --env producao --body guedesdiogo/kelpie-vault`.
 3. **Production GitHub App.** Create a **separate** App, `zikaron-producao`, with the same permissions as the staging one (no webhook, *Contents: Read and write*, *Metadata: Read-only*), and install it **only** on `kelpie-vault`, only after step 1. Write the App ID and the installation ID as secrets (`prumo-secrets aplicar`).
-   - **Never install the `zikaron` App (the staging one) on `kelpie-vault`.** Staging publishes on every merge, with no lock and no «Aceite», and holds that App's key: with it installed on the real vault, staging would become a second writer to it, which ADR-0001 forbids.
+   - **Never install the `zikaron` App (the staging one) on `kelpie-vault`.** Staging publishes on every merge, with no `critico` warning and no «Aceite», and holds that App's key: with it installed on the real vault, staging would become a second writer to it, which ADR-0001 forbids.
 4. **First release:** `v0.1.0`, on Diogo's order (below).
    - It publishes the Worker and checks `/health`.
    - Without the App's key, the vault stays off.
@@ -101,15 +101,15 @@ One production run goes out at a time, and the one running always finishes.
 
 ## The «Aceite» warning
 
-An issue with the `critico` label asks for the mentor's «Aceite» (`PRUMO_MENTOR`, default `guedesdiogo`). Since prumo D56 the «Aceite» is optional: the release and the deploy do not wait for it. The «Aceite» is a comment of the mentor's on the issue that starts with `**Aceite** ·`, for example `**Aceite** · produção · <link>`.
+An issue with the `critico` label asks for the mentor's «Aceite» (`PRUMO_MENTOR`, default `guedesdiogo`). Since prumo D56 the «Aceite» is optional: the release and the deploy do not wait for it. The «Aceite» is a comment of the mentor's on the issue that starts with `**Aceite** ·` or `**Acceptance** ·`, for example `**Aceite** · produção · <link>`.
 
 **Difference from the prumo example:** there, an issue closed by a PR the mentor opened counts as accepted. Here every PR comes from the mentor's account, including the ones an agent opens, so that exception was removed: only the comment counts. For the same reason, an agent never writes the «Aceite», even with access to the account: it is Diogo's, after checking on staging.
 
 **Recommended:** a *required reviewer* (Diogo) on the `producao` environment, under Settings › Environments. It puts a human click before every production deploy, and also stops a `v*` tag created on a commit that did not go through review: on a release, the workflow runs the files of the tag's own commit.
 
 - **The range** goes from the tag that is in production (the name of the last green run, «Produção vX.Y.Z») to the new tag's commit. A run whose deploy did not turn green does not count as production: its issues are warned again with the following releases.
-- **The issues that count** are the ones the PRs in the range close. An issue whose PR the mentor opened counts as accepted.
-- **Without the «Aceite»,** the "Critico lock" job prints a `::warning::`, the run summary lists the issues, and the deploy goes on. `release --publicar` warns the same on stderr and creates the release. A failed GitHub read still fails the job.
+- **The issues that count** are the ones the PRs in the range close. Only the mentor's comment counts, as above.
+- **Without the «Aceite»,** the "Critico warning" job prints a `::warning::`, the run summary lists the issues, and the deploy goes on. `release --publicar` warns the same on stderr and creates the release. A failed GitHub read still fails the job.
 - **Forcing** is no longer needed to publish: it only records the release that went without the «Aceite». It is an owner's call, with the reason:
 
   ```bash
