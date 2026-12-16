@@ -81,7 +81,7 @@ import {
   writeClaim,
 } from "./notes.ts";
 import { isClientName, isWritable } from "./paths.ts";
-import { memoryReport } from "./report.ts";
+import { memoryReport, type ReportFindings } from "./report.ts";
 import { decideWrite, mayForget, type Previous, type WriteClaim } from "./rules.ts";
 
 /** Set by the owner at deploy, as Worker secrets (Kelpie's ADR-0021). */
@@ -1858,10 +1858,48 @@ export class Vault extends DurableObject<VaultEnv> {
    * window go first. A task the routine has just queued for archiving already counts as archived,
    * so tomorrow's report, with nothing new, is the same.
    */
+  /** The title of the note at a path now, or null when there is none: never the file's name. */
+  #titleAt(path: string): string | null {
+    return this.#memory.current(path)?.title ?? null;
+  }
+
+  /**
+   * The writes that did not reach the vault, every one (D1 of #115), but the report's own page: a
+   * refused report would change the page every day. Their text is never read.
+   */
+  #lostFindings(): ReportFindings["lost"] {
+    return this.#exec<{
+      id: number;
+      path: string;
+      client: string;
+      reason: "owner_won" | "refused";
+      at: number;
+    }>(
+      "SELECT id, path, client, reason, at FROM conflicts WHERE path != ?",
+      LIFECYCLE_REPORT_PATH,
+    ).map((row) => ({ ...row, title: this.#titleAt(row.path) }));
+  }
+
+  /** The files a push with conflict markers holds, as long as the file still has those markers. */
+  #heldFindings(): ReportFindings["held"] {
+    return this.#exec<{ path: string; at: number }>(
+      "SELECT h.path AS path, h.at AS at FROM held h JOIN files f ON f.path = h.path AND f.content = h.content",
+    ).map((row) => ({ ...row, title: this.#titleAt(row.path) }));
+  }
+
+  /** The sync's stops that ended in the window: no good sync for 30 minutes, or 2 rounds or more. */
+  #episodeFindings(since: number): ReportFindings["episodes"] {
+    return this.#exec<{ started_at: number; ended_at: number; rounds: number }>(
+      "SELECT started_at, ended_at, rounds FROM sync_stops WHERE ended_at >= ? AND rounds != 1",
+      since,
+    ).map((row) => ({ startedAt: row.started_at, endedAt: row.ended_at, rounds: row.rounds }));
+  }
+
   #report(now: number, ownersTasks: readonly NoteRef[], archivedToday: boolean): void {
     const since = now - REPORT_WINDOW_MS;
     this.#exec("DELETE FROM owner_changes WHERE at < ?", since);
     this.#exec("DELETE FROM archived_tasks WHERE at < ?", since);
+    this.#exec("DELETE FROM sync_stops WHERE ended_at < ?", since);
     const titled = (path: string) =>
       this.#memory.current(path)?.title ??
       path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "");
@@ -1889,6 +1927,9 @@ export class Vault extends DurableObject<VaultEnv> {
     const live = (note: NoteRef) => !archiving.has(note.path);
     const { cold, duplicates } = lifecycleFindings(this.#memory, { now, uses: new Map() });
     const page = memoryReport({
+      episodes: this.#episodeFindings(since),
+      lost: this.#lostFindings(),
+      held: this.#heldFindings(),
       changed: [...changes].map(([path, change]) => ({
         path,
         title: titled(path),
@@ -1906,7 +1947,12 @@ export class Vault extends DurableObject<VaultEnv> {
       pending: this.#memory
         .lifecycleNotes()
         .filter((note) => note.pending && live(note))
-        .map((note) => ({ path: note.path, title: note.title, client: note.originClient ?? "?" })),
+        .map((note) => ({
+          path: note.path,
+          title: note.title,
+          client: note.originClient ?? "?",
+          writtenAt: writtenAt(note),
+        })),
       archived: archived.map((row) => ({ path: row.path, title: titled(row.path), at: row.at })),
       ownersTasks: [...ownersTasks],
       cold: cold.filter(live),

@@ -471,7 +471,7 @@ describe("the report", () => {
     expect(page).not.toContain("telegram:msg/7");
     expect(page).not.toContain("gmail:msg/1");
     expect(page).toContain(
-      `### builder\n\n- [[${conclusao.slice(0, -3)}|A Ana prefere chá]]\n\n### reader\n\n- [[${recado.slice(0, -3)}|Recado da Ana]]`,
+      `### builder\n\n- [[${conclusao.slice(0, -3)}|A Ana prefere chá]]: written on ${today}\n\n### reader\n\n- [[${recado.slice(0, -3)}|Recado da Ana]]: written on ${today}`,
     );
     expect(page).toContain(
       "## Cold notes\n\nEpisodic notes, such as sessions, events and tasks, that time has cooled. They stay where they are.\n\n- [[memory/sessions/2020/2020-01-05-conversa|Conversa antiga]]: written on 2020-01-05",
@@ -609,12 +609,20 @@ describe("the routine fails in isolation", () => {
       status: "done",
     });
     await runDurableObjectAlarm(stub);
-    await runInDurableObject(stub, (instance) => {
-      (instance as unknown as { env: { ZIKARON_CLIENTS: string } }).env.ZIKARON_CLIENTS = "{";
-    });
+    // The configuration is the isolate's, shared by the later tests: it comes back at the end.
+    const original = env.ZIKARON_CLIENTS;
+    const configure = (clients: string) =>
+      runInDurableObject(stub, (instance) => {
+        (instance as unknown as { env: { ZIKARON_CLIENTS: string } }).env.ZIKARON_CLIENTS = clients;
+      });
     const errors = vi.spyOn(console, "error");
-    await dueIn(stub, false);
-    await twice(stub);
+    try {
+      await configure("{");
+      await dueIn(stub, false);
+      await twice(stub);
+    } finally {
+      await configure(original);
+    }
     expect(errors).toHaveBeenCalledWith(
       "Vault: the daily routine can't read the clients; it archives nothing",
     );
@@ -720,5 +728,90 @@ describe("the changes to the owner's notes", () => {
     expect(await rows(stub, "SELECT value FROM state WHERE key = 'lifecycle_after'")).toEqual([
       { value: "0" },
     ]);
+  });
+});
+
+describe("what waited for the owner, in the report (#115)", () => {
+  const LINES = "Linha A.\n\nLinha B.\n\nLinha C.\n\nLinha D.\n\nLinha E.";
+
+  it("lists the sync's stop, the lost write and the held file, with no word of their text", async () => {
+    const backend = vaultWith();
+    const stub = vault("ciclo-espera");
+    await dueIn(stub, true);
+    // other's write loses to the owner's overlapping edit.
+    const path = await written(stub, "other", TOOL_AGENT, {
+      title: "Plano da viagem",
+      body: LINES,
+      kind: "note",
+    });
+    await runDurableObjectAlarm(stub);
+    const committed = backend.files()[path] ?? "";
+    const read = await stub.readNote("other", path);
+    if (!read.ok) throw new Error("not read");
+    await written(stub, "other", TOOL_AGENT, {
+      title: "Plano da viagem",
+      body: LINES.replace("Linha E.", "Linha E, Zqperdido."),
+      kind: "note",
+      path,
+      version: read.version,
+    });
+    const commit = backend.commit;
+    backend.commit = async () => {
+      throw new Error("GitHub commit answered 502");
+    };
+    backend.push({
+      [path]: committed
+        .replace(/^updated: .*$/m, "updated: 2026-12-01T00:00:00.000Z")
+        .replace("Linha E.", "Linha E, do dono."),
+      // The owner pushes another file with markers: it is held.
+      "memory/notes/retida.md":
+        "# Retida\n\n<<<<<<< HEAD\nZqretido um.\n=======\nZqretido outro.\n>>>>>>> x\n",
+    });
+    await runDurableObjectAlarm(stub);
+    backend.commit = commit;
+    // Three rounds fail, then GitHub answers.
+    const branchHead = backend.branchHead;
+    backend.branchHead = async () => {
+      throw new Error("GitHub answered 503");
+    };
+    for (let round = 0; round < 3; round += 1) await runDurableObjectAlarm(stub);
+    backend.branchHead = branchHead;
+    const now = Date.now();
+    await runInDurableObject(stub, (_instance, state) => {
+      const sql = state.storage.sql;
+      sql.exec("UPDATE sync_stops SET started_at = ? WHERE ended_at IS NULL", now - DAY);
+      sql.exec(
+        `INSERT INTO sync_stops (started_at, ended_at, rounds) VALUES
+           (?, ?, 1), (?, ?, 0), (?, ?, 2)`,
+        now - 3_600_000,
+        now - 1_800_000,
+        now - 2 * DAY,
+        now - 2 * DAY + 3_600_000,
+        now - 9 * DAY,
+        now - 8 * DAY,
+      );
+      // A refused report is the server's own page: never listed.
+      sql.exec(
+        "INSERT INTO conflicts (client, path, content, reason, at, untainted) VALUES ('zikaron', ?, NULL, 'refused', ?, 1)",
+        LIFECYCLE_REPORT_PATH,
+        now,
+      );
+    });
+    await dueIn(stub, false);
+    await twice(stub);
+    const page = report(backend);
+    expect(page).toContain(`- from ${daysAgo(1)} to ${daysAgo(0)}: 3 failed rounds`);
+    expect(page).toContain(
+      `- from ${daysAgo(2)} to ${daysAgo(2)}: no good sync, with no failed round`,
+    );
+    expect(page).not.toContain(": 1 failed rounds");
+    expect(page).toContain(`: other, the owner's edit won, on ${daysAgo(0)}`);
+    expect(page).toContain(`- \`memory/notes/retida.md\`: pushed with markers on ${daysAgo(0)}`);
+    for (const word of ["Zqperdido", "Zqretido", "_lint/report"]) {
+      expect(page).not.toContain(word);
+    }
+    expect(
+      await rows(stub, "SELECT count(*) AS n FROM sync_stops WHERE ended_at < ?", now - 7 * DAY),
+    ).toEqual([{ n: 0 }]);
   });
 });

@@ -4,6 +4,9 @@ import { describe, expect, it } from "vitest";
 import { memoryReport, type ReportFindings } from "../src/report.ts";
 
 const NONE: ReportFindings = {
+  episodes: [],
+  lost: [],
+  held: [],
   changed: [],
   ownerClaims: [],
   pending: [],
@@ -44,6 +47,7 @@ describe("the report page", () => {
             path: "memory/notes/recado.md",
             title: "A \u202e<img src=//mal.example/a.png> `x` !y \\]%%oculto%%",
             client: "reader",
+            writtenAt: AT,
           },
         ],
       }) ?? "";
@@ -104,5 +108,171 @@ describe("the report page", () => {
     );
     expect(page).toContain("- [[memory/tasks/c|C]]: archived on 2026-10-20");
     expect(page).toContain("- [[memory/sessions/d|D]]: written on 2026-10-20");
+  });
+});
+
+describe("what waits for the owner, in the report (#115)", () => {
+  const DAY = 86_400_000;
+  const FULL: ReportFindings = {
+    episodes: [
+      { startedAt: AT + DAY, endedAt: AT + 2 * DAY, rounds: 0 },
+      { startedAt: AT, endedAt: AT + DAY, rounds: 3 },
+      { startedAt: AT, endedAt: AT, rounds: 2 },
+    ],
+    lost: [
+      { id: 2, path: "memory/notes/b.md", title: "B", client: "other", reason: "refused", at: AT },
+      {
+        id: 1,
+        path: "memory/notes/b.md",
+        title: "B",
+        client: "reader",
+        reason: "owner_won",
+        at: AT,
+      },
+      {
+        id: 3,
+        path: "memory/notes/a.md",
+        title: null,
+        client: "zikaron",
+        reason: "refused",
+        at: AT,
+      },
+      {
+        id: 4,
+        path: "memory/notes/c.md",
+        title: "C",
+        client: "other",
+        reason: "owner_won",
+        at: AT + DAY,
+      },
+    ],
+    held: [
+      { path: "memory/notes/d.md", title: "D", at: AT + DAY },
+      { path: "attachments/e.txt", title: null, at: AT },
+      { path: "memory/notes/c.md", title: "C", at: AT },
+    ],
+    changed: [{ path: "memory/x.md", title: "X", at: AT, removed: false, clients: ["reader"] }],
+    ownerClaims: [{ path: "memory/y.md", title: "Y", client: "reader", at: AT }],
+    pending: [
+      { path: "memory/notes/p2.md", title: "P2", client: "other", writtenAt: AT },
+      { path: "memory/notes/p1.md", title: "P1", client: "other", writtenAt: AT },
+      { path: "memory/notes/p0.md", title: "P0", client: "other", writtenAt: AT - DAY },
+    ],
+    archived: [{ path: "memory/tasks/z.md", title: "Z", at: AT }],
+    ownersTasks: [{ path: "memory/tasks/w.md", title: "W" }],
+    cold: [{ path: "memory/sessions/v.md", title: "V", writtenAt: AT }],
+    duplicates: [
+      {
+        kind: "title",
+        notes: [
+          { path: "memory/u1.md", title: "U" },
+          { path: "memory/u2.md", title: "U" },
+        ],
+      },
+    ],
+  };
+  const sectionOf = (page: string, heading: string) =>
+    page.split("\n\n## ").find((part) => part.startsWith(heading)) ?? "";
+
+  it("opens with the vault's records, and keeps the ten sections in their order", () => {
+    const page = memoryReport(FULL) ?? "";
+    expect(page).toContain(
+      "Zikaron writes this page every day from the memory index and the vault's records, with links only.",
+    );
+    expect(page.match(/^## .*$/gm)).toEqual([
+      "## The sync stopped",
+      "## Writes that did not reach the vault",
+      "## Held by a conflict",
+      "## The owner's notes a client changed",
+      "## Said by the owner, through the provider",
+      '## Waiting for the "yes"',
+      "## Archived tasks",
+      "## The owner's tasks to archive",
+      "## Cold notes",
+      "## Duplicates",
+    ]);
+    expect(memoryReport(structuredClone(FULL))).toBe(page);
+  });
+
+  it("lists the sync's stops, oldest first, with their rounds", () => {
+    expect(sectionOf(memoryReport(FULL) ?? "", "The sync stopped")).toBe(
+      [
+        "The sync stopped",
+        "",
+        "Times the sync with GitHub stopped and came back in the last week: two or more rounds in a row failed, or no good sync for more than 30 minutes. The status shows a stop while it lasts.",
+        "",
+        "- from 2026-10-20 to 2026-10-20: 2 failed rounds",
+        "- from 2026-10-20 to 2026-10-21: 3 failed rounds",
+        "- from 2026-10-21 to 2026-10-22: no good sync, with no failed round",
+      ].join("\n"),
+    );
+  });
+
+  it("lists the lost writes, newest first, and a path with no note as code", () => {
+    expect(sectionOf(memoryReport(FULL) ?? "", "Writes that did not reach")).toBe(
+      [
+        "Writes that did not reach the vault",
+        "",
+        "Writes a client made that never reached the vault: the owner's edit to the same note won, or GitHub refused the write. Their text stays in Zikaron; the link is the note at that path now.",
+        "",
+        "- [[memory/notes/c|C]]: other, the owner's edit won, on 2026-10-21",
+        "- `memory/notes/a.md`: zikaron, GitHub refused it, on 2026-10-20",
+        "- [[memory/notes/b|B]]: reader, the owner's edit won, on 2026-10-20",
+        "- [[memory/notes/b|B]]: other, GitHub refused it, on 2026-10-20",
+      ].join("\n"),
+    );
+  });
+
+  it("lists the held files, oldest first, and a file that isn't a note as code", () => {
+    expect(sectionOf(memoryReport(FULL) ?? "", "Held by a conflict")).toBe(
+      [
+        "Held by a conflict",
+        "",
+        "Files the owner pushed with conflict markers. The memory shows the version from before them, and writes to them wait, until the owner pushes the file without markers.",
+        "",
+        "- `attachments/e.txt`: pushed with markers on 2026-10-20",
+        "- [[memory/notes/c|C]]: pushed with markers on 2026-10-20",
+        "- [[memory/notes/d|D]]: pushed with markers on 2026-10-21",
+      ].join("\n"),
+    );
+  });
+
+  it("lists the pending notes by client, oldest first, with the day each was written", () => {
+    expect(sectionOf(memoryReport(FULL) ?? "", 'Waiting for the "yes"')).toBe(
+      [
+        'Waiting for the "yes"',
+        "",
+        'Notes waiting for the owner\'s "yes", by the client that wrote them, oldest first. The "yes" is removing the `review: pending` from the note.',
+        "",
+        "### other",
+        "",
+        "- [[memory/notes/p0|P0]]: written on 2026-10-19",
+        "- [[memory/notes/p1|P1]]: written on 2026-10-20",
+        "- [[memory/notes/p2|P2]]: written on 2026-10-20",
+      ].join("\n"),
+    );
+  });
+
+  it("cuts each new list at 200", () => {
+    const many = Array.from({ length: 203 }, (_, i) => i);
+    const page =
+      memoryReport({
+        ...NONE,
+        episodes: many.map((i) => ({ startedAt: AT + i, endedAt: AT + i, rounds: 2 })),
+        lost: many.map((i) => ({
+          id: i,
+          path: `memory/notes/l${i}.md`,
+          title: null,
+          client: "other",
+          reason: "refused" as const,
+          at: AT,
+        })),
+        held: many.map((i) => ({ path: `memory/notes/h${i}.md`, title: null, at: AT })),
+      }) ?? "";
+    for (const heading of ["The sync stopped", "Writes that did not reach", "Held by a conflict"]) {
+      const section = sectionOf(page, heading);
+      expect(section.match(/^- /gm), heading).toHaveLength(201);
+      expect(section.trimEnd().endsWith("- …and 3 more."), heading).toBe(true);
+    }
   });
 });
