@@ -7,7 +7,7 @@ The Worker serves the memory through two doors, both behind Cloudflare Access:
 
 Only these stay outside Access:
 - `POST /webhooks/github`, checked by the HMAC of the webhook secret, which only asks for a sync;
-- `GET /health`, which answers `{"status":"ok","environment":"<environment>","commit":"<sha>"}` and nothing more, without reading the configuration or the vault: it is the deploy check ([staging.md](staging.md), [production.md](production.md)).
+- `GET /health`, which answers `{"status":"ok","environment":"<environment>","commit":"<sha>"}` and nothing more, without reading the configuration or the vault: it is the deploy check ([lab.md](lab.md), [production.md](production.md)).
 
 The channel is a ceiling, not a proof: the same credential reaches both doors. Each client's configuration says what counts.
 

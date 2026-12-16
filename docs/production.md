@@ -1,6 +1,6 @@
 # Production
 
-The production `zikaron` writes to the real vault, `guedesdiogo/kelpie-vault`. It is published only by a GitHub release, on the order of the server's operator, whose account is in `PRUMO_DONOS` (`.github/workflows/producao.yml`, which calls the same `deploy.yml` as staging). Nothing is published from a machine.
+The production `zikaron` writes to the real vault, `guedesdiogo/kelpie-vault`. It is published only by a GitHub release, on the order of the server's operator, whose account is in `PRUMO_DONOS` (`.github/workflows/producao.yml`, which calls the same `deploy.yml` as the lab). Nothing is published from a machine.
 
 ## First of all: a single writer
 
@@ -8,43 +8,43 @@ ADR-0001 allows one automatic writer per vault. Kelpie's context-store still wri
 
 1. The operator stops Kelpie's context-store, on Cloudflare.
 2. The operator checks that no new commit from Kelpie's bot shows up in `kelpie-vault`.
-3. Only then is the production GitHub App, `zikaron-producao`, installed on `kelpie-vault`.
+3. Only then is the production GitHub App, `zikaron`, installed on `kelpie-vault`.
 
 Without the installation, the production Worker can exist, but with the vault off.
 
 ## What has to exist
 
-No value below goes into the repo or through a chat. The repo is public, and the Actions log shows the variables unmasked. So everything that identifies the account, Access, the clients, the App or the Worker's address is a **secret** of the `producao` environment, as in staging. Only the vault's name is a variable.
+No value below goes into the repo or through a chat. The repo is public, and the Actions log shows the variables unmasked. So everything that identifies the account, Access, the clients, the App or the Worker's address is a **secret** of the `prod` environment, as in the lab. Only the vault's name is a variable.
 
 | Where | Name | What it is |
 |---|---|---|
-| Secret of the `producao` environment | `CLOUDFLARE_API_TOKEN` | A token of production's own, with the same permissions as the staging token ([staging.md](staging.md)) |
+| Secret of the `prod` environment | `CLOUDFLARE_API_TOKEN` | A token of production's own, `zikaron-deploy`, with the same permissions as the lab's token ([lab.md](lab.md)) |
 | Secret | `CLOUDFLARE_ACCOUNT_ID` | Zikaron's account |
-| Secret | `ZIKARON_GITHUB_APP_ID`, `ZIKARON_GITHUB_INSTALLATION_ID` | The `zikaron-producao` App and its installation on `kelpie-vault` |
+| Secret | `ZIKARON_GITHUB_APP_ID`, `ZIKARON_GITHUB_INSTALLATION_ID` | The `zikaron` App and its installation on `kelpie-vault` |
 | Secret | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | The Access team and application of `zikaron` |
 | Secret | `ZIKARON_CLIENTS` | The JSON of the real clients, with the flags of [ADR-0001](adr/0001-identidade-e-confianca.md) §7 ([api.md](api.md#the-deploy-configuration)) |
-| Secret | `PRODUCAO_URL` | `https://zikaron.<subdomain>.workers.dev`, exactly as wrangler prints it, with no trailing slash (details below) |
-| Variable of the `producao` environment | `VAULT_REPOSITORY` | `guedesdiogo/kelpie-vault` |
+| Secret | `WORKER_URL` | `https://zikaron.<subdomain>.workers.dev`, exactly as wrangler prints it, with no trailing slash (details below) |
+| Variable of the `prod` environment | `VAULT_REPOSITORY` | `guedesdiogo/kelpie-vault` |
 | Repo variables | `PRUMO_DONOS`, `PRUMO_MENTOR` | Who requests production and who gives the «Aceite». Both already exist |
-| Secret of the `zikaron` Worker | `GITHUB_APP_PRIVATE_KEY` | The key of the `zikaron-producao` App, in PKCS#8 |
+| Secret of the `zikaron` Worker | `GITHUB_APP_PRIVATE_KEY` | The key of the `zikaron` App, in PKCS#8 |
 | Worker secret | `GITHUB_WEBHOOK_SECRET` | The secret of `kelpie-vault`'s push webhook |
 
-**`PRODUCAO_URL`** has to exist before the first release. Without it, the deploy fails before publishing, so the address does not go out unmasked in the log.
+**`WORKER_URL`** has to exist before the first release. Without it, the deploy fails before publishing, so the address does not go out unmasked in the log.
 
-**The CI token** is valid for the whole account. The staging token, in the same account, also reaches this Worker: it is the accepted risk in [staging.md](staging.md).
+**The CI token** is valid for the whole account. The lab's token, in the same account, also reaches this Worker: it is the accepted risk in [lab.md](lab.md).
 
-**The `producao` environment** accepts deploys only from `main` and the `v*` tags.
+**The `prod` environment** accepts deploys only from `main` and the `v*` tags.
 
 **The environment secrets** go in through `prumo-secrets aplicar`. It reads the names from `segredos.json`, with each one's `ambiente`, and asks for each value in a hidden prompt. An empty Enter skips a name.
 
 ## Step by step
 
 1. **A single writer.** The operator stops Kelpie's context-store and checks `kelpie-vault`, as in the section above.
-2. **Token, account and address.** `prumo-secrets aplicar` writes `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `PRODUCAO_URL` of the `producao` environment.
+2. **Token, account and address.** `prumo-secrets aplicar` writes `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `WORKER_URL` of the `prod` environment.
    - The account's `workers.dev` subdomain shows up under *Workers & Pages*, in the dashboard.
-   - The vault variable: `gh variable set VAULT_REPOSITORY --env producao --body guedesdiogo/kelpie-vault`.
-3. **Production GitHub App.** Create a **separate** App, `zikaron-producao`, with the same permissions as the staging one (no webhook, *Contents: Read and write*, *Metadata: Read-only*), and install it **only** on `kelpie-vault`, only after step 1. Write the App ID and the installation ID as secrets (`prumo-secrets aplicar`).
-   - **Never install the `zikaron` App (the staging one) on `kelpie-vault`.** Staging publishes on every merge, with no `critico` warning and no «Aceite», and holds that App's key: with it installed on the real vault, staging would become a second writer to it, which ADR-0001 forbids.
+   - The vault variable: `gh variable set VAULT_REPOSITORY --env prod --body guedesdiogo/kelpie-vault`.
+3. **Production GitHub App.** Create a **separate** App, `zikaron`, with the same permissions as the lab's (no webhook, *Contents: Read and write*, *Metadata: Read-only*), and install it **only** on `kelpie-vault`, only after step 1. Write the App ID and the installation ID as secrets (`prumo-secrets aplicar`).
+   - **Never install `lab-zikaron`, the lab's App, on `kelpie-vault`.** The lab publishes on every merge, with no `critico` warning and no «Aceite», and holds that App's key: with it installed on the real vault, the lab would become a second writer to it, which ADR-0001 forbids.
 4. **First release:** `v0.1.0`, on the operator's order (below).
    - It publishes the Worker and checks `/health`.
    - Without the App's key, the vault stays off.
@@ -53,18 +53,18 @@ No value below goes into the repo or through a chat. The repo is public, and the
 5. **The App's key in the Worker.** In a terminal, in the repo's directory:
 
    ```bash
-   openssl pkcs8 -topk8 -nocrypt -in <.pem file> | (cd apps/server && npx wrangler secret put GITHUB_APP_PRIVATE_KEY --env producao)
+   openssl pkcs8 -topk8 -nocrypt -in <.pem file> | (cd apps/server && npx wrangler secret put GITHUB_APP_PRIVATE_KEY --env prod)
    ```
 
    Then delete the `.pem`. From here on the vault is on, and the first sync indexes `kelpie-vault`.
 6. **Access:**
-   - turn on Access for the `workers.dev` of `zikaron`;
-   - create one service token per real client, with the client's name, and a *Service Auth* policy with them;
-   - create a *bypass* application for the `/health` path and another for `/webhooks/github`. Without the `/health` one, the deploy publishes, but its check fails and the run goes red;
+   - create one service token per real client, with the client's name;
+   - create the application `zikaron`, for the Worker's `workers.dev` address, with a *Service Auth* policy that includes those tokens;
+   - create the application `zikaron-open`, with a *bypass* for the paths `/health` and `/webhooks/github`. Without the one for `/health`, the deploy publishes, but its check fails and the run goes red;
    - write `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` and `ZIKARON_CLIENTS` as secrets (`prumo-secrets aplicar`);
    - hand each token's Client ID and Client Secret to its client, outside the repo and the chat.
 7. **Publish the same tag again.** The vars only go in with a deploy. So, on the operator's order: `gh workflow run producao.yml --ref main -f tag=v0.1.0`. The `critico` warning's range comes out empty, and nothing is warned.
-8. **Push webhook from `kelpie-vault` to `zikaron`.** The design is that of `scripts/webhook-staging.sh`: the secret is generated and written on both sides, without printing it. Today's script writes only to `zikaron-staging`; the production version is step 4 of Story 1.9 (#21).
+8. **Push webhook from `kelpie-vault` to `zikaron`.** The design is that of `scripts/webhook-lab.sh`: the secret is generated and written on both sides, without printing it. Today's script writes only to `lab-zikaron`; the production version is step 4 of Story 1.9 (#21).
 
 ## How a release goes out
 
@@ -89,24 +89,24 @@ Only on the operator's order. The agent, with that order in the turn:
    - its commit is on `main`;
    - that commit's CI passed on a push to `main`.
 3. **The `critico` warning** (below), which does not stop the deploy (prumo D56).
-4. **The deploy** (`deploy.yml`, environment `producao`):
+4. **The deploy** (`deploy.yml`, environment `prod`):
    - checks the owner and the tag's commit again, because a *Re-run failed jobs* runs the deploy without the gate;
-   - publishes with `wrangler deploy --env producao`, with the environment secrets as `--var` and `PRODUCAO_URL` masked;
-   - waits for `/health` to answer `{"status":"ok","environment":"producao","commit":"<tag sha>"}`.
+   - publishes with `wrangler deploy --env prod`, with the environment secrets as `--var` and `WORKER_URL` masked;
+   - waits for `/health` to answer `{"status":"ok","environment":"prod","commit":"<tag sha>"}`.
 
 One production run goes out at a time, and the one running always finishes.
 
 **Without the token and the account in the environment,** the run ends green with a warning and publishes nothing. Even so, it counts as «Produção vX.Y.Z» for the next `critico` warning.
 
-**The staging check is CI's only.** Here staging is another workflow (`staging.yml`), which publishes after each green CI on `main`. `producao.yml` checks that the commit's CI passed, not that staging received it.
+**The check is CI's only.** Here the lab is another workflow (`lab.yml`), which publishes after each green CI on `main`. `producao.yml` checks that the commit's CI passed, not that the lab received it.
 
 ## The «Aceite» warning
 
 An issue with the `critico` label asks for the mentor's «Aceite» (`PRUMO_MENTOR`, default `guedesdiogo`). Since prumo D56 the «Aceite» is optional: the release and the deploy do not wait for it. The «Aceite» is a comment of the mentor's on the issue that starts with `**Aceite** ·` or `**Acceptance** ·`, for example `**Aceite** · produção · <link>`.
 
-**Difference from the prumo example:** there, an issue closed by a PR the mentor opened counts as accepted. Here every PR comes from the mentor's account, including the ones an agent opens, so that exception was removed: only the comment counts. For the same reason, an agent never writes the «Aceite», even with access to the account: it is the mentor's own act, after checking on staging.
+**Difference from the prumo example:** there, an issue closed by a PR the mentor opened counts as accepted. Here every PR comes from the mentor's account, including the ones an agent opens, so that exception was removed: only the comment counts. For the same reason, an agent never writes the «Aceite», even with access to the account: it is the mentor's own act, after checking on the lab.
 
-**Recommended:** a *required reviewer* (the operator) on the `producao` environment, under Settings › Environments. It puts a human click before every production deploy, and also stops a `v*` tag created on a commit that did not go through review: on a release, the workflow runs the files of the tag's own commit.
+**Recommended:** a *required reviewer* (the operator) on the `prod` environment, under Settings › Environments. It puts a human click before every production deploy, and also stops a `v*` tag created on a commit that did not go through review: on a release, the workflow runs the files of the tag's own commit.
 
 - **The range** goes from the tag that is in production (the name of the last green run, «Produção vX.Y.Z») to the new tag's commit. A run whose deploy did not turn green does not count as production: its issues are warned again with the following releases.
 - **The issues that count** are the ones the PRs in the range close. Only the mentor's comment counts, as above.

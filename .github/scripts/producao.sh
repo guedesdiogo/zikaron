@@ -16,8 +16,8 @@ set -euo pipefail
 # A failure inside $(…) also stops the script: otherwise a failing GitHub call becomes "no issue".
 shopt -s inherit_errexit
 
-# The main CI: staging.yml publishes staging after each of its green runs, and the last green run
-# is a release's default target. The check is CI's; staging's stays with staging.yml.
+# The main CI: lab.yml publishes the lab after each of its green runs, and the last green run is a
+# release's default target. The check is CI's; the lab's stays with lab.yml.
 STAGING_WORKFLOW="${PRUMO_STAGING_WORKFLOW:-ci.yml}"
 # Published by a release; the runs' names say which tag is in production.
 PRODUCAO_WORKFLOW="${PRUMO_PRODUCAO_WORKFLOW:-producao.yml}"

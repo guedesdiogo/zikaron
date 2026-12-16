@@ -1,6 +1,6 @@
 # Deploy of one environment (prumo AMB-02 and AMB-03), from the prumo example (the play-x9 shape),
-# adapted to the Zikaron Worker. Called by staging.yml (staging, the commit of each green CI on
-# main) and by producao.yml (producao, the release tag's commit). Publishes apps/server with
+# adapted to the Zikaron Worker. Called by lab.yml (lab, the commit of each green CI on main)
+# and by producao.yml (prod, the release tag's commit). Publishes apps/server with
 # `wrangler deploy --env <environment>` and waits for /health to answer with the environment and
 # the commit.
 #
@@ -8,8 +8,7 @@
 # - everything that identifies the account, Access, the clients, the App or the Worker's address
 #   arrives as an environment secret, which the log masks; only VAULT_REPOSITORY is a variable;
 # - the address is neither an input nor `environment.url`, which the public Deployments page would
-#   show: it comes from the STAGING_URL or PRODUCAO_URL secret, and is masked before wrangler
-#   prints it.
+#   show: it comes from the environment's WORKER_URL secret, and is masked before wrangler prints it.
 name: Deploy
 
 on:
@@ -18,14 +17,14 @@ on:
       environment:
         type: string
         required: true
-      # The full sha to publish. Empty publishes the run's own commit. Staging passes the commit of
+      # The full sha to publish. Empty publishes the run's own commit. The lab passes the commit of
       # the CI that finished, and production the tag's: in a Run workflow, the run's commit is the
       # tip of main.
       ref:
         type: string
         default: ""
     # By name, not with `secrets: inherit`. Inside the job, which declares the environment, the
-    # environment secret with the same name applies: the staging token does not reach production
+    # environment secret with the same name applies: the lab's token does not reach production
     # (SEG-12).
     secrets:
       CLOUDFLARE_API_TOKEN:
@@ -42,10 +41,8 @@ on:
         required: false
       ZIKARON_CLIENTS:
         required: false
-      # Each environment's Worker address, exactly as wrangler prints it.
-      STAGING_URL:
-        required: false
-      PRODUCAO_URL:
+      # The environment's Worker address, exactly as wrangler prints it.
+      WORKER_URL:
         required: false
 
 permissions:
@@ -65,10 +62,11 @@ jobs:
       DEPLOY_ENV: ${{ inputs.environment }}
       DEPLOY_SHA: ${{ inputs.ref || github.sha }}
     steps:
-      # Production only. A "Re-run failed jobs" runs this job again without the producao.yml gate:
-      # the owner check repeats here, and production always publishes a tag's commit.
+      # Every environment except the lab, so that a new name never skips the check. A "Re-run failed
+      # jobs" runs this job again without the producao.yml gate: the owner check repeats here, and
+      # production always publishes a tag's commit.
       - name: Production requested by an owner, at a tag's commit
-        if: inputs.environment == 'producao'
+        if: inputs.environment != 'lab'
         env:
           DONOS: ${{ vars.PRUMO_DONOS }}
           ATOR: ${{ github.triggering_actor }}
@@ -89,9 +87,16 @@ jobs:
         id: pronto
         env:
           TEM_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
-          WORKER_URL: ${{ inputs.environment == 'producao' && secrets.PRODUCAO_URL || secrets.STAGING_URL }}
-          URL_NOME: ${{ inputs.environment == 'producao' && 'PRODUCAO_URL' || 'STAGING_URL' }}
+          WORKER_URL: ${{ secrets.WORKER_URL }}
         run: |
+          case "$DEPLOY_ENV" in
+            lab) worker=lab-zikaron doc=docs/lab.md ;;
+            prod) worker=zikaron doc=docs/production.md ;;
+            *)
+              echo "Unknown environment: nothing was published." >&2
+              exit 1
+              ;;
+          esac
           if [ "$TEM_TOKEN" != true ]; then
             echo "::warning::The $DEPLOY_ENV environment has no CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID yet: nothing was published."
             echo "publica=false" >>"$GITHUB_OUTPUT"
@@ -99,10 +104,8 @@ jobs:
           fi
           url=${WORKER_URL%/}
           # The address has to be exactly what wrangler will print, or the mask does not catch it.
-          worker=zikaron doc=docs/production.md
-          if [ "$DEPLOY_ENV" = staging ]; then worker=zikaron-staging doc=docs/staging.md; fi
           if ! [[ "$url" =~ ^https://${worker}\.([a-z0-9-]+)\.workers\.dev$ ]]; then
-            echo "The $URL_NOME secret of the $DEPLOY_ENV environment is missing or is not https://$worker.<subdomain>.workers.dev: nothing was published, so the address does not go out unmasked in the log ($doc)." >&2
+            echo "The WORKER_URL secret of the $DEPLOY_ENV environment is missing or is not https://$worker.<subdomain>.workers.dev: nothing was published, so the address does not go out unmasked in the log ($doc)." >&2
             exit 1
           fi
           echo "::add-mask::$url"
@@ -146,9 +149,9 @@ jobs:
             echo "wrangler deploy failed ${code:-with no code}; its output stays out of the public log." >&2
             exit 1
           fi
-      # /health sits behind an Access bypass (docs/staging.md and docs/production.md).
+      # /health sits behind an Access bypass (docs/lab.md and docs/production.md).
       - name: Check /health
         if: steps.pronto.outputs.publica == 'true'
         env:
-          WORKER_URL: ${{ inputs.environment == 'producao' && secrets.PRODUCAO_URL || secrets.STAGING_URL }}
+          WORKER_URL: ${{ secrets.WORKER_URL }}
         run: .github/scripts/check-health.sh "${WORKER_URL%/}/health" "$DEPLOY_ENV" "$DEPLOY_SHA"
