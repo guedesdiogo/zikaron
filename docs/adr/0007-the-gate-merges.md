@@ -27,6 +27,7 @@ A PR with green CI and an approved Review waited for an open session, because on
 | has the `merge:manual` label, on it or on its issue | never |
 | is a draft, or comes from a fork or from Dependabot | never |
 | touches another protected path | only with the `ordem-do-owner` label, added after the last push |
+| had the `critico`, `seguranca` or `merge:manual` label taken off | only with the `ordem-do-owner` label, added after that |
 
 - The protected paths are the prumo's list and the ones in `.prumo/qualidade/portao.json`.
 - A PR that changes only files directly in `.prumo/qualidade/`, and only makes the rules stricter, counts as a normal PR.
