@@ -10,7 +10,7 @@ Two things that are easy to mistake:
 
 ## What has to exist
 
-No value below goes into the repo or through a chat. The repo is public, and the log of every Actions step shows the variables unmasked: so everything that identifies the account, Access, the clients or the Worker's address is a **secret** of the `lab` environment, even when it is not a password. Only the vault's name, which is already in the docs, is a variable.
+No value below goes into the repo or through a chat. The log of every Actions step shows the variables unmasked to anyone who can read the repo: so everything that identifies the account, Access, the clients or the Worker's address is a **secret** of the `lab` environment, even when it is not a password. Only the vault's name, which is already in the docs, is a variable.
 
 | Where | Name | What it is |
 |---|---|---|

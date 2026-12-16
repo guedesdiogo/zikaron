@@ -1,0 +1,7 @@
+# gitleaks: the default rules, without the test files, which hold only synthetic secrets (CLAUDE.md, "Limits").
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "test files hold only synthetic secrets"
+paths = ['''(^|/)(test|tests|__tests__|e2e)/''', '''\.(test|spec)\.[cm]?[jt]sx?$''']
