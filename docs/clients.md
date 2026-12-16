@@ -110,6 +110,7 @@ When a hook brings no memory, the session or the prompt goes on, and one line sa
 | `internal` | The hook's input could not be read, or the event is unknown |
 
 - **An empty prompt and a `/` command** send nothing and bring nothing.
+- **The server's line:** when something waits for the owner (the sync stopped, notes waiting for the "yes" that the client sees, its notes held by a conflict), the core opens with one line of the server's fixed text, inside the fence. The hook passes it as it is, and the model tells the owner. `memory_status` has the details ([api.md](api.md#v1status)).
 - **An empty core or recall** prints nothing. Today some failures of the server also answer an empty block, and the client cannot tell them apart ([#119](https://github.com/guedesdiogo/zikaron/issues/119)).
 - **Removing the two hooks** from the settings is the only way to turn them off: no budget does.
 
@@ -132,7 +133,7 @@ Hermes v0.22.5 has a single external provider active at a time. Its methods (`we
 
 | Provider method | Call | What to do |
 |---|---|---|
-| `system_prompt_block()` | `POST /v1/core` | The core: 1,000 tokens by default, and up to 4,000 with `budgetTokens`. The client inserts the block unmodified; it is already fenced. |
+| `system_prompt_block()` | `POST /v1/core` | The core: 1,000 tokens by default, and up to 4,000 with `budgetTokens`. The client inserts the block unmodified; it is already fenced. When something waits for the owner, the block opens with the server's line (`zikaron: …`), for the agent to tell the owner. |
 | `prefetch(query)` and `queue_prefetch` | `POST /v1/recall` | The turn's recall, with `question` and `budgetTokens`. The block goes after the user's last message, never in the system prompt. |
 | `sync_turn(...)` | nothing in v1 | Keep the id of the user's last message: it is the evidence for "the owner said". Automatic turn capture is out of v1. |
 | `on_memory_write(...)` | `POST /v1/write` | Hermes's own memory tool is the model deciding: write with `source: agent`. |

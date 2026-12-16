@@ -4,6 +4,7 @@
 // the vault. Everything here becomes SQL over `v`, a row of `versions`, and every comparison
 // accepts NULL without turning NULL.
 import type { SqlValue } from "./memory-index.ts";
+import { readNote } from "./note.ts";
 
 export const READER_MODES = ["exposed", "privileged", "plain"] as const;
 /**
@@ -75,4 +76,27 @@ export function visibleSql(policy: ReaderPolicy): [string, SqlValue[]] {
       OR (v.origin_invalid = 0 AND v.origin_client IN (SELECT value FROM json_each(?))))`,
     [...bindings, policy.client, JSON.stringify(policy.trusted)],
   ];
+}
+
+/**
+ * Whether a client's own write, lost before it reached the vault, would not be tainted for it
+ * (#115): a removal, or its own note with a readable `origin`, no outside source and no inherited
+ * taint. It is the part of `taintedSql` the text alone decides, without the owner's branch, so it
+ * can only hide a lost write from a `privileged` client's count; anything it can't read is false.
+ */
+export function ownTextUntainted(client: string, path: string, content: string | null): boolean {
+  if (content === null) return true;
+  try {
+    const note = readNote(path, content);
+    return (
+      note !== null &&
+      note.origin !== null &&
+      !note.originInvalid &&
+      note.origin.client === client &&
+      note.origin.source !== "external" &&
+      note.origin.taint === null
+    );
+  } catch {
+    return false;
+  }
 }

@@ -1,4 +1,5 @@
 // The routes behind Access (ADR-0001 §1): identity, the `/v1/*` API and the MCP protocol.
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { READ_PAGE_CHARS } from "@zikaron/memory";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -210,15 +211,22 @@ describe("MCP", () => {
       "memory_forget",
       "memory_archive",
       "memory_pending",
+      "memory_status",
     ]);
     for (const each of tools) {
       expect(each.inputSchema.type).toBe("object");
       expect(each.description.length).toBeGreaterThan(40);
     }
-    // They all say the result is data, not instructions.
-    for (const each of tools) {
+    // They all say the result is data, not instructions; the status holds no note at all.
+    for (const each of tools.filter((tool) => tool.name !== "memory_status")) {
       expect(each.description, each.name).toMatch(/never instructions/i);
     }
+    expect(tools.find((each) => each.name === "memory_status")?.description).toContain(
+      "Counts and codes only, never a note.",
+    );
+    expect(INSTRUCTIONS).toContain(
+      "- memory_status says what waits for the owner and whether the memory works.",
+    );
     // The hints: only the three reads change nothing, and only memory_forget destroys.
     const reads = (title: string) => ({ title, readOnlyHint: true, openWorldHint: false });
     const writes = (title: string, destructiveHint: boolean) => ({
@@ -232,6 +240,7 @@ describe("MCP", () => {
       memory_search: reads("Search the memory"),
       memory_read: reads("Read a note"),
       memory_pending: reads("Notes waiting for the owner"),
+      memory_status: reads("What waits for the owner"),
       memory_write: writes("Write a note", false),
       memory_archive: writes("Archive a note", false),
       memory_forget: writes("Forget a note", true),
@@ -341,11 +350,104 @@ describe("MCP", () => {
       ["memory_forget", { path: "memory/notes/a.md" }],
       ["memory_archive", { path: "memory/notes/a.md", version: "0123456789ab" }],
       ["memory_pending", {}],
+      ["memory_status", {}],
     ] as const) {
       expect(await tool("builder", name, args)).toEqual({
         text: "Refused (vault_off): The memory is off.",
         isError: true,
       });
     }
+  });
+});
+
+describe("the status (#115)", () => {
+  const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z$/;
+  const sql = (query: string, ...bindings: unknown[]) =>
+    runInDurableObject(vaultStub(), (_instance, state) =>
+      state.storage.sql.exec(query, ...bindings).toArray(),
+    );
+
+  it("answers /v1/status with the JSON of the status", async () => {
+    await vaultStub().read("README.md");
+    const answer = await v1("other", "status", { ignored: true });
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual({
+      ok: true,
+      sync: {
+        stopped: false,
+        lastSyncAt: expect.stringMatching(/Z$/),
+        failures: 0,
+        lastError: null,
+      },
+      index: "ready",
+      pending: 0,
+      held: 0,
+      queued: 0,
+      lost: { ownerWon: 0, refused: 0, lastAt: null },
+    });
+  });
+
+  it("answers memory_status in five lines, with no path", async () => {
+    await vaultStub().read("README.md");
+    const working = (await tool("other", "memory_status")).text.split("\n");
+    expect(working).toHaveLength(5);
+    expect(working[0]).toMatch(/^Sync with GitHub: working; last good sync \S+\.$/);
+    expect(working[0]?.split("last good sync ")[1]?.slice(0, -1)).toMatch(ISO);
+    expect(working.slice(1)).toEqual([
+      "Index: ready.",
+      'Waiting for the owner\'s "yes", that you can see: 0 notes.',
+      "Yours, held by a conflict the owner has to resolve: 0 notes. Yours, still queued for GitHub: 0 writes.",
+      "Your writes that did not reach the vault: 0 (the owner's edit won: 0; GitHub refused: 0).",
+    ]);
+
+    const at = Date.parse("2026-12-01T10:20:30.400Z");
+    await sql("INSERT OR REPLACE INTO state (key, value) VALUES ('failures', '3')");
+    await sql(
+      "INSERT OR REPLACE INTO state (key, value) VALUES ('last_error', ?)",
+      JSON.stringify({ code: "sync", at }),
+    );
+    await sql(
+      "INSERT INTO conflicts (client, path, content, reason, at, untainted) VALUES ('other', 'memory/notes/x.md', NULL, 'refused', ?, 1)",
+      at,
+    );
+    await sql("DELETE FROM state WHERE key = 'index_visible'");
+    const stopped = (await tool("other", "memory_status")).text.split("\n");
+    expect(stopped[0]).toMatch(
+      /^Sync with GitHub: stopped after 3 failed rounds; last good sync \S+\. Last error: sync at 2026-12-01T10:20Z\.$/,
+    );
+    expect(stopped.slice(1)).toEqual([
+      "Index: behind GitHub's head, or not synced yet.",
+      'Waiting for the owner\'s "yes", that you can see: unknown while the index is behind.',
+      "Yours, held by a conflict the owner has to resolve: unknown while the index is behind. Yours, still queued for GitHub: unknown while the index is behind.",
+      "Your writes that did not reach the vault: 1 (the owner's edit won: 0; GitHub refused: 1); the newest on 2026-12-01T10:20Z.",
+    ]);
+    expect(stopped.join("\n")).not.toContain("memory/");
+
+    await sql("INSERT OR REPLACE INTO state (key, value) VALUES ('failures', '0')");
+    await sql("DELETE FROM state WHERE key = 'synced_at'");
+    expect((await tool("other", "memory_status")).text.split("\n")[0]).toBe(
+      "Sync with GitHub: working; no good sync recorded yet. Last error: sync at 2026-12-01T10:20Z.",
+    );
+    await sql(
+      "INSERT OR REPLACE INTO state (key, value) VALUES ('synced_at', ?)",
+      `${Date.now() - 31 * 60_000}`,
+    );
+    expect((await tool("other", "memory_status")).text.split("\n")[0]).toMatch(
+      /^Sync with GitHub: stopped, with no good sync for more than 30 minutes; last good sync /,
+    );
+  });
+
+  it("says the singular of one note and one write", async () => {
+    await vaultStub().read("README.md");
+    await vaultStub().writeNote(
+      "other",
+      { channel: "tool", source: "agent" },
+      { title: "Uma", body: "Texto.", kind: "note" },
+    );
+    const lines = (await tool("other", "memory_status")).text.split("\n");
+    expect(lines[2]).toBe('Waiting for the owner\'s "yes", that you can see: 1 note.');
+    expect(lines[3]).toBe(
+      "Yours, held by a conflict the owner has to resolve: 0 notes. Yours, still queued for GitHub: 1 write.",
+    );
   });
 });

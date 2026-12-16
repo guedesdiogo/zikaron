@@ -202,4 +202,45 @@ describe("Vault forget", () => {
       reason: "vault_off",
     });
   });
+
+  it("takes an erased path's lost write and hold out of the status, and keeps a file still held (#115)", async () => {
+    const backend = new FakeVaultBackend({ "README.md": "# Vault" });
+    replaceBackendForTesting(backend);
+    const stub = vault("forget-status");
+    await stub.read("README.md");
+    const claim = { channel: "tool", source: "agent" } as const;
+    const paths: string[] = [];
+    for (const title of ["Perdida", "Removida", "Retida"]) {
+      const result = await stub.writeNote("other", claim, { title, body: "Linha.", kind: "note" });
+      if (!result.ok) throw new Error(result.reason);
+      paths.push(result.path);
+    }
+    await runDurableObjectAlarm(stub);
+    const [lost = "", removed = "", kept = ""] = paths;
+    const marked = (path: string) =>
+      `${backend.files()[path]}\n<<<<<<< HEAD\nUma.\n=======\nOutra.\n>>>>>>> x\n`;
+    backend.push({ [removed]: marked(removed), [kept]: marked(kept) });
+    await runDurableObjectAlarm(stub);
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec(
+        "INSERT INTO conflicts (client, path, content, reason, at, untainted) VALUES ('other', ?, NULL, 'owner_won', ?, 1)",
+        lost,
+        Date.now(),
+      );
+    });
+    const counts = async () => {
+      const status = await stub.status("other");
+      if (!status.ok) throw new Error(status.reason);
+      return { won: status.lost.ownerWon, held: status.held };
+    };
+    expect(await counts()).toEqual({ won: 1, held: 2 });
+
+    const files = backend.files();
+    delete files[removed];
+    backend.forcePush(files);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const forgotten = await stub.forget([lost, removed, kept]);
+    expect(forgotten.ok && forgotten.stillInVault).toEqual([lost, kept].sort());
+    expect(await counts()).toEqual({ won: 0, held: 1 });
+  });
 });

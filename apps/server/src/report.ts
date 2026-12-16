@@ -10,12 +10,25 @@ const GROUP_NOTES = 10;
 
 /** What the daily routine finds. The clients follow the client name pattern. */
 export interface ReportFindings {
+  /** The sync's stops that ended in the last week: 2 rounds or more, or no good sync for 30 minutes. */
+  episodes: { startedAt: number; endedAt: number; rounds: number }[];
+  /** The writes that did not reach the vault. `title` is null when no note is at the path now. */
+  lost: {
+    id: number;
+    path: string;
+    title: string | null;
+    client: string;
+    reason: "owner_won" | "refused";
+    at: number;
+  }[];
+  /** The files held by a conflict. `title` is null when no note is at the path now. */
+  held: { path: string; title: string | null; at: number }[];
   /** The owner's notes that a client's write replaced or removed in the last week. */
   changed: (NoteRef & { at: number; removed: boolean; clients: readonly string[] })[];
   /** What a client wrote in the last week as said by the owner, through the provider. */
   ownerClaims: (NoteRef & { client: string; at: number })[];
-  /** The notes that wait for the owner's "yes", with the origin's client. */
-  pending: (NoteRef & { client: string })[];
+  /** The notes that wait for the owner's "yes", with the origin's client and when it was written. */
+  pending: (NoteRef & { client: string; writtenAt: number })[];
   /** The tasks and delegations the routine archived in the last week. */
   archived: (NoteRef & { at: number })[];
   /** The owner's tasks and delegations that the routine would archive, and doesn't change. */
@@ -26,7 +39,8 @@ export interface ReportFindings {
 }
 
 const day = (at: number) => new Date(at).toISOString().slice(0, 10);
-const byPath = (a: NoteRef, b: NoteRef) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+const byPath = (a: { path: string }, b: { path: string }) =>
+  a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 
 function capped(lines: string[]): string[] {
   return lines.length <= REPORT_ENTRIES
@@ -40,10 +54,15 @@ function links(notes: readonly NoteRef[]): string {
   return notes.length > GROUP_NOTES ? `${shown} and ${notes.length - GROUP_NOTES} more` : shown;
 }
 
+/** A link to the note at the path now, or the path as code when no note is there. */
+const linked = (entry: { path: string; title: string | null }) =>
+  entry.title === null ? pathCode(entry.path) : noteLink({ path: entry.path, title: entry.title });
+
 /** One list per client, each with its own subheading, the clients and the notes in order. */
 function byClient<T extends NoteRef & { client: string }>(
   notes: readonly T[],
   line: (note: T) => string,
+  order: (a: T, b: T) => number = byPath,
 ): string[] {
   return [...new Set(notes.map((note) => note.client))].sort().flatMap((client) => [
     "",
@@ -52,10 +71,134 @@ function byClient<T extends NoteRef & { client: string }>(
     ...capped(
       notes
         .filter((note) => note.client === client)
-        .sort(byPath)
+        .sort(order)
         .map(line),
     ),
   ]);
+}
+
+/** A section: its heading, its intro and its lines, or nothing when the list is empty. */
+function section(heading: string, intro: string, lines: string[]): string | null {
+  return lines.length === 0 ? null : [`## ${heading}`, "", intro, "", ...capped(lines)].join("\n");
+}
+
+function episodesSection(episodes: ReportFindings["episodes"]): string | null {
+  return section(
+    "The sync stopped",
+    "Times the sync with GitHub stopped and came back in the last week: two or more rounds in a row failed, or no good sync for more than 30 minutes. The status shows a stop while it lasts.",
+    [...episodes]
+      .sort((a, b) => a.startedAt - b.startedAt || a.endedAt - b.endedAt)
+      .map(
+        (stop) =>
+          `- from ${day(stop.startedAt)} to ${day(stop.endedAt)}: ${
+            stop.rounds === 0
+              ? "no good sync, with no failed round"
+              : `${stop.rounds} failed round${stop.rounds === 1 ? "" : "s"}`
+          }`,
+      ),
+  );
+}
+
+function lostSection(lost: ReportFindings["lost"]): string | null {
+  return section(
+    "Writes that did not reach the vault",
+    "Writes a client made that never reached the vault: the owner's edit to the same note won, or GitHub refused the write. Their text stays in Zikaron; the link is the note at that path now.",
+    [...lost]
+      .sort((a, b) => b.at - a.at || byPath(a, b) || a.id - b.id)
+      .map(
+        (write) =>
+          `- ${linked(write)}: ${write.client}, ${
+            write.reason === "owner_won" ? "the owner's edit won" : "GitHub refused it"
+          }, on ${day(write.at)}`,
+      ),
+  );
+}
+
+function heldSection(held: ReportFindings["held"]): string | null {
+  return section(
+    "Held by a conflict",
+    "Files the owner pushed with conflict markers. The memory shows the version from before them, and writes to them wait, until the owner pushes the file without markers.",
+    [...held]
+      .sort((a, b) => a.at - b.at || byPath(a, b))
+      .map((file) => `- ${linked(file)}: pushed with markers on ${day(file.at)}`),
+  );
+}
+
+function changedSection(changed: ReportFindings["changed"]): string | null {
+  return section(
+    "The owner's notes a client changed",
+    "Notes that counted as the owner's and that a client's write replaced or removed in the last week. Newest first, with the last day and who changed them. Git keeps every previous version.",
+    [...changed]
+      .sort((a, b) => b.at - a.at || byPath(a, b))
+      .map((note) => {
+        const who = [...note.clients].sort().join(", ");
+        return note.removed
+          ? `- ${pathCode(note.path)}: removed by ${who} on ${day(note.at)}`
+          : `- ${noteLink(note)}: changed by ${who} on ${day(note.at)}`;
+      }),
+  );
+}
+
+function ownerClaimsSection(claims: ReportFindings["ownerClaims"]): string | null {
+  if (claims.length === 0) return null;
+  return [
+    "## Said by the owner, through the provider",
+    "",
+    "What each client wrote in the last week as said by the owner, through the provider, with the day. The evidence stays in the note. Turning off a client's `ownerClaims` takes effect at once.",
+    ...byClient(claims, (note) => `- ${noteLink(note)}: ${day(note.at)}`),
+  ].join("\n");
+}
+
+function pendingSection(pending: ReportFindings["pending"]): string | null {
+  if (pending.length === 0) return null;
+  return [
+    '## Waiting for the "yes"',
+    "",
+    'Notes waiting for the owner\'s "yes", by the client that wrote them, oldest first. The "yes" is removing the `review: pending` from the note.',
+    ...byClient(
+      pending,
+      (note) => `- ${noteLink(note)}: written on ${day(note.writtenAt)}`,
+      (a, b) => a.writtenAt - b.writtenAt || byPath(a, b),
+    ),
+  ].join("\n");
+}
+
+function archivedSection(archived: ReportFindings["archived"]): string | null {
+  return section(
+    "Archived tasks",
+    "Tasks and delegations the routine archived in the last week: done, or with a date more than 90 days past. Nothing was deleted; to unarchive, remove the `archived`.",
+    [...archived].sort(byPath).map((note) => `- ${noteLink(note)}: archived on ${day(note.at)}`),
+  );
+}
+
+function ownersTasksSection(tasks: ReportFindings["ownersTasks"]): string | null {
+  return section(
+    "The owner's tasks to archive",
+    "The owner's tasks and delegations that are done, or with a date more than 90 days past. The routine does not change an owner's note: archiving is setting `archived: true`.",
+    [...tasks].sort(byPath).map((note) => `- ${noteLink(note)}`),
+  );
+}
+
+function coldSection(cold: ReportFindings["cold"]): string | null {
+  return section(
+    "Cold notes",
+    "Episodic notes, such as sessions, events and tasks, that time has cooled. They stay where they are.",
+    cold.map((note) => `- ${noteLink(note)}: written on ${day(note.writtenAt)}`),
+  );
+}
+
+function duplicatesSection(duplicates: ReportFindings["duplicates"]): string | null {
+  if (duplicates.length === 0) return null;
+  return [
+    "## Duplicates",
+    "",
+    ...capped(
+      duplicates.map(
+        (group) =>
+          `- ${group.kind === "content" ? "Same content" : "Same title"}: ${links(group.notes)}`,
+      ),
+    ),
+  ].join("\n");
 }
 
 /**
@@ -63,100 +206,18 @@ function byClient<T extends NoteRef & { client: string }>(
  * page, with no time of day, so a day with nothing new makes no commit.
  */
 export function memoryReport(findings: ReportFindings): string | null {
-  const sections: string[] = [];
-  if (findings.changed.length > 0) {
-    sections.push(
-      [
-        "## The owner's notes a client changed",
-        "",
-        "Notes that counted as the owner's and that a client's write replaced or removed in the last week. Newest first, with the last day and who changed them. Git keeps every previous version.",
-        "",
-        ...capped(
-          [...findings.changed]
-            .sort((a, b) => b.at - a.at || byPath(a, b))
-            .map((note) => {
-              const who = [...note.clients].sort().join(", ");
-              return note.removed
-                ? `- ${pathCode(note.path)}: removed by ${who} on ${day(note.at)}`
-                : `- ${noteLink(note)}: changed by ${who} on ${day(note.at)}`;
-            }),
-        ),
-      ].join("\n"),
-    );
-  }
-  if (findings.ownerClaims.length > 0) {
-    sections.push(
-      [
-        "## Said by the owner, through the provider",
-        "",
-        "What each client wrote in the last week as said by the owner, through the provider, with the day. The evidence stays in the note. Turning off a client's `ownerClaims` takes effect at once.",
-        ...byClient(findings.ownerClaims, (note) => `- ${noteLink(note)}: ${day(note.at)}`),
-      ].join("\n"),
-    );
-  }
-  if (findings.pending.length > 0) {
-    sections.push(
-      [
-        '## Waiting for the "yes"',
-        "",
-        'Notes waiting for the owner\'s "yes", by the client that wrote them. The "yes" is removing the `review: pending` from the note.',
-        ...byClient(findings.pending, (note) => `- ${noteLink(note)}`),
-      ].join("\n"),
-    );
-  }
-  if (findings.archived.length > 0) {
-    sections.push(
-      [
-        "## Archived tasks",
-        "",
-        "Tasks and delegations the routine archived in the last week: done, or with a date more than 90 days past. Nothing was deleted; to unarchive, remove the `archived`.",
-        "",
-        ...capped(
-          [...findings.archived]
-            .sort(byPath)
-            .map((note) => `- ${noteLink(note)}: archived on ${day(note.at)}`),
-        ),
-      ].join("\n"),
-    );
-  }
-  if (findings.ownersTasks.length > 0) {
-    sections.push(
-      [
-        "## The owner's tasks to archive",
-        "",
-        "The owner's tasks and delegations that are done, or with a date more than 90 days past. The routine does not change an owner's note: archiving is setting `archived: true`.",
-        "",
-        ...capped([...findings.ownersTasks].sort(byPath).map((note) => `- ${noteLink(note)}`)),
-      ].join("\n"),
-    );
-  }
-  if (findings.cold.length > 0) {
-    sections.push(
-      [
-        "## Cold notes",
-        "",
-        "Episodic notes, such as sessions, events and tasks, that time has cooled. They stay where they are.",
-        "",
-        ...capped(
-          findings.cold.map((note) => `- ${noteLink(note)}: written on ${day(note.writtenAt)}`),
-        ),
-      ].join("\n"),
-    );
-  }
-  if (findings.duplicates.length > 0) {
-    sections.push(
-      [
-        "## Duplicates",
-        "",
-        ...capped(
-          findings.duplicates.map(
-            (group) =>
-              `- ${group.kind === "content" ? "Same content" : "Same title"}: ${links(group.notes)}`,
-          ),
-        ),
-      ].join("\n"),
-    );
-  }
+  const sections = [
+    episodesSection(findings.episodes),
+    lostSection(findings.lost),
+    heldSection(findings.held),
+    changedSection(findings.changed),
+    ownerClaimsSection(findings.ownerClaims),
+    pendingSection(findings.pending),
+    archivedSection(findings.archived),
+    ownersTasksSection(findings.ownersTasks),
+    coldSection(findings.cold),
+    duplicatesSection(findings.duplicates),
+  ].filter((each): each is string => each !== null);
   if (sections.length === 0) return null;
-  return `# Memory report\n\nZikaron writes this page every day from the memory index, with links only. Nothing listed was deleted, and the page goes away when every list is empty.\n\n${sections.join("\n\n")}\n`;
+  return `# Memory report\n\nZikaron writes this page every day from the memory index and the vault's records, with links only. Nothing listed was deleted, and the page goes away when every list is empty.\n\n${sections.join("\n\n")}\n`;
 }

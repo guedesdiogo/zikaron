@@ -11,6 +11,7 @@ import {
   type NoteClaim,
   PENDING_LIMIT,
   SEARCH_K,
+  type VaultStatus,
 } from "./notes.ts";
 import type { Vault } from "./vault.ts";
 
@@ -39,6 +40,7 @@ export const INSTRUCTIONS = `Zikaron is the shared memory of the owner and of th
 - Search before you answer about the owner, their people, projects, decisions or preferences, and before you write.
 - Write with memory_write, whose description says how to write a note. Nothing written here counts as the owner's word: every write waits for the owner's "yes".
 - Scheduled routines do not write.
+- memory_status says what waits for the owner and whether the memory works.
 - Each tool's description states its limits.`;
 
 /** The hints of a tool that changes nothing. */
@@ -161,7 +163,50 @@ export const TOOLS = [
     annotations: { title: "Notes waiting for the owner", ...READS },
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
+  {
+    name: "memory_status",
+    description: `Shows what waits for the owner and whether the memory works: the sync with GitHub, the index, the notes waiting for the owner's "yes" that you can see, and your own notes held by a conflict, writes still queued and writes that did not reach the vault. Counts and codes only, never a note. Zikaron sends no messages: tell the owner when something waits for them.`,
+    annotations: { title: "What waits for the owner", ...READS },
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
 ] as const;
+
+/** A time in the status's text: UTC, to the minute. */
+const minute = (iso: string) => `${iso.slice(0, 16)}Z`;
+
+/** `<n> notes`, or the singular; a count the index can't give yet says why. */
+function counted(n: number | null, noun: string, index: VaultStatus["index"]): string {
+  if (n === null) return `unknown while the index is ${index}`;
+  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+}
+
+/** The status as the model reads it: five lines of fixed text, counts and codes (#115). */
+export function statusText(status: VaultStatus): string {
+  const { sync, index, lost } = status;
+  const state = !sync.stopped
+    ? "working"
+    : sync.failures >= 2
+      ? `stopped after ${sync.failures} failed rounds`
+      : "stopped, with no good sync for more than 30 minutes";
+  const last =
+    sync.lastSyncAt === null
+      ? "no good sync recorded yet"
+      : `last good sync ${minute(sync.lastSyncAt)}`;
+  const error =
+    sync.lastError === null
+      ? ""
+      : ` Last error: ${sync.lastError.code} at ${minute(sync.lastError.at)}.`;
+  const indexLine =
+    index === "behind" ? "Index: behind GitHub's head, or not synced yet." : `Index: ${index}.`;
+  const newest = lost.lastAt === null ? "" : `; the newest on ${minute(lost.lastAt)}`;
+  return [
+    `Sync with GitHub: ${state}; ${last}.${error}`,
+    indexLine,
+    `Waiting for the owner's "yes", that you can see: ${counted(status.pending, "note", index)}.`,
+    `Yours, held by a conflict the owner has to resolve: ${counted(status.held, "note", index)}. Yours, still queued for GitHub: ${counted(status.queued, "write", index)}.`,
+    `Your writes that did not reach the vault: ${lost.ownerWon + lost.refused} (the owner's edit won: ${lost.ownerWon}; GitHub refused: ${lost.refused})${newest}.`,
+  ].join("\n");
+}
 
 /** What each refusal tells the model, with nothing from the note. */
 const REASONS: Record<string, string> = {
@@ -305,6 +350,11 @@ const CALLS: Record<string, (args: Args, vault: VaultStub, client: string) => Pr
       const result = await vault.pending(client);
       if (!result.ok) return refusal(result);
       return ok(result.text === "" ? 'No note waits for the owner\'s "yes".' : result.text);
+    },
+    async memory_status(_args, vault, client) {
+      const result = await vault.status(client);
+      if (!result.ok) return refusal(result);
+      return ok(statusText(result));
     },
   };
 
