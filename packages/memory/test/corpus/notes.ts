@@ -20,6 +20,8 @@ export interface CorpusNote {
   date?: string;
   body: string;
   entities?: string[];
+  /** The owner's other names for the note, as Obsidian's `aliases` (#103). */
+  aliases?: string[];
   /** When it stops being true, `YYYY-MM-DD`. */
   invalidAt?: string;
 }
@@ -227,6 +229,36 @@ export const NOTES: readonly CorpusNote[] = [
     body: "O Tiago disse que come de tudo e que adora picanha. O churrasco vai ser no galpão, com o Otávio na grelha.",
   },
 
+  // Portuguese: notes found by the name the owner also calls them (#103)
+  {
+    key: "celia",
+    language: "pt",
+    kind: "person",
+    title: "Célia Duarte",
+    body: "Madrinha do Tiago. Professora de piano aposentada, com casa em Tiradentes. Faz doce de leite no Natal.",
+    entities: ["Célia Duarte", "Tiradentes"],
+    aliases: ["Celinha"],
+  },
+  {
+    key: "chacara",
+    language: "pt",
+    kind: "place",
+    title: "Chácara Boa Vista",
+    body: "Chácara da família em Itabirito. O caseiro, seu Bento, abre a porteira e dá milho às galinhas nas férias.",
+    entities: ["Chácara Boa Vista", "Itabirito"],
+    aliases: ["Recanto"],
+  },
+  {
+    key: "estoque",
+    language: "pt",
+    scope: "area/trabalho",
+    kind: "decision",
+    title: "Trocar a planilha de estoque da Oficina Maré pelo ERP Ventura",
+    body: "Em março de 2026 o Tiago e o Otávio decidiram largar a planilha de estoque, porque as contagens erravam todo mês.",
+    entities: ["Oficina Maré", "ERP Ventura"],
+    aliases: ["Operação Tamarindo"],
+  },
+
   // English: people
   {
     key: "grace",
@@ -431,5 +463,33 @@ export const NOTES: readonly CorpusNote[] = [
     title: "Chat about where Lighthouse keeps its data",
     date: "2026-03-03",
     body: "The first idea was to keep the Lighthouse data in Postgres, on a server in Dublin. Priya asked what happens without signal.",
+  },
+  // English: notes found by the name the owner also calls them (#103)
+  {
+    key: "moira",
+    language: "en",
+    kind: "person",
+    title: "Moira Lennox",
+    body: "Tiago's godmother. Retired piano teacher with a cottage in Bath. Bakes a lemon cake every Christmas.",
+    entities: ["Moira Lennox", "Bath"],
+    aliases: ["Nan"],
+  },
+  {
+    key: "farm",
+    language: "en",
+    kind: "place",
+    title: "Hollow Farm",
+    body: "Family farm near Totnes. Caretaker Mr Pike opens its gate and feeds hens during holidays.",
+    entities: ["Hollow Farm", "Totnes"],
+    aliases: ["The Burrow"],
+  },
+  {
+    key: "kestrel",
+    language: "en",
+    kind: "decision",
+    title: "Move Lighthouse builds from Jenkins to GitHub Actions",
+    body: "In May 2026 Tiago moved Lighthouse's builds off an old Jenkins box, because that box failed every second week.",
+    entities: ["Lighthouse", "GitHub Actions"],
+    aliases: ["Project Kestrel"],
   },
 ];

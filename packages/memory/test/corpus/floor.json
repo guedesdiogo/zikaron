@@ -1,5 +1,5 @@
 {
-  "corpus": "294c4210b12344f5f68a14354cc71e4fe43ebff1221dbbf9800296bda27cb1a2",
-  "pt": { "questions": 40, "top5": 28 },
-  "en": { "questions": 40, "top5": 28 }
+  "corpus": "4c272c60dd73cbfb5acc373cda33d177e08ae11fd8a15b511836e3bd5ee3efa8",
+  "pt": { "questions": 43, "top5": 31 },
+  "en": { "questions": 43, "top5": 31 }
 }

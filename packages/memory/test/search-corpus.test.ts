@@ -17,14 +17,15 @@ const ASKED: Record<About, number> = {
   "two-notes": 5,
   procedure: 4,
   "other-language": 3,
+  alias: 3,
 };
 
 const WRITTEN: Partial<Record<Kind, number>> = {
-  person: 6,
-  place: 3,
+  person: 7,
+  place: 4,
   preference: 4,
   commitment: 3,
-  decision: 2,
+  decision: 3,
   procedure: 2,
   event: 1,
   session: 3,
@@ -36,15 +37,20 @@ const NOW = Date.parse("2026-12-01T12:00:00Z");
 let paths: ReadonlyMap<string, string>;
 let answered: Answered[];
 let withoutTop: Answered[];
+/** The alias questions, asked of the notes by hand without their aliases. */
+let withoutAliases: Answered[];
 
-beforeAll(async () => {
-  const vault = await corpusVault();
-  paths = vault.paths;
+/** Each question's ranking over the vault, as the search ranks for `builder`. */
+async function rankAll(
+  host: string,
+  files: Record<string, string>,
+  questions: readonly { text: string }[],
+): Promise<Map<string, string[]>> {
   const rankings = new Map<string, string[]>();
-  await runInDurableObject(env.INDEX_HOST.getByName("search-corpus"), async (_instance, state) => {
+  await runInDurableObject(env.INDEX_HOST.getByName(host), async (_instance, state) => {
     const index = new MemoryIndex(state.storage);
-    await index.applyCommit(new FakeVault().commit(vault.files));
-    for (const { text } of QUESTIONS) {
+    await index.applyCommit(new FakeVault().commit(files));
+    for (const { text } of questions) {
       const hits = retrieve(index, text, {
         limit: 10,
         notExpiredAt: NOW,
@@ -56,9 +62,23 @@ beforeAll(async () => {
       );
     }
   });
+  return rankings;
+}
+
+beforeAll(async () => {
+  const vault = await corpusVault();
+  paths = vault.paths;
+  const rankings = await rankAll("search-corpus", vault.files, QUESTIONS);
   const ranking = (question: string) => rankings.get(question) ?? [];
   answered = await score(ranking, paths);
   withoutTop = await score((question) => ranking(question).slice(TOP), paths);
+  // The 54 notes by hand alone keep this file within its time; the generated ones add no alias.
+  const bare = await corpusVault({ aliases: false, generated: false });
+  const aliasQuestions = QUESTIONS.filter(({ about }) => about === "alias");
+  const bareRankings = await rankAll("search-corpus-no-aliases", bare.files, aliasQuestions);
+  withoutAliases = (await score((question) => bareRankings.get(question) ?? [], bare.paths)).filter(
+    ({ id }) => aliasQuestions.some((question) => question.id === id),
+  );
 }, 30_000);
 
 /** A text's words, without case or accents. */
@@ -134,6 +154,26 @@ describe("the search over the corpus", () => {
 
   it.each(LANGUAGES)("falls below the floor without its first five results, in %s", (language) => {
     expect(top5(withoutTop, language)).toBeLessThan(floor[language].top5);
+  });
+
+  it("answers every alias question in the first five (#103)", () => {
+    const alias = answered.filter(({ id }) =>
+      QUESTIONS.some((question) => question.id === id && question.about === "alias"),
+    );
+    expect(alias.map(({ id }) => id)).toEqual([
+      "pt-41",
+      "pt-42",
+      "pt-43",
+      "en-41",
+      "en-42",
+      "en-43",
+    ]);
+    expect(alias.filter((one) => !inTop(one))).toEqual([]);
+  });
+
+  it("answers none of them without the aliases (#103)", () => {
+    expect(withoutAliases).toHaveLength(6);
+    expect(withoutAliases.filter(inTop)).toEqual([]);
   });
 });
 
