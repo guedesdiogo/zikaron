@@ -760,10 +760,11 @@ export class Vault extends DurableObject<VaultEnv> {
   async #rebuild(): Promise<boolean> {
     if (!this.#memory.rebuilding()) return false;
     let missing = 0;
+    let ended: boolean;
     try {
       const paths = this.#missingPaths();
       missing = paths.length;
-      await this.#rebuildStep(paths);
+      ended = this.#rebuildStep(paths);
     } catch (error) {
       const failures = Number(this.#get("rebuild_failures") ?? "0") + 1;
       this.#set("rebuild_failures", `${failures}`);
@@ -775,7 +776,12 @@ export class Vault extends DurableObject<VaultEnv> {
       await this.ctx.storage.setAlarm(
         Date.now() + Math.min(REBUILD_RETRY_MS * 2 ** (failures - 1), MAX_REBUILD_RETRY_MS),
       );
+      return true;
     }
+    // The next step at once, whatever GitHub's retry: the rebuild doesn't call GitHub. After the
+    // last, the flush and the sync that waited go, after any GitHub retry.
+    if (ended) await this.#alarmBy(Date.now() + SYNC_DELAY_MS);
+    else await this.ctx.storage.setAlarm(Date.now());
     return true;
   }
 
@@ -792,9 +798,9 @@ export class Vault extends DurableObject<VaultEnv> {
   /**
    * Applies the next batch of `missing`, or, with none left, the queue on top: that last step moves
    * the index's markers and deletes the mark. A partial step leaves the markers as they are, so no
-   * code takes a partial index for a complete one.
+   * code takes a partial index for a complete one. True when the rebuild ended.
    */
-  async #rebuildStep(missing: readonly string[]): Promise<void> {
+  #rebuildStep(missing: readonly string[]): boolean {
     const head = this.#get("head");
     if (head === null) {
       // A vault never synced has nothing to index: the first sync builds it.
@@ -802,7 +808,7 @@ export class Vault extends DurableObject<VaultEnv> {
         this.#memory.finishRebuild();
         this.#set("rebuild_failures", "0");
       });
-      return;
+      return true;
     }
     if (rebuildForTesting?.fail !== undefined && rebuildForTesting.fail > 0) {
       rebuildForTesting.fail -= 1;
@@ -825,9 +831,7 @@ export class Vault extends DurableObject<VaultEnv> {
         this.#memory.finishRebuild();
         this.#set("rebuild_failures", "0");
       });
-      // The flush and the sync that waited go now, after any GitHub retry.
-      await this.#alarmBy(Date.now() + SYNC_DELAY_MS);
-      return;
+      return true;
     }
     const limits = {
       files: rebuildForTesting?.files ?? REBUILD_STEP_FILES,
@@ -849,8 +853,7 @@ export class Vault extends DurableObject<VaultEnv> {
       );
       this.#set("rebuild_failures", "0");
     });
-    // The next step at once, whatever GitHub's retry: the rebuild doesn't call GitHub.
-    await this.ctx.storage.setAlarm(Date.now());
+    return false;
   }
 
   /**

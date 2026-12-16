@@ -246,6 +246,18 @@ describe("the rebuild in steps (#103)", () => {
     for (const [client, name, args] of tools) {
       expect((await tool(client, name, args)).text, name).toMatch(/^Refused \(rebuilding\): /);
     }
+    // A refusal the request earns on its own comes first, as docs/api.md says.
+    const note = { title: "Nova", body: "Texto.", kind: "note", source: "agent" };
+    for (const [extra, reason] of [
+      [{ aliases: ["Outro nome"] }, "aliases"],
+      [{ pinned: true }, "pinned"],
+      [{ context: "cron" }, "cron"],
+    ] as const) {
+      expect((await v1("reader", "write", { ...note, ...extra })).body, reason).toEqual({
+        ok: false,
+        reason,
+      });
+    }
     expect(await sql("SELECT id, path FROM queue ORDER BY id")).toEqual(queue);
     expect(backend.commitRequests).toHaveLength(commits);
   });
