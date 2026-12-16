@@ -613,21 +613,22 @@ describe("versions (Kelpie's #297)", () => {
       path,
       version: second.version,
     });
-    expect(
-      (await v1("builder", "write", { ...update, body: "Só pão.", version: second.version })).body,
-    ).toEqual({ ok: false, reason: "changed" });
-    // Search gives no version to a note with a queued write.
-    expect((await searched("builder", "lista compras")).notes[0]?.version).toBeNull();
+    // Another, naming the queued version, is written without waiting for the commit (#84).
+    const third = (
+      await v1("builder", "write", { ...update, body: "Só pão.", version: second.version })
+    ).body;
+    expect(third).toMatchObject({ ok: true, action: "written", path });
+    // Search gives the queued version, the one every read shows, before and after the commit.
+    expect((await searched("builder", "lista compras")).notes[0]?.version).toBe(third.version);
     await flush();
-    expect((await searched("builder", "lista compras")).notes[0]?.version).toBe(second.version);
+    expect((await searched("builder", "lista compras")).notes[0]?.version).toBe(third.version);
+    expect((await v1("builder", "write", { ...update, version: read.version })).body).toEqual({
+      ok: false,
+      reason: "changed",
+    });
     expect(
       (await v1("builder", "write", { ...update, body: "Só pão.", version: read.version })).body,
-    ).toEqual({ ok: false, reason: "changed" });
-    expect((await v1("builder", "write", { ...update, version: read.version })).body).toMatchObject(
-      {
-        action: "unchanged",
-      },
-    );
+    ).toMatchObject({ action: "unchanged" });
   });
 
   it("checks the kind, the scope, the folder and the body before the rule", async () => {
@@ -812,10 +813,10 @@ describe('archiving and "forget"', () => {
         kind: "note",
       })
     ).body.path as string;
-    // Before the commit, the note isn't in the index yet.
-    expect((await v1("builder", "forget", { path: fromBuilder })).body).toEqual({
-      ok: false,
-      reason: "not_found",
+    // Before the commit, the note is already read (#84).
+    expect((await v1("builder", "read", { path: fromBuilder })).body).toMatchObject({
+      ok: true,
+      path: fromBuilder,
     });
     await flush();
     expect((await v1("builder", "forget", { path: owners })).body).toEqual({

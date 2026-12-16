@@ -1,7 +1,7 @@
 export { ABSTRACT_PROMPT, abstractInput, abstractOf, withAbstract } from "./abstract.ts";
 export { type Core, type CoreOptions, coreBlock, coreCarries } from "./core.ts";
 export { type Entity, foldKey, MAX_ENTITIES, normalizeEntities } from "./entities.ts";
-export { gitBlobSha, noteVersion } from "./hash.ts";
+export { gitBlobSha, gitBlobShaSync, noteVersion, noteVersionSync } from "./hash.ts";
 export {
   defaultTier,
   isReservedPath,

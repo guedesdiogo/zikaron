@@ -2,6 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import {
+  gitBlobShaSync,
   type IndexDump,
   MemoryIndex,
   type MemoryInput,
@@ -576,6 +577,100 @@ describe("rebuild", () => {
     await withIndex("head-fresh", async (index) => {
       await index.rebuild([snapshot]);
       expect(strip(index.dump())).toEqual(current);
+    });
+  });
+});
+
+describe("the synchronous calls (#84)", () => {
+  const POLICY = {
+    client: "reader",
+    mode: "exposed",
+    trusted: ["reader", "other"],
+    ownerClaims: ["reader"],
+  } as const;
+  const SAID = "memory/notes/dito.md";
+  /** A note "said by the owner" through the provider, by a client without `ownerClaims`. */
+  const said = (body: string) =>
+    `---\nkind: note\norigin:\n  client: other\n  channel: provider\n  source: owner\n---\n\n# Dito\n\n${body}\n`;
+  const step = (sha: string, content: string | null, path = SAID) => ({
+    sha,
+    committedAt: Date.parse("2026-12-16T12:00:00Z"),
+    changes: [{ path, content }],
+  });
+
+  it("applyNow marks the server's blobs before their rows", async () => {
+    await withIndex("apply-now-mark", async (index, storage) => {
+      const text = said("Marcado.");
+      storage.transactionSync(() => index.applyNow(step("a#1", text), [gitBlobShaSync(text)]));
+      expect(index.trust(SAID, POLICY)).toEqual({ ownerGrade: false, tainted: false });
+    });
+    // The case the vault must never produce: the same version, unmarked, counts as the owner's.
+    await withIndex("apply-now-unmarked", async (index, storage) => {
+      storage.transactionSync(() => index.applyNow(step("a#1", said("Marcado.")), []));
+      expect(index.trust(SAID, POLICY)?.ownerGrade).toBe(true);
+    });
+  });
+
+  it("applyNow skips a step already applied", async () => {
+    await withIndex("apply-now-twice", async (index, storage) => {
+      const first = storage.transactionSync(() => index.applyNow(step("a#1", said("Um.")), []));
+      const again = storage.transactionSync(() => index.applyNow(step("a#1", said("Um.")), []));
+      expect(first).toEqual({ applied: true, written: [SAID], removed: [] });
+      expect(again).toEqual({ applied: false, written: [], removed: [] });
+    });
+  });
+
+  it("applyNow inside a transaction that throws leaves no row and no mark", async () => {
+    await withIndex("apply-now-rollback", async (index, storage) => {
+      const text = said("Desfeito.");
+      expect(() =>
+        storage.transactionSync(() => {
+          index.applyNow(step("a#1", text), [gitBlobShaSync(text)]);
+          throw new Error("later in the same transaction");
+        }),
+      ).toThrow("later in the same transaction");
+      expect(index.current(SAID)).toBeNull();
+      expect(index.lastCommit()).toBeNull();
+      expect(storage.sql.exec("SELECT blob_sha FROM authored_blobs").toArray()).toEqual([]);
+    });
+  });
+
+  it("rebuildNow keeps the marks, and a replaced version of the same path", async () => {
+    await withIndex("rebuild-now", async (index, storage) => {
+      const v1 = said("Primeira.");
+      const v2 = said("Segunda.");
+      storage.transactionSync(() => index.applyNow(step("a#1", v1), [gitBlobShaSync(v1)]));
+      storage.transactionSync(() =>
+        index.rebuildNow([step("b#1", v1), step("b#2", v2)], [gitBlobShaSync(v2)]),
+      );
+      const history = index.history(SAID);
+      expect(history.map((version) => [version.commit, version.current])).toEqual([
+        ["b#1", false],
+        ["b#2", true],
+      ]);
+      // Both blobs stay marked: the old one from before the rebuild, the new one from its call.
+      expect(index.trust(SAID, POLICY, { blobSha: gitBlobShaSync(v1) })?.ownerGrade).toBe(false);
+      expect(index.trust(SAID, POLICY)?.ownerGrade).toBe(false);
+    });
+  });
+
+  it("trust with blobSha answers for a replaced version", async () => {
+    await withIndex("trust-blob", async (index, storage) => {
+      const owners = "---\nkind: note\n---\n\n# Dito\n\nDo dono.\n";
+      const agents = said("Do agente.");
+      storage.transactionSync(() => index.applyNow(step("a#1", owners), []));
+      storage.transactionSync(() => index.applyNow(step("a#2", agents), [gitBlobShaSync(agents)]));
+      expect(index.trust(SAID, POLICY)?.ownerGrade).toBe(false);
+      expect(index.trust(SAID, POLICY, { blobSha: gitBlobShaSync(owners) })?.ownerGrade).toBe(true);
+      expect(index.trust(SAID, POLICY, { blobSha: "0".repeat(40) })).toBeNull();
+    });
+  });
+
+  it("applyCommit still works for the callers that await it", async () => {
+    await withIndex("apply-commit-async", async (index) => {
+      const result = await index.applyCommit(step("a#1", said("Antiga.")));
+      expect(result.written).toEqual([SAID]);
+      expect(index.current(SAID)?.blobSha).toBe(gitBlobShaSync(said("Antiga.")));
     });
   });
 });

@@ -75,7 +75,7 @@ The rules are those of [ADR-0001](adr/0001-identidade-e-confianca.md), with the 
 
 - **Every read goes through the reader's policy:** the core, the recall, the search, the read by path, a note's links and the pending list.
 - **A note the reader cannot see answers like a note that does not exist,** with the same status and the same body.
-- **What is read is the committed version.** A write still in the queue only shows up after the commit, seconds later.
+- **What is read is what Zikaron accepted.** A write shows up at once, under the same rules as after its commit, which follows seconds later.
 
 ### Writing
 
@@ -96,11 +96,10 @@ The rules are those of [ADR-0001](adr/0001-identidade-e-confianca.md), with the 
 
 ### Versions
 
-Every note has a version: the first 12 hexadecimal digits of its blob's SHA in git. The read and the search show it, and every write returns the new version.
+Every note has a version: the first 12 hexadecimal digits of its blob's SHA in git. It is fixed when Zikaron accepts the write, and is the same after the commit. The read and the search show it, and every write returns the new version.
 
-- **To change or archive an existing note, the version is required.** A version that is not the current one answers `changed`, and nothing is written.
-- **A note with a write still in the queue also answers `changed`** until the commit, and the search gives no version for it. When the commit lands, the read shows the new version.
-- **The same memory again answers `unchanged`,** without writing, whatever the version: a new version that only changes `updated`, or a new note equal to one the reader sees, or to the reader's own write still in the queue.
+- **To change or archive an existing note, the version is required.** `changed` means that the version given is no longer the current one, and nothing is written. A write that names the current version is accepted without waiting for the commit.
+- **The same memory again answers `unchanged`,** without writing, whatever the version: a new version that only changes `updated`, or a new note equal to one the reader sees.
 
 ## MCP (`POST /mcp`)
 
@@ -231,7 +230,7 @@ A failure of the core or the recall answers an empty block, so the conversation 
 }
 ```
 
-`version` is `null` when the note has a write still in the queue.
+`version` is `null` only for a hit that is no longer the note's current version.
 
 ### `/v1/read`
 
@@ -347,7 +346,7 @@ The rule's refusals are responses, with 200 and `ok: false`. The status changes 
 | `reason` | Meaning |
 |---|---|
 | `not_found` | The note does not exist, or the client does not see it |
-| `changed` | The note changed since the given version, or has a write waiting for the commit |
+| `changed` | The note changed since the given version |
 | `scope_not_allowed` | The scope, or the note's folder, is not the client's |
 | `cron` | A scheduled routine does not write |
 | `pinned` | No request pins a note |

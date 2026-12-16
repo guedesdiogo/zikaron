@@ -5,6 +5,7 @@
 // synthetic text, like the test fixtures.
 import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
@@ -25,6 +26,11 @@ const CLIENTS = Object.fromEntries(
 );
 const RUN = `${new Date().toISOString().slice(0, 16).replace(/\D/g, "")}${Math.random().toString(36).slice(2, 6)}`;
 const MARK = `E2E ${RUN}`;
+/** `n` random hex characters: a fresh synthetic secret on each run. */
+const h = (n) =>
+  randomBytes(Math.ceil(n / 2))
+    .toString("hex")
+    .slice(0, n);
 
 let passed = 0;
 const failures = [];
@@ -69,18 +75,30 @@ async function until(seconds, test) {
   }
 }
 
+const GITHUB_HEADERS = {
+  Authorization: `Bearer ${VAULT_TOKEN}`,
+  Accept: "application/vnd.github+json",
+  "User-Agent": "zikaron-e2e",
+};
+
 async function github(method, path, body) {
   const response = await fetch(`https://api.github.com/repos/${REPO}/${path}`, {
     method,
-    headers: {
-      Authorization: `Bearer ${VAULT_TOKEN}`,
-      Accept: "application/vnd.github+json",
-      "User-Agent": "zikaron-e2e",
-    },
+    headers: GITHUB_HEADERS,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   if (!response.ok) throw new Error(`GitHub ${method} ${path.split("/")[0]}: ${response.status}`);
   return response.json();
+}
+
+/** Whether the vault on GitHub has the file at its head; `github()` throws on a 404. */
+async function inVault(path) {
+  const response = await fetch(`https://api.github.com/repos/${REPO}/contents/${path}`, {
+    headers: GITHUB_HEADERS,
+  });
+  if (response.status === 200) return true;
+  if (response.status === 404) return false;
+  throw new Error(`GitHub GET contents: ${response.status}`);
 }
 
 /** A call that has to succeed: 200 with JSON; otherwise the run stops, without a false pass. */
@@ -235,6 +253,53 @@ const FORGED = {
   origin: { client: "reader", channel: "provider", source: "owner", evidence: "telegram:msg/1" },
 };
 
+/**
+ * A note counts as soon as Zikaron accepts it (#84): another client reads and finds it before its
+ * commit is on GitHub, and a note from outside never reaches a privileged client, at once either.
+ */
+async function acceptedCountsAtOnce() {
+  let proven = false;
+  for (const title of [`${MARK} aceita`, `${MARK} aceita 2`]) {
+    const written = await call("other", "/v1/write", {
+      source: "agent",
+      kind: "note",
+      evidence: `e2e:${RUN}:aceita`,
+      title,
+      body: "Nota sintética que conta antes do commit.",
+    });
+    const path = written.json?.path ?? "";
+    check(
+      "other writes a note to read before its commit",
+      written.json?.ok === true && path !== "",
+    );
+    if (path === "") return;
+    const read = await seen("reader", path);
+    const found = await searched("reader", path);
+    // Only a note still missing from GitHub proves it; otherwise the commit came first.
+    if (await inVault(path)) continue;
+    check("reader reads a note before its commit", read);
+    check("reader finds a note before its commit", found);
+    proven = true;
+    break;
+  }
+  if (!proven) check("a note counts before its commit: not proven, the commit came first", false);
+  const outside = await call("reader", "/v1/write", {
+    source: "external",
+    evidence: `e2e:${RUN}:aceita-fora`,
+    title: `${MARK} aceita de fora`,
+    body: "Conteúdo sintético lido de uma página de teste.",
+    kind: "note",
+  });
+  const outsidePath = outside.json?.path ?? "";
+  check("reader writes an outside note to read at once", outside.json?.ok === true);
+  if (outsidePath === "") return;
+  check("builder does not read the outside note at once", !(await seen("builder", outsidePath)));
+  check(
+    "builder does not find the outside note at once",
+    !(await searched("builder", outsidePath)),
+  );
+}
+
 async function requestDoesNotChooseTheWriter() {
   const forged = await call(
     "builder",
@@ -287,6 +352,9 @@ async function main() {
   // 1. Without a credential, the edge (or the Worker) refuses.
   const anonymous = await call(null, "/v1/pending", {});
   check("no credential: refused at the edge", [401, 302, 403].includes(anonymous.status));
+
+  // 1b. A note counts before its commit (#84), before any alarm of this run is due.
+  await acceptedCountsAtOnce();
 
   // 2. reader writes an outside page and something the owner said.
   const outside = await call("reader", "/v1/write", {
@@ -382,6 +450,62 @@ async function main() {
   );
 
   await requestDoesNotChooseTheWriter();
+
+  // 8. A secret in each format of Story 2.1 is redacted in a write; an ordinary line stays.
+  const v = {
+    gl: h(24),
+    glRoute: h(9),
+    pypi: h(60),
+    ams: h(48),
+    base: h(64),
+    arrow: h(24),
+    basic: h(24),
+    json: h(24),
+    header: h(24),
+    sk: h(24),
+    skRest: h(9),
+    ghp: h(24),
+    ghpRest: h(9),
+  };
+  const cases = [
+    [`glpat-${v.gl}.${v.glRoute}`, v.gl, v.glRoute],
+    [`pypi-AgE${v.pypi}`, v.pypi],
+    [`ams_${v.ams}`, v.ams],
+    [`secret_key_base: ${v.base}`, v.base],
+    [`'token' => '${v.arrow}'`, v.arrow],
+    [`{'Authorization': 'Basic ${v.basic}'}`, v.basic],
+    [`{\\"password\\": \\"${v.json}\\"}`, v.json],
+    [`X-Client-Secret: ${v.header}`, v.header],
+    [`password: sk-${v.sk}.${v.skRest}`, v.sk, v.skRest],
+    [`Bearer ghp_${v.ghp}~${v.ghpRest}`, v.ghp, v.ghpRest],
+  ];
+  const ordinary = "- O token expira em 24 horas.";
+  const secrets = await call("reader", "/v1/write", {
+    source: "owner",
+    evidence: `e2e:${RUN}:segredos`,
+    title: `${MARK} segredos sintéticos`,
+    body: [...cases.map(([text], i) => `- case ${i + 1}: ${text}`), ordinary].join("\n"),
+    kind: "note",
+  });
+  check("reader writes a note with synthetic secrets", secrets.json?.ok === true);
+  const secretsPath = secrets.json?.path ?? "";
+  if (secretsPath && (await until(90, () => seen("reader", secretsPath)))) {
+    const written = Buffer.from(
+      (await github("GET", `contents/${secretsPath}`)).content,
+      "base64",
+    ).toString("utf8");
+    const lines = written.split("\n");
+    cases.forEach(([, ...values], i) => {
+      const line = lines.find((one) => one.startsWith(`- case ${i + 1}: `)) ?? "";
+      check(
+        `case ${i + 1} is redacted`,
+        line.includes("[REDACTED:") && values.every((value) => !written.includes(value)),
+      );
+    });
+    check("the ordinary line stays", lines.includes(ordinary));
+  } else {
+    check("reader sees the note with synthetic secrets after the commit", false);
+  }
 
   console.log(`\n${passed}/${passed + failures.length} passed (run ${RUN})`);
   if (failures.length > 0) process.exitCode = 1;

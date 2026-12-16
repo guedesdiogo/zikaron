@@ -315,7 +315,8 @@ describe("the task archive", () => {
     await runDurableObjectAlarm(stub);
     expect(backend.files()[done]).toBe(edit);
     expect(await rows(stub, "SELECT count(*) AS n FROM conflicts")).toEqual([{ n: 0 }]);
-    expect(await rows(stub, "SELECT count(*) AS n FROM archived_tasks")).toEqual([{ n: 0 }]);
+    // The archive's row stays, so the report doesn't list it as a new owner's word (#84).
+    expect(await rows(stub, "SELECT count(*) AS n FROM archived_tasks")).toEqual([{ n: 1 }]);
     expect(await rows(stub, "SELECT count(*) AS n FROM queue")).toEqual([{ n: 0 }]);
   });
 });

@@ -2,7 +2,7 @@
 // schema follows ai-memory's at fc4da03 (versioned pages, external-content FTS5, entities, links),
 // with every row derived from commits so a rebuild reproduces it exactly.
 import { foldKey } from "./entities.ts";
-import { gitBlobSha } from "./hash.ts";
+import { gitBlobShaSync } from "./hash.ts";
 import type { Kind, Scope, Tier } from "./layout.ts";
 import type { LinkBy, LinkKind } from "./markdown.ts";
 import { type Level, readNote, type Status } from "./note.ts";
@@ -476,7 +476,7 @@ function toVersion(row: VersionRow): IndexedVersion {
  */
 export class MemoryIndex {
   readonly #storage: IndexStorage;
-  /** The tail of the work queue: hashing is asynchronous, so two calls could otherwise interleave. */
+  /** The tail of the work queue: a rebuild reads its history asynchronously, so two calls could otherwise interleave. */
   #queue: Promise<unknown> = Promise.resolve();
 
   constructor(storage: IndexStorage) {
@@ -508,137 +508,144 @@ export class MemoryIndex {
 
   /** Applies one commit, after any still running. A commit applied before is skipped. */
   applyCommit(commit: VaultCommit): Promise<ApplyResult> {
-    return this.#serialize(() => this.#apply(commit));
+    return this.#serialize(async () => this.#apply(commit));
   }
 
-  async #apply(commit: VaultCommit): Promise<ApplyResult> {
-    // Hashing is asynchronous and SQLite work is synchronous, so the hashes come first.
-    const changes = await Promise.all(
-      [...commit.changes]
-        .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-        .map(async (change) => ({
-          ...change,
-          blobSha:
-            change.content === null ? null : (change.blobSha ?? (await gitBlobSha(change.content))),
-        })),
+  /** One commit in a transaction of its own, for the callers that don't hold one. */
+  #apply(commit: VaultCommit): ApplyResult {
+    return this.#storage.transactionSync(() => this.applyNow(commit, []));
+  }
+
+  /**
+   * Applies one step inside the caller's transaction, and opens none of its own: the vault writes
+   * the index in the same transaction as the change the clients see (#84). The `authored` blobs,
+   * the server's, are marked before any row, so no version of theirs ever counts as the owner's. A
+   * step applied before is skipped.
+   */
+  applyNow(commit: VaultCommit, authored: readonly string[]): ApplyResult {
+    this.markAuthored(authored);
+    const changes = [...commit.changes]
+      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+      .map((change) => ({
+        ...change,
+        blobSha:
+          change.content === null ? null : (change.blobSha ?? gitBlobShaSync(change.content)),
+      }));
+    const result: ApplyResult = { applied: false, written: [], removed: [] };
+    if (this.#exec("SELECT 1 AS one FROM commits WHERE sha = ?", commit.sha).length > 0) {
+      return result;
+    }
+    result.applied = true;
+    const last = this.#exec<{ seq: number; recorded_at: number }>(
+      "SELECT seq, recorded_at FROM commits ORDER BY seq DESC LIMIT 1",
+    )[0];
+    const seq = (last?.seq ?? 0) + 1;
+    // Committer times can go backwards (a rebase, a skewed clock) or repeat within a
+    // millisecond; ingestion windows need them to move forward.
+    const recordedAt = Math.max(commit.committedAt, (last?.recorded_at ?? -Infinity) + 1);
+    this.#exec(
+      "INSERT INTO commits (sha, seq, committed_at, recorded_at) VALUES (?, ?, ?, ?)",
+      commit.sha,
+      seq,
+      commit.committedAt,
+      recordedAt,
     );
-    return this.#storage.transactionSync(() => {
-      const result: ApplyResult = { applied: false, written: [], removed: [] };
-      if (this.#exec("SELECT 1 AS one FROM commits WHERE sha = ?", commit.sha).length > 0) {
-        return result;
-      }
-      result.applied = true;
-      const last = this.#exec<{ seq: number; recorded_at: number }>(
-        "SELECT seq, recorded_at FROM commits ORDER BY seq DESC LIMIT 1",
+    for (const change of changes) {
+      const current = this.#exec<{ rowid: number; blob_sha: string; commit_sha: string }>(
+        "SELECT rowid, blob_sha, commit_sha FROM versions WHERE path = ? AND is_current = 1",
+        change.path,
       )[0];
-      const seq = (last?.seq ?? 0) + 1;
-      // Committer times can go backwards (a rebase, a skewed clock) or repeat within a
-      // millisecond; ingestion windows need them to move forward.
-      const recordedAt = Math.max(commit.committedAt, (last?.recorded_at ?? -Infinity) + 1);
-      this.#exec(
-        "INSERT INTO commits (sha, seq, committed_at, recorded_at) VALUES (?, ?, ?, ?)",
+      if (current !== undefined && current.blob_sha === change.blobSha) continue;
+      const note = change.content === null ? null : readNote(change.path, change.content);
+      // Outside the index: persona, rules, skills, root files, anything but Markdown.
+      if (change.content !== null && note === null) continue;
+      if (current !== undefined) {
+        this.#exec(
+          `UPDATE versions SET is_current = 0, replaced_at = ?, replaced_by_commit = ?
+           WHERE rowid = ?`,
+          recordedAt,
+          commit.sha,
+          current.rowid,
+        );
+        if (note === null) result.removed.push(change.path);
+      }
+      if (note === null || change.blobSha === null) continue;
+      // A path removed and written again continues its chain, as ai-memory resurrects a
+      // tombstone instead of orphaning it.
+      const previous =
+        current?.commit_sha ??
+        this.#exec<{ commit_sha: string }>(
+          "SELECT commit_sha FROM versions WHERE path = ? ORDER BY commit_seq DESC LIMIT 1",
+          change.path,
+        )[0]?.commit_sha ??
+        null;
+      const { linkPath, linkName } = linkKeys(change.path);
+      const rowid = this.#exec<{ rowid: number }>(
+        `INSERT INTO versions (path, commit_sha, commit_seq, blob_sha, supersedes_commit, is_current,
+           recorded_at, memory_id, scope, kind, tier, level, confidence, evergreen, pinned,
+           valid_from, invalid_at, title, abstract, body, path_search, link_path, link_name,
+           title_key, frontmatter, warnings, archived, status, link, origin_client, origin_channel,
+           origin_source, origin_evidence, origin_review, origin_taint, origin_invalid)
+         VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+           ?, ?, ?, ?, ?, ?, ?, ?)
+         RETURNING rowid`,
+        change.path,
         commit.sha,
         seq,
-        commit.committedAt,
+        change.blobSha,
+        previous,
         recordedAt,
-      );
-      for (const change of changes) {
-        const current = this.#exec<{ rowid: number; blob_sha: string; commit_sha: string }>(
-          "SELECT rowid, blob_sha, commit_sha FROM versions WHERE path = ? AND is_current = 1",
-          change.path,
-        )[0];
-        if (current !== undefined && current.blob_sha === change.blobSha) continue;
-        const note = change.content === null ? null : readNote(change.path, change.content);
-        // Outside the index: persona, rules, skills, root files, anything but Markdown.
-        if (change.content !== null && note === null) continue;
-        if (current !== undefined) {
-          this.#exec(
-            `UPDATE versions SET is_current = 0, replaced_at = ?, replaced_by_commit = ?
-             WHERE rowid = ?`,
-            recordedAt,
-            commit.sha,
-            current.rowid,
-          );
-          if (note === null) result.removed.push(change.path);
-        }
-        if (note === null || change.blobSha === null) continue;
-        // A path removed and written again continues its chain, as ai-memory resurrects a
-        // tombstone instead of orphaning it.
-        const previous =
-          current?.commit_sha ??
-          this.#exec<{ commit_sha: string }>(
-            "SELECT commit_sha FROM versions WHERE path = ? ORDER BY commit_seq DESC LIMIT 1",
-            change.path,
-          )[0]?.commit_sha ??
-          null;
-        const { linkPath, linkName } = linkKeys(change.path);
-        const rowid = this.#exec<{ rowid: number }>(
-          `INSERT INTO versions (path, commit_sha, commit_seq, blob_sha, supersedes_commit, is_current,
-             recorded_at, memory_id, scope, kind, tier, level, confidence, evergreen, pinned,
-             valid_from, invalid_at, title, abstract, body, path_search, link_path, link_name,
-             title_key, frontmatter, warnings, archived, status, link, origin_client, origin_channel,
-             origin_source, origin_evidence, origin_review, origin_taint, origin_invalid)
-           VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-             ?, ?, ?, ?, ?, ?, ?, ?)
-           RETURNING rowid`,
-          change.path,
-          commit.sha,
-          seq,
-          change.blobSha,
-          previous,
-          recordedAt,
-          note.id,
-          note.scope,
-          note.kind,
-          note.tier,
-          note.level,
-          note.confidence,
-          note.evergreen ? 1 : 0,
-          note.pinned ? 1 : 0,
-          note.validFrom === null ? null : instantOf(note.validFrom),
-          note.invalidAt === null ? null : instantOf(note.invalidAt),
-          note.title,
-          note.abstract,
-          note.body,
-          pathSearch(change.path),
-          linkPath,
-          linkName,
-          titleKey(note.title),
-          JSON.stringify(note.frontmatter),
-          JSON.stringify(note.warnings),
-          note.archived ? 1 : 0,
-          note.status,
-          note.link,
-          note.origin?.client ?? null,
-          note.origin?.channel ?? null,
-          note.origin?.source ?? null,
-          note.origin?.evidence ?? null,
-          note.origin?.review ?? null,
-          note.origin?.taint ?? null,
-          note.originInvalid ? 1 : 0,
-        )[0]?.rowid;
-        if (rowid === undefined) throw new Error("the version insert returned no row id");
-        for (const entity of note.entities) {
-          this.#exec(
-            "INSERT INTO entities (version, key, name) VALUES (?, ?, ?)",
-            rowid,
-            entity.key,
-            entity.name,
-          );
-        }
-        for (const link of note.links) {
-          this.#exec(
-            "INSERT OR IGNORE INTO links (version, kind, by, target) VALUES (?, ?, ?, ?)",
-            rowid,
-            link.kind,
-            link.by,
-            link.target,
-          );
-        }
-        result.written.push(change.path);
+        note.id,
+        note.scope,
+        note.kind,
+        note.tier,
+        note.level,
+        note.confidence,
+        note.evergreen ? 1 : 0,
+        note.pinned ? 1 : 0,
+        note.validFrom === null ? null : instantOf(note.validFrom),
+        note.invalidAt === null ? null : instantOf(note.invalidAt),
+        note.title,
+        note.abstract,
+        note.body,
+        pathSearch(change.path),
+        linkPath,
+        linkName,
+        titleKey(note.title),
+        JSON.stringify(note.frontmatter),
+        JSON.stringify(note.warnings),
+        note.archived ? 1 : 0,
+        note.status,
+        note.link,
+        note.origin?.client ?? null,
+        note.origin?.channel ?? null,
+        note.origin?.source ?? null,
+        note.origin?.evidence ?? null,
+        note.origin?.review ?? null,
+        note.origin?.taint ?? null,
+        note.originInvalid ? 1 : 0,
+      )[0]?.rowid;
+      if (rowid === undefined) throw new Error("the version insert returned no row id");
+      for (const entity of note.entities) {
+        this.#exec(
+          "INSERT INTO entities (version, key, name) VALUES (?, ?, ?)",
+          rowid,
+          entity.key,
+          entity.name,
+        );
       }
-      return result;
-    });
+      for (const link of note.links) {
+        this.#exec(
+          "INSERT OR IGNORE INTO links (version, kind, by, target) VALUES (?, ?, ?, ?)",
+          rowid,
+          link.kind,
+          link.by,
+          link.target,
+        );
+      }
+      result.written.push(change.path);
+    }
+    return result;
   }
 
   /**
@@ -647,14 +654,31 @@ export class MemoryIndex {
    */
   rebuild(history: Iterable<VaultCommit> | AsyncIterable<VaultCommit>): Promise<void> {
     return this.#serialize(async () => {
-      this.#storage.transactionSync(() => {
-        for (const object of DERIVED_OBJECTS) this.#exec(`DROP ${object}`);
-        this.#exec(DERIVED_SCHEMA);
-      });
-      for await (const commit of history) await this.#apply(commit);
-      // A vector of content no version holds, such as text erased from git's history, goes too.
-      this.#exec("DELETE FROM embeddings WHERE blob_sha NOT IN (SELECT blob_sha FROM versions)");
+      this.#storage.transactionSync(() => this.#dropDerived());
+      for await (const commit of history) this.#apply(commit);
+      this.#dropUnusedEmbeddings();
     });
+  }
+
+  /**
+   * `rebuild` inside the caller's transaction, with the steps in order and the server's blobs in
+   * `authored`, which is kept and only grows: the vault rebuilds in the same transaction as an
+   * erasure (#84).
+   */
+  rebuildNow(steps: readonly VaultCommit[], authored: readonly string[]): void {
+    this.#dropDerived();
+    for (const step of steps) this.applyNow(step, authored);
+    this.#dropUnusedEmbeddings();
+  }
+
+  #dropDerived(): void {
+    for (const object of DERIVED_OBJECTS) this.#exec(`DROP ${object}`);
+    this.#exec(DERIVED_SCHEMA);
+  }
+
+  /** A vector of content no version holds, such as text erased from git's history, goes too. */
+  #dropUnusedEmbeddings(): void {
+    this.#exec("DELETE FROM embeddings WHERE blob_sha NOT IN (SELECT blob_sha FROM versions)");
   }
 
   /** The last commit applied, which is where the next sync starts. */
@@ -684,23 +708,30 @@ export class MemoryIndex {
    * How far a path's current version is trusted under the clients' settings in `policy` (ADR-0001
    * §3 and §5), whoever reads: whether it counts as the owner's, and whether it is tainted. Null
    * when no note is at the path. The writer's rules read it before a new version (ADR-0001 §4).
-   * With `commit`, that version's trust, current or not, as recall shows it.
+   * With `commit`, that version's trust, current or not, as recall shows it. With `blobSha`, the
+   * trust of the version with that blob, current or not: trust depends only on the text and on who
+   * wrote the blob, so any row with it gives the same answer.
    */
   trust(
     path: string,
     policy: ReaderPolicy,
-    options: { commit?: string } = {},
+    options: { commit?: string; blobSha?: string } = {},
   ): { ownerGrade: boolean; tainted: boolean } | null {
     const [owner, ownerBindings] = ownerGradeSql(policy);
     const [tainted, taintedBindings] = taintedSql(policy);
-    const which = options.commit === undefined ? "v.is_current = 1" : "v.commit_sha = ?";
+    const [which, whichBindings]: [string, SqlValue[]] =
+      options.commit !== undefined
+        ? ["v.commit_sha = ?", [options.commit]]
+        : options.blobSha !== undefined
+          ? ["v.blob_sha = ?", [options.blobSha]]
+          : ["v.is_current = 1", []];
     const row = this.#exec<{ owner: number; tainted: number }>(
       `SELECT coalesce(${owner}, 0) AS owner, coalesce(${tainted}, 0) AS tainted
-       FROM versions v WHERE v.path = ? AND ${which}`,
+       FROM versions v WHERE v.path = ? AND ${which} LIMIT 1`,
       ...ownerBindings,
       ...taintedBindings,
       path,
-      ...(options.commit === undefined ? [] : [options.commit]),
+      ...whichBindings,
     )[0];
     return row === undefined ? null : { ownerGrade: row.owner === 1, tainted: row.tainted === 1 };
   }
