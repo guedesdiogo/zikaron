@@ -326,6 +326,11 @@ async function acceptedCountsAtOnce() {
   const outsidePath = outside.json?.path ?? "";
   check("reader writes an outside note to read at once", outside.json?.ok === true);
   if (outsidePath === "") return;
+  const capped = await answered("reader", "/v1/read", { path: outsidePath, maxChars: 10 });
+  check(
+    "reader reads a note cut at maxChars",
+    capped.ok === true && capped.truncated === true && capped.nextOffset === 10,
+  );
   check("builder does not read the outside note at once", !(await seen("builder", outsidePath)));
   check(
     "builder does not find the outside note at once",

@@ -135,7 +135,7 @@ A tool that fails answers `isError: true` with a short text: the refusal's code 
 | Tool | Arguments | Answers |
 |---|---|---|
 | `memory_search` | `query`; `k` (1 to 10, default 3); `includeArchived` | The notes in the fence, best first, each with kind, scope, origin and version |
-| `memory_read` | `path`; `offset` | One page of the note in the fence, up to 9,500 characters, with the version and, on the first page, the links the reader sees |
+| `memory_read` | `path`; `offset`; `maxChars` | One page of the note in the fence, up to 9,500 characters, with the version and, on the first page, the links the reader sees |
 | `memory_write` | `title`, `body`, `kind`, `source` (`agent` or `external`); optional `evidence`, `confidence`, `scope`, `entities`, `validFrom`, `invalidAt`, `abstract`, `path` and `version`, `status`, `link` | `Written: <path>, version <v>.`; for a new note with similar notes, followed by a blank line, the line `Similar notes you can see. …` and one fenced block with up to 3 similar notes the client sees. Or `Already in the memory: …` |
 | `memory_forget` | `path` | `Removed: <path>.` |
 | `memory_archive` | `path`, `version`; optional `source`, `evidence` | `Archived: <path>, version <v>.` |
@@ -276,17 +276,19 @@ A new index schema starts the index over (#103). Until the server has rebuilt it
 ### `/v1/read`
 
 ```json
-{ "path": "memory/preferences/coffee-without-sugar.md", "offset": 0 }
+{ "path": "memory/preferences/coffee-without-sugar.md", "offset": 0, "maxChars": 2000 }
 ```
 
 ```json
-{ "ok": true, "path": "…", "text": "<memory-…>…</memory-…>", "nextOffset": null, "version": "3f2a…" }
+{ "ok": true, "path": "…", "text": "<memory-…>…</memory-…>", "nextOffset": null, "version": "3f2a…", "truncated": false }
 ```
 
 The page states:
 - the kind, the scope, the validity, the level and the origin;
 - whether the note is pinned or archived;
 - the `status` of a `task` or `delegation`, and the `link` of a `document`.
+
+`maxChars` (#121) caps the characters of the note's body on the page, after escaping. It is floored, a value below 1 counts as 1, and a value at or above the page's room changes nothing; a value that is not a number is `invalid`. A page always moves on by at least one character, so a cap of 1 over an emoji shows the emoji. `truncated` is true when the cap is below the page's room and the note continues; over MCP, that page's footer says `Truncated: read again with offset N.` in place of `Continues: …`.
 
 An archived note is read by its path. A note that does not exist, or that the reader does not see, answers `{"ok": false, "reason": "not_found"}`.
 

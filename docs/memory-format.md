@@ -339,8 +339,9 @@ What a turn sees of memory (#110), built on the index. It follows ai-memory's hy
     - A hit gives a version only while the note's file is still the text the hit shows (#297). A version the vault has replaced, a queued write, or a change while retrieval waited on its rerank gives none: the note must be read first.
     - It returns 3 hits by default and 10 at most, best first, with no score, within 9,500 characters; hits that don't fit are counted.
     - Memory that is off or failing says so, rather than finding nothing.
-  - **`memory_read(path, offset)`:** a note of memory's index, a page at a time, each page under 9,500 characters, fence included.
+  - **`memory_read(path, offset, maxChars)`:** a note of memory's index, a page at a time, each page under 9,500 characters, fence included.
     - A page is never cut inside an emoji, and says where the next one starts.
+    - `maxChars` makes the page smaller: at most that many characters of the note, after escaping. A page the cap cuts says Truncated, and `/v1/read` answers `truncated` (#121).
     - **It shows the note as a write would find it** (#297): its file now, a write still queued for its commit included, and that version. A note whose removal is queued is "not found".
     - **Each page names the version it was read at.** Two pages of one note with different versions mean the note changed between them: it must be read again from the start.
     - The first page also lists the note's links, resolved among the notes the scopes allow, up to 50 within 2,000 characters, and counts as one access.
