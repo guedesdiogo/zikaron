@@ -35,7 +35,7 @@ Two facts of the code stand in the way:
 - **The screens live under `/app`,** in the same Worker. The first ones show what waits, what went in unconfirmed and what failed, and set the level.
 - **One function says who the person is.** It accepts only the owner's sign-in: through Access at first, and through Zikaron's own sign-in when ADR-0008 arrives. An agent's credential never counts as the person, and the person's never works on `/v1` or `/mcp`.
 - **No route or tool of an agent** writes a record of confirmation (§5), answers a note that waits or changes a setting. The owner's word through an agent with `ownerClaims` (§3) is the only way for a note to go in confirmed through an agent's route. The owner's methods are a separate type, which the agents' routes don't receive, and a test goes through every route and tool with every kind of agent.
-- **What the owner decides counts at once** for the agents, without waiting for the commit. When a note starts to count is the decision of [#84](https://github.com/guedesdiogo/zikaron/issues/84), and this ADR depends on it.
+- **What the owner decides counts at once** for the agents, without waiting for the commit. [ADR-0010](0010-a-note-counts-when-accepted.md) settles when a note starts to count ([#84](https://github.com/guedesdiogo/zikaron/issues/84)): when Zikaron accepts it.
 
 ### 2. The checks come first, and the level decides the rest
 
@@ -127,7 +127,6 @@ ADR-0006 §1 stays: the order of the lines in the file still makes a "yes" given
 
 **Left open, for the plan of the story that needs it**
 - How a note that the server generates from a session counts for the two limits: Story 4.7 ([#71](https://github.com/guedesdiogo/zikaron/issues/71)).
-- What the agents are told when an edit outside wins over a "yes" that already counted: [#84](https://github.com/guedesdiogo/zikaron/issues/84).
 
 ## Alternatives considered
 
