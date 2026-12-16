@@ -830,6 +830,37 @@ export class MemoryIndex {
     ).map(toHit);
   }
 
+  /** How many notes `pending()` lists with no limit: the same filter, counted (#115). */
+  pendingCount(options: { reader?: ReaderPolicy } = {}): number {
+    const [filter, bindings] = versionFilter(
+      options.reader === undefined ? {} : { reader: options.reader },
+    );
+    return (
+      this.#exec<{ n: number }>(
+        `SELECT count(*) AS n FROM versions v WHERE v.origin_review IS 'pending' AND ${filter}`,
+        ...bindings,
+      )[0]?.n ?? 0
+    );
+  }
+
+  /**
+   * How many of `paths` hold a current version that the reader's client wrote and the reader sees
+   * (#115): a `privileged` reader never counts a tainted version, even its own.
+   */
+  ownCount(paths: readonly string[], options: { reader: ReaderPolicy }): number {
+    const [visible, bindings] = visibleSql(options.reader);
+    return (
+      this.#exec<{ n: number }>(
+        `SELECT count(*) AS n FROM versions v
+         WHERE v.is_current = 1 AND v.path IN (SELECT value FROM json_each(?))
+           AND v.origin_client IS ? AND ${visible}`,
+        JSON.stringify([...new Set(paths)]),
+        options.reader.client,
+        ...bindings,
+      )[0]?.n ?? 0
+    );
+  }
+
   /**
    * Records blobs the server wrote, so their versions are told from the owner's (ADR-0001 §2). It
    * opens no transaction of its own, so the writer can call it inside the one that records them.
