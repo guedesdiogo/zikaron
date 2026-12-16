@@ -4,10 +4,10 @@
 # `wrangler deploy --env <environment>` and waits for /health to answer with the environment and
 # the commit.
 #
-# The repo is public and the log of every step shows the `env:` block. So, unlike the example:
+# The log of every step shows the `env:` block to anyone who can read the repo. So, unlike the example:
 # - everything that identifies the account, Access, the clients, the App or the Worker's address
 #   arrives as an environment secret, which the log masks; only VAULT_REPOSITORY is a variable;
-# - the address is neither an input nor `environment.url`, which the public Deployments page would
+# - the address is neither an input nor `environment.url`, which the repo's Deployments page would
 #   show: it comes from the environment's WORKER_URL secret, and is masked before wrangler prints it.
 name: Deploy
 
@@ -140,13 +140,13 @@ jobs:
             if [ -n "${!name}" ]; then args+=(--var "$name:${!name}"); fi
           done
           # On an authentication error, wrangler prints the email and the accounts the token sees,
-          # unmasked: the output goes to a file, and the public log only carries the error code.
+          # unmasked: the output goes to a file, and the log only carries the error code.
           log="$RUNNER_TEMP/wrangler.log"
           if ./node_modules/.bin/wrangler deploy --env "$DEPLOY_ENV" "${args[@]}" >"$log" 2>&1; then
             cat "$log"
           else
             code=$(grep -oE '\[code: [0-9]+\]' "$log" | head -1 || true)
-            echo "wrangler deploy failed ${code:-with no code}; its output stays out of the public log." >&2
+            echo "wrangler deploy failed ${code:-with no code}; its output stays out of the log." >&2
             exit 1
           fi
       # /health sits behind an Access bypass (docs/lab.md and docs/production.md).

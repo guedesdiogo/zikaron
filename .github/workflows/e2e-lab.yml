@@ -2,7 +2,7 @@ name: E2E lab
 
 # The lab's end-to-end run (Story 1.8), by hand, against the lab's vault. The credentials belong
 # to test clients and live as secrets in the `lab` environment, which only accepts main: the
-# log is public, and only the secrets come out masked.
+# log shows the rest, and only the secrets come out masked.
 on:
   workflow_dispatch:
 

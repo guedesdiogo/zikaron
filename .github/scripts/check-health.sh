@@ -3,7 +3,7 @@
 # From the prumo example (the play-x9 shape). On a Worker's first deploy, workers.dev can take a
 # few minutes to answer: the default wait is 5 min.
 #
-# The repo is public, and so is the Actions log. Unlike the example, the script never prints the
+# Anyone who can read the repo can read the Actions log. Unlike the example, the script never prints the
 # address, the body of a response that does not match or curl's error, which would carry the
 # account's subdomain or the Access page: only the HTTP status and the three /health fields.
 #

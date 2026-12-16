@@ -5,7 +5,7 @@ name: Lab
 # this repository. The `lab` environment only accepts main, but in a workflow_run the ref is
 # always the default branch, so it is not the barrier.
 #
-# The repo is public and the log of every step shows the `env:` block: everything that identifies
+# The log of every step shows the `env:` block to anyone who can read the repo: everything that identifies
 # the account, Access, the clients or the Worker's address is an environment secret, which the log
 # masks, and deploy.yml masks WORKER_URL before wrangler prints it. The secrets go by name: inside
 # the deploy.yml job, which declares the environment, the environment's value applies.

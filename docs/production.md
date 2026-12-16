@@ -14,7 +14,7 @@ Without the installation, the production Worker can exist, but with the vault of
 
 ## What has to exist
 
-No value below goes into the repo or through a chat. The repo is public, and the Actions log shows the variables unmasked. So everything that identifies the account, Access, the clients, the App or the Worker's address is a **secret** of the `prod` environment, as in the lab. Only the vault's name is a variable.
+No value below goes into the repo or through a chat. The Actions log shows the variables unmasked to anyone who can read the repo. So everything that identifies the account, Access, the clients, the App or the Worker's address is a **secret** of the `prod` environment, as in the lab. Only the vault's name is a variable.
 
 | Where | Name | What it is |
 |---|---|---|
