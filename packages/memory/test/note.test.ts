@@ -238,6 +238,14 @@ describe("readNote", () => {
       expect(names(`aliases: [${"x".repeat(64)}]`)).toEqual(["x".repeat(64)]);
     });
 
+    it("drops an empty name, or one of only spaces, with the warning", () => {
+      const note = read('aliases: [Ok, "", "   "]');
+      expect(note?.aliases.map((alias) => alias.name)).toEqual(["Ok"]);
+      expect(note?.warnings).toEqual([DROPPED]);
+      expect(read('aliases: ""')).toMatchObject({ aliases: [], warnings: [DROPPED] });
+      expect(names("aliases: [Z]")).toEqual(["Z"]);
+    });
+
     it("drops a name with a control character, with the warning", () => {
       const note = read('aliases: ["Ok", "Be\\u0007ll"]');
       expect(note?.aliases.map((alias) => alias.name)).toEqual(["Ok"]);
