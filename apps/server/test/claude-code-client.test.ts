@@ -6,12 +6,19 @@ import {
   isServerBlock,
   MAX_BUDGET_TOKENS,
   MAX_CONTEXT_CHARS,
+  MAX_EXCLUDE,
   QUESTION_CHARS,
   QUIET_STATUSES,
   run,
+  type Store,
 } from "@zikaron/claude-code";
 import { beforeEach, describe, expect, it } from "vitest";
-import { MAX_QUESTION_CHARS, MEMORY_STATUSES, RECALL_LIMIT } from "../src/notes.ts";
+import {
+  MAX_QUESTION_CHARS,
+  MAX_RECALL_EXCLUDE,
+  MEMORY_STATUSES,
+  RECALL_LIMIT,
+} from "../src/notes.ts";
 import { flush, useAccess, v1, vaultStub, vaultWith } from "./access.ts";
 
 beforeEach(async () => {
@@ -147,5 +154,79 @@ describe("the Claude Code client's contract", () => {
     const heading = lines.findIndex((line) => line.startsWith(`## ${title} (${path}) [${id}]`));
     expect(heading).toBeGreaterThan(0);
     expect(lines[heading + 1]).toBe(`origin: builder, conclusion, pending [${id}]`);
+  });
+});
+
+describe("a session's recall, through the client (#124)", () => {
+  const ENV = { ZIKARON_CLIENT_ID: "id-de-teste", ZIKARON_CLIENT_SECRET: "segredo-de-teste" };
+  const ADDRESS = "https://zikaron.example";
+  const SESSION = "sessao-sintetica";
+  const PATH = "memory/notes/ana.md";
+  const PROMPT = JSON.stringify({ session_id: SESSION, prompt: "onde mora a Ana?" });
+
+  /** The client's requests, answered by the server as builder. */
+  const served = (async (input: string | URL | Request, init?: RequestInit) => {
+    const route = new URL(String(input)).pathname.slice("/v1/".length);
+    const { status, body } = await v1("builder", route, JSON.parse(String(init?.body)));
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+
+  /** A store in memory, as cli.ts's file would keep it. */
+  function memoryStore(): Store {
+    const kept = new Map<string, string[]>();
+    return {
+      read: async (session) => kept.get(session) ?? [],
+      add: async (session, versions) => {
+        kept.set(session, [...(kept.get(session) ?? []), ...versions]);
+      },
+      reset: async (session) => {
+        kept.delete(session);
+      },
+    };
+  }
+
+  const recall = (store: Store) => run(["recall", ADDRESS], PROMPT, ENV, served, store);
+
+  beforeEach(async () => {
+    vaultWith({ [PATH]: "# Ana mora no Porto\n\nA Ana mudou-se para o Porto em março.\n" });
+    await flush();
+  });
+
+  it("does not bring again a note the session already recalled", async () => {
+    const store = memoryStore();
+    expect(await recall(store)).toContain(PATH);
+    expect(await recall(store)).toBe("");
+  });
+
+  it("brings a note again once it is corrected", async () => {
+    const backend = vaultWith({
+      [PATH]: "# Ana mora no Porto\n\nA Ana mudou-se para o Porto em março.\n",
+    });
+    await flush();
+    const store = memoryStore();
+    expect(await recall(store)).toContain(PATH);
+    expect(await recall(store)).toBe("");
+    backend.push({ [PATH]: "# Ana mora em Braga\n\nA Ana mudou-se para Braga.\n" });
+    await flush();
+    const again = await recall(store);
+    expect(again).toContain(PATH);
+    expect(again).toContain("Braga");
+  });
+
+  it("starts the session over after /clear", async () => {
+    const store = memoryStore();
+    await recall(store);
+    expect(await store.read(SESSION)).toHaveLength(1);
+    const start = JSON.stringify({ session_id: SESSION, source: "clear" });
+    await run(["core", ADDRESS], start, ENV, served, store);
+    expect(await store.read(SESSION)).toEqual([]);
+    expect(await recall(store)).toContain(PATH);
+  });
+
+  it("sends no more versions than the server takes", () => {
+    expect(MAX_EXCLUDE).toBe(MAX_RECALL_EXCLUDE);
   });
 });
