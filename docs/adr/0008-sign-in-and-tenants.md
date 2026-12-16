@@ -23,7 +23,7 @@ ADR-0001 rejected MCP's OAuth for two reasons. The clients supported it unevenly
 ### Terms
 
 - **Tenant:** one vault, with its owner, its agents and its settings.
-- **Owner:** the person whose word the vault holds. Each tenant has exactly one, and in this version each person has one tenant.
+- **Owner:** the person whose word the vault holds. Each tenant has exactly one, with one sign-in, and in this version each person has one tenant.
 - **Agent:** what ADR-0001 calls a client (`noah`, `mac`). The OAuth "client" is a different thing: the program that asks for access.
 - **Operator:** Diogo, who runs the server and invites people.
 
@@ -34,6 +34,7 @@ ADR-0001 rejected MCP's OAuth for two reasons. The clients supported it unevenly
 - The Worker signs people in with OAuth 2.1, through Cloudflare's [`workers-oauth-provider`](https://github.com/cloudflare/workers-oauth-provider).
 - **People sign in with GitHub,** through the user authorization of Zikaron's GitHub App. The vault needs a GitHub account anyway. Zikaron keeps the numeric GitHub user id. GitHub's own token is used for the check at hand and discarded; a later check asks GitHub again.
 - **Only invited people get in.** An invitation is stored by numeric user id, because a GitHub name can change hands.
+- **Programs that sign in by themselves,** like claude.ai, come after the first customers (Story 3.8 of #42). Until then, agents use the keys of §2.
 - **The program that asks for access is not trusted.** It registers through Client ID Metadata Documents, or through dynamic registration when it doesn't support them. Its name is shown as unverified, next to the address that will receive the access. Registrations are limited and expire, and the Worker only fetches metadata from public addresses.
 - An access token lasts one hour. An authorization ends after 30 days without use.
 
@@ -47,7 +48,7 @@ ADR-0001 rejected MCP's OAuth for two reasons. The clients supported it unevenly
 
 - **No field, header, path or query of a request picks the tenant or the agent.** This is ADR-0001's rule for the client, extended to the tenant. There is no default tenant.
 - One function turns a credential into a tenant and an agent. It checks the agent in the directory (§4) on every request, so a revocation takes effect at once, even while the token store still has the token.
-- **Who the person is comes from one function too.** Every screen of Zikaron's interface asks it. An agent's token or key never counts as the person.
+- **Who the person is comes from one function too.** Every screen of Zikaron's interface asks it. An agent's token or key never counts as the person, and neither does an Access service token.
 - A missing, unknown or revoked credential gets the same 401. A good credential of a suspended tenant gets a 403 that says so, because its owner has to know.
 
 ### 4. One Worker, one Durable Object per tenant
@@ -55,10 +56,11 @@ ADR-0001 rejected MCP's OAuth for two reasons. The clients supported it unevenly
 | Where | What it holds |
 |---|---|
 | **The tenant's Durable Object** (SQLite) | the memory: files, queue, index, the record of what the server wrote, and the vault's settings |
-| **The directory** (D1) | who may get in, and where: invitations, tenants (owner's id, installation id, repository id, Durable Object's name, state), agents (name, what each one is, state) and the hashes of their keys. No note, title or path |
+| **The directory** (D1) | who may get in, and where: invitations, tenants (owner's id, installation id, repository id, Durable Object's name, state, whether models are allowed), agents (name, what each one is, state) and the hashes of their keys. No note, title or path |
 | **The token store** (KV, kept by the library) | registered programs, authorizations and tokens, the secrets only as hashes |
 
 - **No query on notes can reach another tenant,** because each tenant's notes are in another database. The directory is read in one module.
+- **The vault asks that module too,** before any work it starts on its own, like the periodic sync, and gets only its own row. So a suspension or a distrusted agent holds there as well. If the directory doesn't answer, requests are refused and that work waits.
 - A Durable Object's name is a random identifier. The exception is the first tenant, which keeps the name `vault`. That matters: the record of which files the server wrote exists only there, and without it an agent's text could pass as the owner's.
 - A request never creates a Durable Object for a tenant the directory doesn't have.
 
@@ -70,9 +72,10 @@ ADR-0001 rejected MCP's OAuth for two reasons. The clients supported it unevenly
   - the installation covers it;
   - it is private;
   - no other tenant uses it. Two would be two automatic writers, which ADR-0001 forbids;
-  - Zikaron never wrote to it for a tenant that no longer exists. The record of §4 would be gone.
+  - it was never the vault of a deleted account. The record of §4 is gone with the account, so an agent's old text would pass as the owner's. For this check alone, the directory keeps the repository's id after a deletion.
 - **The directory keeps numeric ids,** never the name: a freed name can be taken by a stranger. A renamed repository keeps working.
-- **GitHub confirms it again at every token.** An installation token lasts an hour, and is asked for one repository id. If the repository was transferred or the App removed, GitHub refuses, and nothing more is written. So a lost webhook delays the suspension, and doesn't open a door.
+- **GitHub confirms it again at every token.** An installation token lasts an hour, and is asked for one repository id. If the repository was transferred or the App removed, GitHub refuses the next one. So even with the webhook lost, the vault stops within the hour.
+- **A repository that became public is different:** GitHub goes on giving tokens. So the periodic sync, every 15 minutes, also asks whether it is still private, and suspends the tenant if not.
 - **One webhook,** the App's, with one secret. After the signature, the ids in the body pick the tenant. It can only ask for a sync or suspend: nothing it says turns a tenant on.
 - **Suspended** means that the credentials stop working and that the vault's own alarms neither read from GitHub nor write to it. It happens when the App is removed, when the repository is transferred or becomes public, or by the operator's hand. The owner comes back by repeating the checks above.
 
@@ -99,7 +102,7 @@ Creating an agent, by sign-in or by key, asks for a name and one question, with 
 
 - **At the new address,** only Zikaron's own credentials work.
 - **At the `workers.dev` address,** Access stays in front, as today. Only an Access token works there, and it only ever leads to the first tenant.
-- Nothing changes for Diogo's agents until they move. Then the `workers.dev` address is turned off, and the Access code goes away.
+- Nothing changes for Diogo, who signs in to the interface through Access, or for his agents, until they move. Then the `workers.dev` address is turned off, and the Access code goes away.
 
 ## Consequences
 
@@ -107,7 +110,7 @@ Creating an agent, by sign-in or by key, asks for a name and one question, with 
 - **Zikaron answers for its own door.** Today, a request without a credential never reaches the Worker. At the new address it does, so the screens, the keys and the limits on attempts are ours to test.
 - **One mistake reaches everyone:** a bad release, or a hole in the function of §3. D1 is also a single point of failure for signing in. Every route has a test with two tenants.
 - **"A commit the server did not make is the owner's" still holds,** with one owner per tenant and a repository in their own account. A collaborator the owner adds to the repository speaks as the owner, and the guide says so.
-- **Companies wait.** A vault in an organization has many people who can push, each with their own voice. That is the multiplayer, with an ADR of its own.
+- **Companies and teams wait.** A vault in an organization has many people who can push, each with their own voice. That is the multiplayer, with an ADR of its own and several sign-ins per tenant. Diogo decided to leave it for later (2026-12-16). Nothing here prevents it: the owner is a row of the directory, not part of the Durable Object's name or of a key. Nothing is built for it now.
 - **The customer keeps the data.** The vault is a repository in their account. The server holds a working copy, the index, and the record of §4.
 - **Zikaron becomes a processor of other people's personal data** under the LGPD (the Brazilian data protection law). Before the first invitation: terms and deletion.
 - **Whoever has no GitHub account is left out** for now.
@@ -123,6 +126,7 @@ Creating an agent, by sign-in or by key, asks for a name and one question, with 
 - **A GitHub App per customer.** It limits what one key reaches. Rejected: it brings the key, the ids and the webhook back to the customer's setup.
 - **Any repository the person administers,** organizations included. Rejected for now: it needs to know who can push, and to notice when the person stops being an administrator.
 - **A Worker for the App's key from the first customer.** Rejected for now: a compromised main Worker could still ask it for tokens, and with a few invited people the gain doesn't pay for a second deploy.
+- **A screen for the operator.** Rejected for now: with a few invited people, a script on Diogo's machine does the same, without a public page that can open everything.
 - **Sign-in by email.** It serves people without GitHub. Rejected for now: the vault is on GitHub.
 
 ## References
