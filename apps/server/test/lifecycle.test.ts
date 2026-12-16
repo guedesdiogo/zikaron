@@ -828,3 +828,216 @@ describe("what waited for the owner, in the report (#115)", () => {
     expect(backend.commitRequests).toHaveLength(commits);
   });
 });
+
+describe("replaced versions (#106)", () => {
+  async function writtenWithVersion(
+    stub: Stub,
+    client: string,
+    claim: NoteClaim,
+    input: MemoryWriteInput,
+  ): Promise<{ path: string; version: string }> {
+    const result = await stub.writeNote(client, claim, input);
+    if (!result.ok) throw new Error(`not written: ${result.reason}`);
+    return { path: result.path, version: result.version };
+  }
+
+  /** Moves back the replacing time of the path's replaced versions whose body holds `text`. */
+  async function age(stub: Stub, path: string, text: string, days: number) {
+    await rows(
+      stub,
+      "UPDATE versions SET replaced_at = replaced_at - ? WHERE path = ? AND is_current = 0 AND body LIKE ?",
+      days * DAY,
+      path,
+      `%${text}%`,
+    );
+  }
+
+  function marked(mine: string, theirs: string): string {
+    return [
+      "# Ana",
+      "",
+      "<<<<<<< HEAD",
+      mine,
+      "=======",
+      theirs,
+      ">>>>>>> origin/main",
+      "",
+      "Gosta de café.",
+      "",
+    ].join("\n");
+  }
+
+  const matches = async (stub: Stub, word: string) =>
+    (await rows(stub, "SELECT count(*) AS n FROM versions_fts WHERE versions_fts MATCH ?", word))[0]
+      ?.n;
+  const ANA = "memory/people/ana.md";
+  const countAna = async (stub: Stub) =>
+    (await rows(stub, "SELECT count(*) AS n FROM versions WHERE path = ?", ANA))[0]?.n;
+  const cafe = async (stub: Stub) =>
+    rows(
+      stub,
+      "SELECT is_current FROM versions WHERE path = ? AND body LIKE '%Gosta de café.%'",
+      ANA,
+    );
+
+  /** Ages the held path's replaced versions, runs the routine, and checks that it ran and kept them. */
+  async function keptAfterRoutine(stub: Stub) {
+    await rows(
+      stub,
+      "UPDATE versions SET replaced_at = replaced_at - ? WHERE path = ? AND is_current = 0",
+      8 * DAY,
+      ANA,
+    );
+    const before = await countAna(stub);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await dueIn(stub, false);
+      await twice(stub);
+      const after = await rows(stub, "SELECT value FROM state WHERE key = 'lifecycle_after'");
+      expect(Number(after[0]?.value)).toBeGreaterThan(Date.now());
+      expect(error.mock.calls.some((call) => call[0] === "Vault: the daily routine failed")).toBe(
+        false,
+      );
+    } finally {
+      error.mockRestore();
+    }
+    expect(await countAna(stub)).toBe(before);
+    expect(await cafe(stub)).toHaveLength(1);
+  }
+
+  it("drops a version replaced more than a week before, keeps a recent one, and logs only the count", async () => {
+    vaultWith();
+    const stub = vault("poda-idade");
+    await dueIn(stub, true);
+    const input = { title: "Nota podada", kind: "note" } as const;
+    const first = await writtenWithVersion(stub, "other", TOOL_AGENT, {
+      ...input,
+      body: "Palavra alfa.",
+    });
+    await runDurableObjectAlarm(stub);
+    const second = await writtenWithVersion(stub, "other", TOOL_AGENT, {
+      ...input,
+      body: "Palavra beta.",
+      path: first.path,
+      version: first.version,
+    });
+    await runDurableObjectAlarm(stub);
+    await writtenWithVersion(stub, "other", TOOL_AGENT, {
+      ...input,
+      body: "Palavra gama.",
+      path: second.path,
+      version: second.version,
+    });
+    await runDurableObjectAlarm(stub);
+    await age(stub, first.path, "alfa", 8);
+    expect(await matches(stub, "alfa")).toBe(1);
+
+    const spies = (["log", "warn", "error"] as const).map((name) =>
+      vi.spyOn(console, name).mockImplementation(() => {}),
+    );
+    try {
+      await dueIn(stub, false);
+      await twice(stub);
+      expect(
+        await rows(
+          stub,
+          "SELECT body, is_current FROM versions WHERE path = ? ORDER BY commit_seq",
+          first.path,
+        ),
+      ).toEqual([
+        { body: expect.stringContaining("Palavra beta."), is_current: 0 },
+        { body: expect.stringContaining("Palavra gama."), is_current: 1 },
+      ]);
+      expect(await matches(stub, "alfa")).toBe(0);
+      expect(await matches(stub, "gama")).toBe(1);
+      expect(spies[0]?.mock.calls).toContainEqual([
+        "Vault: the daily routine dropped replaced versions",
+        { versions: 1 },
+      ]);
+      const logged = JSON.stringify(spies.map((spy) => spy.mock.calls));
+      for (const secret of [first.path, "Nota podada", "Palavra"]) {
+        expect(logged).not.toContain(secret);
+      }
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
+  it("keeps the versions of a path the routine queued", async () => {
+    vaultWith();
+    const stub = vault("poda-fila");
+    await dueIn(stub, true);
+    const first = await writtenWithVersion(stub, "other", TOOL_AGENT, {
+      title: "Comprar pilhas",
+      body: "Pilhas para o controle remoto.",
+      kind: "task",
+      status: "open",
+    });
+    await runDurableObjectAlarm(stub);
+    await writtenWithVersion(stub, "other", TOOL_AGENT, {
+      title: "Comprar pilhas",
+      body: "Pilhas compradas.",
+      kind: "task",
+      status: "done",
+      path: first.path,
+      version: first.version,
+    });
+    await runDurableObjectAlarm(stub);
+    await age(stub, first.path, "controle remoto", 8);
+    await dueIn(stub, false);
+    // This alarm's routine archives the done task, which queues its archived version, then drops.
+    await runDurableObjectAlarm(stub);
+    expect(await rows(stub, "SELECT path FROM queue WHERE path = ?", first.path)).toHaveLength(1);
+    expect(
+      await rows(
+        stub,
+        "SELECT rowid FROM versions WHERE path = ? AND body LIKE '%Pilhas para o controle remoto.%'",
+        first.path,
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("keeps the versions of a held file", async () => {
+    const base = "# Ana\n\nMora em Lisboa.\n\nGosta de café.\n";
+    const backend = vaultWith({ "memory/people/ana.md": base });
+    const stub = vault("poda-presa");
+    await stub.read("README.md");
+    await dueIn(stub, true);
+    const server = base.replace("café", "chá");
+    await stub.write("alfa", [{ path: "memory/people/ana.md", content: server }], "x");
+    const pushed = marked("Mora no Porto.", "Mora em Braga.");
+    // A line of equals signs under text is a Markdown heading, not a conflict.
+    const heading = "Planos\n=======\n\nViajar em maio.\n";
+    backend.push({ "memory/people/ana.md": pushed, "memory/notes/planos.md": heading });
+    // A later write to another file commits, and leaves the held file's write queued.
+    await stub.write("alfa", [{ path: "memory/notes/outra.md", content: "# Outra\n" }], "y");
+
+    await runDurableObjectAlarm(stub);
+    expect(await rows(stub, "SELECT path, content, previous FROM held")).toEqual([
+      { path: ANA, content: pushed, previous: base },
+    ]);
+    expect(await rows(stub, "SELECT path, content FROM queue")).toEqual([
+      { path: ANA, content: server },
+    ]);
+    // The server's write went into the index at once (#84): there is a replaced version to keep.
+    expect(await cafe(stub)).toEqual([{ is_current: 0 }]);
+    await keptAfterRoutine(stub);
+  });
+
+  it("keeps the versions of a held path with no queued write", async () => {
+    const base = "# Ana\n\nMora em Lisboa.\n\nGosta de café.\n";
+    const backend = vaultWith({ [ANA]: base });
+    const stub = vault("poda-so-presa");
+    await stub.read("README.md");
+    await dueIn(stub, true);
+    await stub.write("alfa", [{ path: ANA, content: base.replace("café", "chá") }], "x");
+    await runDurableObjectAlarm(stub);
+    expect(await rows(stub, "SELECT path FROM queue")).toEqual([]);
+    expect(await cafe(stub)).toEqual([{ is_current: 0 }]);
+    backend.push({ [ANA]: marked("Mora no Porto.", "Mora em Braga.") });
+    await runDurableObjectAlarm(stub);
+    expect(await rows(stub, "SELECT path FROM held")).toEqual([{ path: ANA }]);
+    expect(await rows(stub, "SELECT path FROM queue")).toEqual([]);
+    await keptAfterRoutine(stub);
+  });
+});

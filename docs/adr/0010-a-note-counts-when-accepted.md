@@ -4,6 +4,7 @@
 - Date: 2026-12-16
 - Issue: [#84](https://github.com/guedesdiogo/zikaron/issues/84)
 - Amends: [ADR-0001](0001-identidade-e-confianca.md) §2
+- Amended by: [ADR-0012](0012-replaced-versions-for-a-week.md), the daily routine drops a version replaced more than a week before (§6)
 - Accepted with the plan of #84, [approved by delegation of the owner](https://github.com/guedesdiogo/zikaron/issues/84#issuecomment-7772500088)
 
 ## Context
