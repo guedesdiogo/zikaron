@@ -1,1 +1,1 @@
-{ "kanban": true, "protegidos": [] }
+{ "kanban": true, "protegidos": ["apps/server/wrangler.jsonc", "**/vitest.config.*"] }
