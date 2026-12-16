@@ -27,6 +27,16 @@ async function rows(stub: ReturnType<typeof vault>, sql: string) {
   return runInDurableObject(stub, (_instance, state) => state.storage.sql.exec(sql).toArray());
 }
 
+/**
+ * Puts the daily routine off a day: since #115 its report lists the held files and the sync's
+ * stops, and these tests are about the GitHub work, not the report.
+ */
+const routineLater = (stub: ReturnType<typeof vault>) =>
+  rows(
+    stub,
+    `INSERT OR REPLACE INTO state (key, value) VALUES ('lifecycle_after', '${Date.now() + 86_400_000}')`,
+  );
+
 /** The body of each current note in the memory index, by path. */
 async function indexed(stub: ReturnType<typeof vault>) {
   const current = (await rows(
@@ -399,6 +409,7 @@ describe("Vault", () => {
     const backend = vaultWith({ "memory/people/ana.md": base });
     const stub = vault("markers");
     await stub.read("README.md");
+    await routineLater(stub);
     const server = base.replace("café", "chá");
     await stub.write("alfa", [{ path: "memory/people/ana.md", content: server }], "x");
     const pushed = marked("Mora no Porto.", "Mora em Braga.");
@@ -438,6 +449,7 @@ describe("Vault", () => {
     const backend = vaultWith({ "memory/people/ana.md": base });
     const stub = vault("held-visible");
     await stub.read("README.md");
+    await routineLater(stub);
     backend.push({ "memory/people/ana.md": marked("Mora no Porto.", "Mora em Braga.") });
     await runDurableObjectAlarm(stub);
 
@@ -813,6 +825,7 @@ describe("Vault", () => {
     const backend = vaultWith({});
     const stub = vault("too-big");
     await stub.read("README.md");
+    await routineLater(stub);
     const commit = backend.commit.bind(backend);
     backend.commit = async (request) => {
       if (request.writes.length > 2) throw new Error("GitHub commit answered 502");

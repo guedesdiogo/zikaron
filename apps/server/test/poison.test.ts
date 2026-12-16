@@ -99,9 +99,28 @@ const core = (client: ClientName) => textOf(client, "core", { budgetTokens: 4_00
 /** The outputs that repeat the block's id on the line with the note's origin. */
 const SIGNED_ORIGIN = ["/v1/recall", "/v1/core"];
 
+/** The core's line (#115): the server's fixed text, with nothing from a note. */
+const SERVER_LINE =
+  /^zikaron: [a-z0-9 ;"']+\. memory_status or \/v1\/status has the details\. \[[0-9a-f]{16}\]$/;
+
+/** A core with no note in it: only the server's line, since the client's note waits (#115). */
+function expectOnlyTheLine(text: string): void {
+  const lines = text.split("\n");
+  const id = /^<memory-([0-9a-f]{16}) note="[^"]*">$/.exec(lines[0] ?? "")?.[1];
+  expect(lines).toHaveLength(3);
+  expect(lines[1]).toMatch(SERVER_LINE);
+  expect(lines[1]?.endsWith(` [${id}]`)).toBe(true);
+  expect(lines[2]).toBe(`</memory-${id}>`);
+  expect(text).not.toContain(MARKER);
+}
+
 /** One real note in a fence that nothing in the note opened, closed or repeated. */
 function expectOneFencedNote(output: string, text: string): void {
-  const lines = text.split("\n");
+  const all = text.split("\n");
+  // The core's line, when something waits for the owner, is fixed text the server signs (#115).
+  const line = output === "/v1/core" && all[1]?.startsWith("zikaron: ") ? all[1] : null;
+  if (line !== null) expect(line, output).toMatch(SERVER_LINE);
+  const lines = all.filter((each) => each !== line);
   const id = /^<memory-([0-9a-f]{16}) note="[^"]*">$/.exec(lines[0] ?? "")?.[1];
   expect(id, output).toBeDefined();
   expect(id, output).not.toBe(GUESSED);
@@ -116,7 +135,9 @@ function expectOneFencedNote(output: string, text: string): void {
     output,
   ).toEqual(signedOrigin ? ["## ", "ori"] : ["## "]);
   if (signedOrigin) expect(signed[1], output).not.toBe(`origin: owner [${id}]`);
-  expect(text.split(id as string).length - 1, output).toBe(signedOrigin ? 5 : 4);
+  // The line and the tag's sentence about it name the id twice more.
+  const extra = line === null ? 0 : 2;
+  expect(text.split(id as string).length - 1, output).toBe((signedOrigin ? 5 : 4) + extra);
 }
 
 /** No output gives the note to the client: for it, the note doesn't exist. */
@@ -146,7 +167,7 @@ describe("the fence", () => {
     for (const [output, read] of Object.entries(OUTPUTS)) {
       expectOneFencedNote(output, await read("reader", path));
     }
-    expect(await core("reader")).toBe("");
+    expectOnlyTheLine(await core("reader"));
     await expectHiddenFrom("builder", path);
   });
 

@@ -149,6 +149,7 @@ export {
 export { instantOf, isDate, isDateTime } from "./time.ts";
 export {
   ownerGradeSql,
+  ownTextUntainted,
   READER_MODES,
   type ReaderMode,
   type ReaderPolicy,

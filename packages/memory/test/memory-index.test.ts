@@ -973,3 +973,19 @@ describe("the rebuild in batches (#103)", () => {
     });
   });
 });
+
+describe("pendingCount (#115)", () => {
+  it("counts past the pending list's limit of 100", async () => {
+    await withIndex("pendentes-101", async (index) => {
+      const files: Record<string, string> = {};
+      for (let i = 0; i < 101; i += 1) {
+        files[`memory/notes/p${i}.md`] =
+          `---\norigin:\n  client: builder\n  channel: tool\n  source: agent\n  review: pending\n---\n\n# Pendente ${i}\n\nTexto.\n`;
+      }
+      files["memory/notes/dono.md"] = "# Do dono\n\nTexto.\n";
+      await index.applyCommit(new FakeVault().commit(files));
+      expect(index.pending({ limit: 100 })).toHaveLength(100);
+      expect(index.pendingCount()).toBe(101);
+    });
+  });
+});

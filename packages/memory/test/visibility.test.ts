@@ -6,6 +6,7 @@ import {
   coreBlock,
   gitBlobSha,
   MemoryIndex,
+  ownTextUntainted,
   pack,
   provenance,
   type ReaderPolicy,
@@ -386,6 +387,76 @@ describe("the core of a reader who doesn't see everything", () => {
       expect(await cores(`nucleo-com-escondida-${i}`, true, visible)).toEqual(
         await cores(`nucleo-sem-escondida-${i}`, false, visible),
       );
+    }
+  });
+});
+
+describe("the counts of the status (#115)", () => {
+  it.each(EXPECTED)("pendingCount equals the pending list for %s", async (_label, reader) => {
+    await withVault(
+      `conta-pendentes-${reader.client}-${reader.ownerClaims.length}`,
+      async (index) => {
+        const listed = index.pending({ reader, limit: 100 }).length;
+        expect(listed).toBeGreaterThan(0);
+        expect(index.pendingCount({ reader })).toBe(listed);
+      },
+    );
+  });
+
+  it("ownCount counts the paths whose current version the reader wrote and sees", async () => {
+    await withVault("conta-proprias", async (index) => {
+      const paths = [
+        "builder-concluiu",
+        "builder-externa",
+        "builder-herdada",
+        "reader-externa",
+        "reader-dono",
+        "dono",
+        "nenhuma",
+      ].map(pathOf);
+      // builder's own `source: external` and inherited-taint versions are hidden from it.
+      expect(index.ownCount(paths, { reader: BUILDER })).toBe(1);
+      expect(index.ownCount([...paths, pathOf("builder-concluiu")], { reader: BUILDER })).toBe(1);
+      expect(index.ownCount(paths, { reader: READER })).toBe(2);
+      expect(index.ownCount(paths, { reader: OTHER })).toBe(0);
+      expect(index.ownCount([], { reader: READER })).toBe(0);
+    });
+  });
+});
+
+describe("ownTextUntainted (#115)", () => {
+  const BUILDERS = { client: "builder", channel: "tool", source: "agent" };
+  const TEXTS: [string, string | null, boolean][] = [
+    ["an untainted note of its own", note("propria", BUILDERS), true],
+    ["source: external", note("externa", { ...BUILDERS, source: "external" }), false],
+    ["taint: inherited", note("herdada", { ...BUILDERS, taint: "inherited" }), false],
+    ["an unreadable origin", note("ilegivel", { ...BUILDERS, extra: "x" }), false],
+    ["no origin", note("sem-origem", null), false],
+    ["another client's origin", note("de-outro", { ...BUILDERS, client: "other" }), false],
+    ["a removal", null, true],
+  ];
+
+  it.each(TEXTS)("for %s", (_label, text, untainted) => {
+    expect(ownTextUntainted("builder", "memory/notes/x.md", text)).toBe(untainted);
+  });
+
+  it("is false for a file outside the index", () => {
+    expect(ownTextUntainted("builder", "agents/kelpie/SOUL.md", note("x", BUILDERS))).toBe(false);
+  });
+
+  it("agrees with the privileged reader on the server's own versions of the client", async () => {
+    for (const [i, [label, text, untainted]] of TEXTS.slice(0, 5).entries()) {
+      const seen = await runInDurableObject(
+        env.INDEX_HOST.getByName(`texto-proprio-${i}`),
+        async (_instance, state) => {
+          const index = new MemoryIndex(state.storage);
+          const path = "memory/notes/propria.md";
+          index.markAuthored([await gitBlobSha(text ?? "")]);
+          await index.applyCommit(new FakeVault().commit({ [path]: text ?? "" }));
+          return index.current(path, { reader: BUILDER }) !== null;
+        },
+      );
+      expect(seen, label).toBe(untainted);
     }
   });
 });

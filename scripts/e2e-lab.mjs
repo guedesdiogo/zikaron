@@ -356,6 +356,141 @@ async function requestDoesNotChooseTheWriter() {
 }
 
 /** #103: every check reads the memory, so the run starts once it no longer answers `rebuilding`. */
+/** The client's `/v1/status` (#115). */
+async function status(client) {
+  const json = await answered(client, "/v1/status", {});
+  if (json.ok !== true) throw new Error(`/v1/status refused: ${json.reason}`);
+  return json;
+}
+
+/** A file on GitHub: its blob SHA and its text. */
+async function vaultFile(path) {
+  const json = await github("GET", `contents/${path}`);
+  return { sha: json.sha, text: Buffer.from(json.content, "base64").toString("utf8") };
+}
+
+/** Writes a file through GitHub's contents API over the blob `sha`; the status, 409 included. */
+async function putFile(path, text, sha, message) {
+  const response = await fetch(`https://api.github.com/repos/${REPO}/contents/${path}`, {
+    method: "PUT",
+    headers: GITHUB_HEADERS,
+    body: JSON.stringify({ message, sha, content: Buffer.from(text, "utf8").toString("base64") }),
+  });
+  if (!response.ok && response.status !== 409) {
+    throw new Error(`GitHub PUT contents: ${response.status}`);
+  }
+  return response.status;
+}
+
+/** #115: the status answers, and a privileged client's count leaves the outside note out. */
+async function statusAnswers(outsidePath) {
+  const working = await until(120, async () => {
+    const json = await status("reader");
+    return json.index === "ready" && json.sync?.stopped === false && json.sync?.lastSyncAt !== null;
+  });
+  check("the status answers: the sync works and the index is ready", working);
+  const listed = await answered("builder", "/v1/pending", {});
+  const paths = Array.isArray(listed.notes) ? listed.notes.map((note) => note.path) : [];
+  check("builder's pending list leaves the outside note out", !paths.includes(outsidePath));
+  if (paths.length < 100) {
+    check(
+      "builder's pending count is its list's length",
+      (await status("builder")).pending === paths.length,
+    );
+  }
+}
+
+/** #115: a note the owner pushes with conflict markers counts as held, and shows in the core. */
+async function heldShows() {
+  const written = await call("reader", "/v1/write", {
+    source: "agent",
+    evidence: `e2e:${RUN}:retida`,
+    title: `${MARK} retida`,
+    body: "Linha A sintética.\n\nLinha B sintética.",
+    kind: "note",
+  });
+  const path = written.json?.path ?? "";
+  check("reader writes a note to hold", written.json?.ok === true && path !== "");
+  if (path === "" || !(await until(120, () => inVault(path)))) {
+    check("the note to hold reaches GitHub", false);
+    return;
+  }
+  const before = (await status("reader")).held;
+  const clean = await vaultFile(path);
+  const marked = clean.text.replace(
+    "Linha B sintética.",
+    "<<<<<<< HEAD\nLinha B, uma.\n=======\nLinha B, outra.\n>>>>>>> e2e",
+  );
+  await putFile(path, marked, clean.sha, "E2E: a note with conflict markers");
+  try {
+    const shown = await until(120, async () => {
+      if ((await status("reader")).held !== before + 1) return false;
+      const core = await answered("reader", "/v1/core", {});
+      const id = /^<memory-([0-9a-f]{16}) /.exec(core.text ?? "")?.[1];
+      const line = (core.text ?? "").split("\n")[1] ?? "";
+      return (
+        line.startsWith("zikaron:") &&
+        line.includes("held by a conflict") &&
+        line.endsWith(`[${id}]`)
+      );
+    });
+    check("a held note counts in the status and shows in the core's line", shown);
+  } finally {
+    const now = await vaultFile(path);
+    await putFile(path, clean.text, now.sha, "E2E: the note without markers");
+  }
+  check(
+    "the held count goes back once the owner pushes the note without markers",
+    await until(120, async () => (await status("reader")).held === before),
+  );
+}
+
+/** #115: a write the owner's overlapping edit beats counts as lost for its writer. */
+async function lostShows() {
+  const before = (await status("other")).lost.ownerWon;
+  for (const attempt of [1, 2]) {
+    const title = `${MARK} perdida ${attempt}`;
+    const body = "Linha A sintética.\n\nLinha E sintética.";
+    const first = await call("other", "/v1/write", {
+      source: "agent",
+      evidence: `e2e:${RUN}:perdida`,
+      title,
+      body,
+      kind: "note",
+    });
+    const path = first.json?.path ?? "";
+    if (path === "" || !(await until(120, () => inVault(path)))) {
+      check("the note to lose reaches GitHub", false);
+      return;
+    }
+    const committed = await vaultFile(path);
+    const second = await call("other", "/v1/write", {
+      source: "agent",
+      evidence: `e2e:${RUN}:perdida`,
+      title,
+      body: body.replace("Linha E sintética.", "Linha E, revista."),
+      kind: "note",
+      path,
+      version: first.json.version,
+    });
+    if (second.json?.ok !== true) {
+      check("other rewrites the note to lose", false);
+      return;
+    }
+    // The owner's edit over the same lines, `updated` included, on the first version.
+    const owners = committed.text
+      .replace(/^updated: .*$/m, "updated: 2026-12-01T00:00:00.000Z")
+      .replace("Linha E sintética.", "Linha E, do dono.");
+    if ((await putFile(path, owners, committed.sha, "E2E: the owner's edit")) === 409) continue;
+    check(
+      "a lost write shows up in the status",
+      await until(60, async () => (await status("other")).lost.ownerWon === before + 1),
+    );
+    return;
+  }
+  check("a lost write shows up in the status: not proven, the commit came first", false);
+}
+
 async function rebuilt() {
   const ready = await until(300, async () => {
     const result = await call("reader", "/v1/search", { query: MARK, k: 1 });
@@ -424,6 +559,9 @@ async function main() {
   check("reader writes what the owner said", said.json?.ok === true);
   const outsidePath = outside.json?.path ?? "";
   const saidPath = said.json?.path ?? "";
+
+  // 2a. The status (#115): it answers, and builder's count leaves the outside note out.
+  await statusAnswers(outsidePath);
 
   // 3. A scheduled-routine context does not write.
   const cron = await call("reader", "/v1/write", {
@@ -565,6 +703,10 @@ async function main() {
   } else {
     check("reader sees the note with synthetic secrets after the commit", false);
   }
+
+  // 8a. A held note and a lost write in the status (#115): they push to the vault.
+  await heldShows();
+  await lostShows();
 
   // 9. The aliases (#103): last, since it pushes to the vault.
   await aliases();

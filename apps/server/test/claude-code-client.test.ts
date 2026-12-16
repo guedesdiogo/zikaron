@@ -47,6 +47,32 @@ describe("the Claude Code client's contract", () => {
     expect(isServerBlock(recall.text)).toBe(true);
   });
 
+  it("accepts a core with the server's line (#115)", async () => {
+    vaultWith({
+      "memory/notes/lembrete-fixo.md":
+        "---\npinned: true\n---\n\n# Lembrete fixo\n\nSempre à vista.\n",
+      "memory/notes/pendente.md":
+        "---\norigin:\n  client: other\n  channel: tool\n  source: agent\n  review: pending\n---\n\n# Pendente\n\nEspera o sim.\n",
+    });
+    await flush();
+    const withNotes = await block("core");
+    expect(withNotes.paths).toContain("memory/notes/lembrete-fixo.md");
+    expect(withNotes.text.split("\n")[1]).toMatch(/^zikaron: 1 note you can see waits/);
+    expect(isServerBlock(withNotes.text)).toBe(true);
+  });
+
+  it("accepts a core with only the server's line (#115)", async () => {
+    vaultWith({
+      "memory/notes/pendente.md":
+        "---\norigin:\n  client: other\n  channel: tool\n  source: agent\n  review: pending\n---\n\n# Pendente\n\nEspera o sim.\n",
+    });
+    await flush();
+    const lineOnly = await block("core");
+    expect(lineOnly.paths).toEqual([]);
+    expect(lineOnly.text.split("\n")).toHaveLength(3);
+    expect(isServerBlock(lineOnly.text)).toBe(true);
+  });
+
   it("fits Claude Code's cap at the client's largest budget", async () => {
     const files: Record<string, string> = {};
     const notes = RECALL_LIMIT + 2;
