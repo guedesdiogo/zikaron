@@ -1,10 +1,10 @@
 # ADR-0009: The server may call models, capture sessions and write what a model concluded, within the trust rules
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-16
 - Issue: [#64](https://github.com/guedesdiogo/zikaron/issues/64), of [#43](https://github.com/guedesdiogo/zikaron/issues/43)
 - Amends: [ADR-0001](0001-identidade-e-confianca.md) §3 (the `session:` prefix of `evidence`), §4 (the server's own routine) and §5 (what each client receives), as [ADR-0003](0003-corrija-pela-palavra-do-dono.md) and [ADR-0006](0006-the-yes-and-the-clients-own-notes.md) left them; [ADR-0002](0002-extracao-do-kelpie.md), only for the vectors, the judge, the session summaries and the proposed facts
-- Based on the plan of #43, which Diogo approved in the conversation of 2026-12-16 («Sim, aprovo», "Yes, I approve"). This text waits for his acceptance
+- Accepted by Diogo in the conversation of 2026-12-16 («Aceito o ADR-0009», "I accept ADR-0009"), after he approved the plan of #43
 
 The numbers 0004 and 0005 are reserved ([#47](https://github.com/guedesdiogo/zikaron/issues/47) and [#49](https://github.com/guedesdiogo/zikaron/issues/49)), 0007 belongs to [#32](https://github.com/guedesdiogo/zikaron/issues/32) and 0008 to [#44](https://github.com/guedesdiogo/zikaron/issues/44).
 
