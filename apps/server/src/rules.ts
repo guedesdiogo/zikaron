@@ -26,7 +26,7 @@ export interface Previous {
   inCore: boolean;
   /** It waits for the owner's "yes". */
   pending: boolean;
-  /** The client that wrote it, when the server did. */
+  /** The client in its `origin`, when it has one. */
   client: string | null;
 }
 
@@ -36,6 +36,7 @@ export type WriteRefusal =
   | "owners_note"
   | "core_note"
   | "archived"
+  | "not_own"
   | "not_found";
 
 export type WriteDecision =
@@ -63,6 +64,7 @@ function evidenceLine(value: string | undefined): string | null {
  * - no write replaces an archived note or a core note;
  * - an owner-grade note is replaced only by the owner's word, that is, `source: owner` through
  *   the provider of a client with `ownerClaims` (Q6's "correct it", ADR-0003);
+ * - another client's note, too, is replaced only by the owner's word (ADR-0006);
  * - over a tainted version, the new one inherits the mark (`taint: inherited`).
  */
 export function decideWrite(
@@ -82,6 +84,7 @@ export function decideWrite(
     if (previous.archived) return { ok: false, reason: "archived" };
     if (previous.inCore) return { ok: false, reason: "core_note" };
     if (previous.ownerGrade && !ownersWord) return { ok: false, reason: "owners_note" };
+    if (previous.client !== client.name && !ownersWord) return { ok: false, reason: "not_own" };
   }
   // Only the owner's word that counts as the owner's goes straight in. That of a client without
   // `ownerClaims` stays pending and inferred, like a conclusion, until the "yes" in the vault (Q3).

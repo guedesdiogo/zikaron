@@ -1,7 +1,8 @@
 // The ADR-0001 trust model end to end, through the routes, with synthetic data: who reads what
 // (§5), the write rule (§4, amended by ADR-0003) and the recall fence (§6).
-import { beforeEach, describe, expect, it } from "vitest";
-import { flush, tool, useAccess, v1, vaultWith } from "./access.ts";
+import { runInDurableObject } from "cloudflare:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { flush, tool, useAccess, v1, vaultStub, vaultWith } from "./access.ts";
 
 beforeEach(async () => {
   await useAccess();
@@ -219,7 +220,20 @@ describe("writing (ADR-0001 §4)", () => {
   it("whoever writes over a tainted note passes the mark on", async () => {
     const backend = vaultWith();
     // Alan writes something read from outside: not even he gets it back before the "yes".
-    const outside = await v1("alan", "write", {
+    const alans = await v1("alan", "write", {
+      source: "external",
+      title: "Horário da feira",
+      body: "A feira abre às sete.",
+      kind: "note",
+    });
+    await flush();
+    expect(await v1("alan", "read", { path: alans.body.path })).toEqual(NOT_FOUND);
+    // Kelpie, neither exposed nor privileged, sees the notes of clients that aren't exposed.
+    expect((await v1("kelpie", "read", { path: alans.body.path })).body.text).toContain(
+      "origin: alan, from outside, pending",
+    );
+    // It also sees its own note from outside, and writes over it.
+    const outside = await v1("kelpie", "write", {
       source: "external",
       title: "Promoção da loja",
       body: "A loja da esquina está com promoção.",
@@ -227,10 +241,7 @@ describe("writing (ADR-0001 §4)", () => {
     });
     const path = outside.body.path as string;
     await flush();
-    expect(await v1("alan", "read", { path })).toEqual(NOT_FOUND);
-    // Kelpie, neither exposed nor privileged, sees the notes of clients that aren't exposed.
     const seen = (await v1("kelpie", "read", { path })).body;
-    expect(seen.text).toContain("origin: alan, from outside, pending");
     const rewritten = await tool("kelpie", "memory_write", {
       source: "agent",
       path,
@@ -248,6 +259,112 @@ describe("writing (ADR-0001 §4)", () => {
     expect((await v1("kelpie", "read", { path })).body.text).toContain(
       "origin: kelpie, conclusion, pending, inherited taint",
     );
+  });
+
+  it("a client doesn't rewrite or archive another client's note; the owner's word does", async () => {
+    const backend = vaultWith();
+    const memory = { title: "Oficina", body: "A oficina abre às oito.", kind: "note" };
+    const created = (await v1("alan", "write", { source: "agent", ...memory })).body;
+    const path = created.path as string;
+    await flush();
+    const before = backend.files()[path];
+    const version = (await v1("noah", "read", { path })).body.version;
+    const update = { ...memory, path, version, body: "A oficina abre às nove." };
+    expect((await v1("noah", "write", { ...update, source: "agent" })).body).toEqual({
+      ok: false,
+      reason: "not_own",
+    });
+    expect((await tool("noah", "memory_write", { ...update, source: "external" })).text).toContain(
+      "Refused (not_own)",
+    );
+    expect((await v1("noah", "archive", { path, version })).body).toEqual({
+      ok: false,
+      reason: "not_own",
+    });
+    expect((await tool("mac", "memory_archive", { path, version })).text).toContain(
+      "Refused (not_own)",
+    );
+    await flush();
+    expect(backend.files()[path]).toBe(before);
+    expect(await found("alan", "oficina abre")).toEqual([path]);
+    // Alan changes his own, and the owner's word changes it too.
+    const own = (await v1("alan", "write", { ...update, source: "agent" })).body;
+    expect(own).toMatchObject({ ok: true, action: "written", path });
+    await flush();
+    expect(
+      (
+        await v1("noah", "write", {
+          ...update,
+          version: own.version,
+          body: "A oficina abre às dez.",
+          source: "owner",
+          evidence: "telegram:msg/7",
+        })
+      ).body,
+    ).toMatchObject({ ok: true, action: "written", path });
+    await flush();
+    expect((await v1("alan", "read", { path })).body.text).toContain("origin: owner");
+  });
+
+  it('the "yes" stays with the version the owner read, when a newer one waits for the commit', async () => {
+    const backend = vaultWith();
+    const memory = { title: "Recado da loja", body: "A entrega chega na terça.", kind: "note" };
+    const created = (await v1("noah", "write", { source: "external", ...memory })).body;
+    const path = created.path as string;
+    await flush();
+    const read = backend.files()[path] ?? "";
+    expect(read).toContain("review: pending");
+    const unread = "A entrega chega na quinta.";
+    expect(
+      (
+        await v1("noah", "write", {
+          source: "external",
+          ...memory,
+          path,
+          version: created.version,
+          body: unread,
+        })
+      ).body,
+    ).toMatchObject({ ok: true, action: "written" });
+    const yes = read.replace(/^ {2}review: pending\n/m, "");
+    backend.push({ [path]: yes });
+    const logged = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await flush();
+    logged.mockRestore();
+    expect(backend.files()[path]).toBe(yes);
+    expect((await v1("alan", "read", { path })).body.text).toContain("na terça");
+    const aside = await runInDurableObject(vaultStub(), (_instance, state) =>
+      state.storage.sql.exec("SELECT client, path, content, reason FROM conflicts").toArray(),
+    );
+    expect(aside).toEqual([
+      { client: "noah", path, content: expect.stringContaining(unread), reason: "owner_won" },
+    ]);
+  });
+
+  it("the owner's edit of a note that stays pending still merges with a queued write", async () => {
+    const backend = vaultWith();
+    const memory = {
+      title: "Lista da viagem",
+      body: "Levar casaco.\n\nLevar remédio.\n\nLevar livro.",
+      kind: "note",
+    };
+    const created = (await v1("noah", "write", { source: "agent", ...memory })).body;
+    const path = created.path as string;
+    await flush();
+    const read = backend.files()[path] ?? "";
+    await v1("noah", "write", {
+      source: "agent",
+      ...memory,
+      path,
+      version: created.version,
+      body: memory.body.replace("livro", "dois livros"),
+    });
+    backend.push({ [path]: read.replace("casaco", "casaco e gorro") });
+    await flush();
+    const merged = backend.files()[path] ?? "";
+    expect(merged).toContain("casaco e gorro");
+    expect(merged).toContain("dois livros");
+    expect(merged).toContain("review: pending");
   });
 
   it("a note equal to one the reader can't see isn't \"already in memory\": it becomes another note", async () => {

@@ -65,7 +65,7 @@ export const TOOLS = [
   },
   {
     name: "memory_write",
-    description: `Writes a memory. Say in source whether it is your own conclusion (agent) or came from outside, from an email, page or document (external): through this tool, nothing counts as said by the owner, and every write waits for the owner's "yes". To change a note, pass the path and the version that memory_read or memory_search showed. The reply only confirms the write; ${DATA.toLowerCase()}`,
+    description: `Writes a memory. Say in source whether it is your own conclusion (agent) or came from outside, from an email, page or document (external): through this tool, nothing counts as said by the owner, and every write waits for the owner's "yes". To change a note you wrote, pass the path and the version that memory_read or memory_search showed; about another client's note, write a new one that links to it. The reply only confirms the write; ${DATA.toLowerCase()}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -87,7 +87,10 @@ export const TOOLS = [
         validFrom: { type: "string", description: "Date (YYYY-MM-DD) or date and time." },
         invalidAt: { type: "string", description: "Date (YYYY-MM-DD) or date and time." },
         abstract: { type: "string", description: "One line." },
-        path: { type: "string", description: "An existing note, to write its new version." },
+        path: {
+          type: "string",
+          description: "An existing note of yours, to write its new version.",
+        },
         version: { type: "string", description: "Required with path." },
         status: { type: "string", enum: [...STATUSES] },
         link: { type: "string", description: "The link of a document." },
@@ -108,7 +111,7 @@ export const TOOLS = [
   },
   {
     name: "memory_archive",
-    description: `Archives a note: it leaves the search and the recall and stays readable by its path. Pass the version memory_read showed. The reply only confirms the archiving; ${DATA.toLowerCase()}`,
+    description: `Archives a note you wrote: it leaves the search and the recall and stays readable by its path. Pass the version memory_read showed. The reply only confirms the archiving; ${DATA.toLowerCase()}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -142,7 +145,8 @@ const REASONS: Record<string, string> = {
     "The note counts as the owner's and does not change through this tool; write a new note.",
   core_note: "The note belongs to the core and only the owner changes it; write a new note.",
   archived: "The note is archived and does not change.",
-  not_own: 'Only a note you wrote, or one waiting for the owner\'s "yes", can be forgotten.',
+  not_own:
+    'The note is not yours: only the client that wrote it, or the owner, changes or archives it. To add something, write a new note that links to it. To forget it, it has to be waiting for the owner\'s "yes".',
   unauthorized: "Client not authorized.",
   vault_off: "The memory is off.",
   unavailable: "The memory did not answer; try again.",

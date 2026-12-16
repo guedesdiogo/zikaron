@@ -191,7 +191,7 @@ describe("GitHubVaultBackend", () => {
     const [tokenCall, ...rest] = github.calls;
     expect(tokenCall?.body).toEqual({
       repositories: ["vault"],
-      permissions: { contents: "write", pull_requests: "write", metadata: "read" },
+      permissions: { contents: "write", metadata: "read" },
     });
     const jwt = tokenCall?.authorization?.replace("Bearer ", "") ?? "";
     expect(JSON.parse(decodeBase64Text(jwt.split(".")[1] ?? ""))).toMatchObject({ iss: "123" });

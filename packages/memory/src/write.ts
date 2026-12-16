@@ -1,4 +1,4 @@
-import { Document, isMap, parseDocument } from "yaml";
+import { Document, isMap, isScalar, type Pair, parseDocument, Scalar, type YAMLMap } from "yaml";
 import { MAX_ENTITIES, normalizeEntities } from "./entities.ts";
 import { shortSha256 } from "./hash.ts";
 import { defaultTier, isScope, KINDS, type Kind, type Scope, TIERS, type Tier } from "./layout.ts";
@@ -182,6 +182,8 @@ export interface WrittenMemory {
  * removed, and the body is replaced. A caller that keeps a field, such as a `pinned` the owner set,
  * reads the existing note first. An existing frontmatter that can't be read is refused rather than
  * dropped with the owner's keys.
+ *
+ * A version that waits for the owner's "yes" ends with `origin` and `updated` (ADR-0006).
  */
 export async function writeMemory(
   input: MemoryInput,
@@ -245,11 +247,35 @@ export async function writeMemory(
   }
   // A `title` key would win over the heading, so it follows the new title.
   if (doc.has("title")) doc.set("title", title);
+  if (input.origin?.review === "pending") endWithReview(doc.contents as YAMLMap);
 
   return {
     id,
     text: `---\n${doc.toString({ lineWidth: 0, flowCollectionPadding: false })}---\n\n# ${title}\n\n${body}\n`,
   };
+}
+
+/**
+ * Puts `origin` and `updated` last, so `review: pending`, the last line of `origin`, has right
+ * below it a line that changes on every write. The owner's "yes" removes `review: pending`: merged
+ * with a later version, it overlaps with that line, and git gives a conflict instead of joining the
+ * "yes" with a body the owner didn't read. A comment above `updated` goes above `origin`.
+ */
+function endWithReview(map: YAMLMap): void {
+  const take = (key: string): Pair => {
+    const at = map.items.findIndex(
+      (pair) => (isScalar(pair.key) ? pair.key.value : pair.key) === key,
+    );
+    return map.items.splice(at, 1)[0] as Pair;
+  };
+  const pairs = [take("origin"), take("updated")] as const;
+  const comments = pairs.flatMap(({ key }) => (isScalar(key) && key.commentBefore) || []);
+  const [origin, updated] = pairs;
+  const key = new Scalar("origin");
+  if (comments.length > 0) key.commentBefore = comments.join("\n");
+  origin.key = key;
+  updated.key = new Scalar("updated");
+  map.items.push(origin, updated);
 }
 
 function hasAliases(doc: Document): boolean {
