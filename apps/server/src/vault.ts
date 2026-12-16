@@ -26,6 +26,8 @@ import {
   rebuildBatch,
   renderHits,
   retrieve,
+  type SearchHit,
+  similarNotes,
   type VaultChange,
   writeMemory,
   writtenAt,
@@ -73,6 +75,7 @@ import {
   type RecallResult,
   SEARCH_K,
   type SearchResult,
+  SIMILAR_LIMIT,
   type StatusResult,
   sameVersion,
   saysTheSame,
@@ -1089,39 +1092,46 @@ export class Vault extends DurableObject<VaultEnv> {
               reader: who.policy,
               includeArchived: options?.includeArchived === true,
             }).slice(0, k);
-      const found = hits.flatMap((hit) => {
-        const version = this.#memory.versionOf(hit.path, hit.commit);
-        if (version === null) return [];
-        const note: NoteHit = {
-          path: hit.path,
-          title: hit.title,
-          abstract: hit.abstract,
-          kind: hit.kind,
-          scope: version.scope,
-          validFrom: version.validFrom,
-          invalidAt: version.invalidAt,
-          archived: version.archived,
-          origin: provenanceLine(this.#memory, version, who.policy),
-          version: hit.current ? version.blobSha.slice(0, 12) : null,
-        };
-        return [{ note, start: bodyWithoutHeading(version.title, version.body).slice(0, 400) }];
-      });
-      return {
-        ok: true,
-        text: renderHits(
-          found.map(({ note, start }) => ({
-            ...note,
-            current: true,
-            start,
-            provenance: note.origin,
-          })),
-        ),
-        notes: found.map(({ note }) => note),
-      };
+      return { ok: true, ...this.#hitsOf(hits, who.policy) };
     } catch (error) {
       console.error("Vault: search failed", errorName(error));
       return { ok: false, reason: "unavailable" };
     }
+  }
+
+  /**
+   * Hits as the search shows them: each current note with its version and origin line, rendered
+   * in the fence. A hit whose version the index no longer has is dropped.
+   */
+  #hitsOf(hits: readonly SearchHit[], policy: ReaderPolicy): { text: string; notes: NoteHit[] } {
+    const found = hits.flatMap((hit) => {
+      const version = this.#memory.versionOf(hit.path, hit.commit);
+      if (version === null) return [];
+      const note: NoteHit = {
+        path: hit.path,
+        title: hit.title,
+        abstract: hit.abstract,
+        kind: hit.kind,
+        scope: version.scope,
+        validFrom: version.validFrom,
+        invalidAt: version.invalidAt,
+        archived: version.archived,
+        origin: provenanceLine(this.#memory, version, policy),
+        version: hit.current ? version.blobSha.slice(0, 12) : null,
+      };
+      return [{ note, start: bodyWithoutHeading(version.title, version.body).slice(0, 400) }];
+    });
+    return {
+      text: renderHits(
+        found.map(({ note, start }) => ({
+          ...note,
+          current: true,
+          start,
+          provenance: note.origin,
+        })),
+      ),
+      notes: found.map(({ note }) => note),
+    };
   }
 
   /**
@@ -1363,6 +1373,9 @@ export class Vault extends DurableObject<VaultEnv> {
           "Write a note",
           new Map([[candidate, null]]),
         );
+        if (queued.ok && queued.action === "written") {
+          return this.#withSimilar(queued, memory, policy);
+        }
         if (queued.ok || queued.reason !== "changed") return queued;
       }
       const same = this.#sameNote([candidate], memory, policy);
@@ -1373,6 +1386,31 @@ export class Vault extends DurableObject<VaultEnv> {
       reason: "invalid",
       problems: ["too many notes share this title; choose another"],
     };
+  }
+
+  /**
+   * A new note's answer with the similar notes its writer sees (#114), when there are any. The note
+   * is already accepted, so a failed lookup logs only the error's name and changes nothing.
+   */
+  #withSimilar(
+    answer: Extract<WriteNoteResult, { action: "written" }>,
+    memory: MemoryInput,
+    policy: ReaderPolicy,
+  ): WriteNoteResult {
+    try {
+      const hits = similarNotes(this.#memory, memory, {
+        now: Date.now(),
+        reader: policy,
+        exclude: [answer.path],
+        limit: SIMILAR_LIMIT,
+      });
+      const { text, notes } = this.#hitsOf(hits, policy);
+      if (notes.length === 0) return answer;
+      return { ...answer, similar: { text, paths: notes.map((note) => note.path) } };
+    } catch (error) {
+      console.error("Vault: similar notes failed", errorName(error));
+      return answer;
+    }
   }
 
   /**

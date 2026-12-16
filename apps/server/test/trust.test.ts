@@ -23,7 +23,9 @@ const found = async (
 
 /** The path and the version that a write over MCP confirmed. */
 function writtenAt(text: string): { path: string; version: string } {
-  const match = /^(?:Written|Already in the memory): (\S+), version ([0-9a-f]{12})\.$/.exec(text);
+  const match = /^(?:Written|Already in the memory): (\S+), version ([0-9a-f]{12})\.$/.exec(
+    text.split("\n")[0] ?? "",
+  );
   if (match === null) throw new Error(`not a write: ${text}`);
   return { path: match[1] as string, version: match[2] as string };
 }
