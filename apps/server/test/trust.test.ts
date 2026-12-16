@@ -920,8 +920,14 @@ describe("recall and the core (ADR-0001 §6)", () => {
     expect(core.tokens).toBeGreaterThan(1_000);
     expect(core.tokens).toBeLessThanOrEqual(4_000);
     expect(core.text).toMatch(/\norigin: owner \[[0-9a-f]{16}\]\n/);
+    // The profile doesn't fit 1,000 tokens: builder's two pending notes leave the line (#115).
     const small = (await v1("builder", "core")).body;
-    expect(small).toEqual({ text: "", tokens: 0, paths: [], omitted: 1 });
+    expect(small).toMatchObject({ paths: [], omitted: 1 });
+    expect((small.text as string).split("\n").slice(1, -1)).toEqual([
+      expect.stringMatching(/^zikaron: 2 notes you can see wait for the owner's "yes"\. /),
+      "",
+      "1 note didn't fit.",
+    ]);
     expect((await v1("builder", "core", { budgetTokens: 0 })).body.omitted).toBe(0);
   });
 

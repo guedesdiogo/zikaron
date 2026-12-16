@@ -2,9 +2,10 @@
 // server records to answer it. Only synthetic data.
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { ownTextUntainted } from "@zikaron/memory";
+import { coreBlock, MemoryIndex, ownTextUntainted } from "@zikaron/memory";
 import type { FakeVaultBackend } from "@zikaron/vault/fake";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { parseClients, readerPolicy } from "../src/identity.ts";
 import { replaceBackendForTesting, replaceRebuildForTesting } from "../src/index.ts";
 import type { MemoryWriteInput, NoteClaim, VaultStatus } from "../src/notes.ts";
 import { addUntainted } from "../src/vault.ts";
@@ -450,5 +451,112 @@ describe("the status (#115)", () => {
         [{ untainted: null }],
       ]);
     });
+  });
+});
+
+describe("the core's line (#115)", () => {
+  const DETAILS = "memory_status or /v1/status has the details.";
+  const PINNED = "---\npinned: true\n---\n\n# Lembrete fixo\n\nSempre à vista.\n";
+
+  async function core(client: ClientName): Promise<{ text: string; paths: string[] }> {
+    const answer = await stub().core(client);
+    if ("reason" in answer) throw new Error(answer.reason);
+    return answer;
+  }
+  const idOf = (text: string) => /^<memory-([0-9a-f]{16}) /.exec(text)?.[1] ?? "";
+  const lineOf = async (client: ClientName) => {
+    const { text } = await core(client);
+    const second = text.split("\n")[1] ?? "";
+    return second.startsWith("zikaron: ") ? second.replace(` [${idOf(text)}]`, "") : null;
+  };
+  /** The client's core, and `coreBlock` with no line over the same index, the ids replaced. */
+  async function today(client: ClientName) {
+    const clients = parseClients(env.ZIKARON_CLIENTS);
+    const configured = [...clients.values()].find((each) => each.name === client);
+    if (configured === undefined) throw new Error("no such client");
+    const answer = await core(client);
+    const expected = await runInDurableObject(stub(), (_instance, state) =>
+      coreBlock(new MemoryIndex(state.storage), {
+        agentId: client,
+        budgetTokens: 1_000,
+        now: Date.now(),
+        reader: readerPolicy(configured, clients),
+      }),
+    );
+    const plain = (text: string) => text.replaceAll(idOf(text), "x");
+    return { got: plain(answer.text), expected: plain(expected.text) };
+  }
+
+  it("says the sync stopped, in every client's core", async () => {
+    await started();
+    await setState("failures", "2");
+    for (const client of CLIENTS) {
+      expect(await lineOf(client), client).toBe(
+        `zikaron: the sync with GitHub stopped. ${DETAILS}`,
+      );
+    }
+  });
+
+  it("counts the pending notes the client sees, and is the whole block with no note", async () => {
+    await started();
+    for (const title of ["Primeira", "Segunda"]) {
+      await written("other", TOOL_AGENT, { title, body: "Texto.", kind: "note" });
+    }
+    const { text, paths } = await core("other");
+    expect(paths).toEqual([]);
+    expect(text.split("\n")).toEqual([
+      expect.stringMatching(/^<memory-[0-9a-f]{16} note=".*the server's, not a note: .*">$/),
+      `zikaron: 2 notes you can see wait for the owner's "yes". ${DETAILS} [${idOf(text)}]`,
+      `</memory-${idOf(text)}>`,
+    ]);
+  });
+
+  it("joins the clauses, and says one held note in the singular", async () => {
+    const backend = await started();
+    const note = await committed(backend, "other", TOOL_AGENT, "Retida");
+    backend.push({ [note.path]: withMarkers(note.text) });
+    await runAlarm(stub());
+    await written("other", TOOL_AGENT, { title: "Pendente", body: "Texto.", kind: "note" });
+    await setState("failures", "2");
+    expect(await lineOf("other")).toBe(
+      `zikaron: the sync with GitHub stopped; 2 notes you can see wait for the owner's "yes"; 1 of your notes is held by a conflict the owner has to resolve. ${DETAILS}`,
+    );
+  });
+
+  it("with nothing waiting, or when the counts fail, is today's core", async () => {
+    vaultWith({ "memory/notes/lembrete.md": PINNED });
+    await stub().read("README.md");
+    await setState("lifecycle_after", `${Date.now() + 60 * MINUTE}`);
+    const quiet = await today("other");
+    expect(quiet.got).toBe(quiet.expected);
+    expect(quiet.got).toContain("## Lembrete fixo");
+
+    await written("other", TOOL_AGENT, { title: "Pendente", body: "Texto.", kind: "note" });
+    expect(await lineOf("other")).not.toBeNull();
+    await sql("DROP TABLE held");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failing = await today("other");
+    expect(failing.got).toBe(failing.expected);
+    expect(failing.got).not.toContain("zikaron:");
+    expect(JSON.stringify(logged.mock.calls)).not.toContain("Pendente");
+  });
+
+  it("says the sync stopped to builder when a lone refused write of other's stopped the rounds", async () => {
+    const backend = await started();
+    const bad = await written("other", TOOL_AGENT, { title: "Ruim", body: "Texto.", kind: "note" });
+    refusing(backend, bad.path);
+    await runAlarm(stub());
+    await runAlarm(stub());
+    expect(await lineOf("builder")).toMatch(/^zikaron: the sync with GitHub stopped[;.]/);
+  });
+
+  it("gives builder no line for reader's tainted note or its own tainted held note", async () => {
+    const backend = await started();
+    await written("reader", TOOL_EXTERNAL, { title: "De fora", body: "Texto.", kind: "note" });
+    const tainted = await committed(backend, "builder", TOOL_EXTERNAL, "Externa do builder");
+    backend.push({ [tainted.path]: withMarkers(tainted.text) });
+    await runAlarm(stub());
+    expect(await lineOf("builder")).toBeNull();
+    expect((await status("builder")).held).toBe(0);
   });
 });

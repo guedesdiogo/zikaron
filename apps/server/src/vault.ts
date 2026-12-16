@@ -978,15 +978,49 @@ export class Vault extends DurableObject<VaultEnv> {
     if (who === null || budget === 0 || this.#backend() === null) return empty;
     try {
       if (!(await this.#memoryReady())) return REBUILDING;
+      const serverLine = this.#serverLine(who.policy);
       return coreBlock(this.#memory, {
         agentId: who.client.name,
         budgetTokens: budget,
         now: Date.now(),
         reader: who.policy,
+        ...(serverLine === null ? {} : { serverLine }),
       });
     } catch (error) {
       console.error("Vault: the core failed", errorName(error));
       return empty;
+    }
+  }
+
+  /**
+   * The core's line (#115): fixed text that says what waits for the owner, or null when nothing
+   * does. Lost and queued writes don't wait for the owner: the status has them. A failure here
+   * logs only the error's name and gives the core without the line: the line never costs the core.
+   */
+  #serverLine(policy: ReaderPolicy): string | null {
+    try {
+      const { pending, held } = this.#waiting(policy);
+      const clauses: string[] = [];
+      if (this.#stopped(Date.now())) clauses.push("the sync with GitHub stopped");
+      if (pending > 0) {
+        clauses.push(
+          pending === 1
+            ? `1 note you can see waits for the owner's "yes"`
+            : `${pending} notes you can see wait for the owner's "yes"`,
+        );
+      }
+      if (held > 0) {
+        clauses.push(
+          held === 1
+            ? "1 of your notes is held by a conflict the owner has to resolve"
+            : `${held} of your notes are held by a conflict the owner has to resolve`,
+        );
+      }
+      if (clauses.length === 0) return null;
+      return `zikaron: ${clauses.join("; ")}. memory_status or /v1/status has the details.`;
+    } catch (error) {
+      console.error("Vault: the core's line failed", errorName(error));
+      return null;
     }
   }
 
