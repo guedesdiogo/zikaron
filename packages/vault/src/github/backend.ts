@@ -83,10 +83,11 @@ export class GitHubVaultBackend implements VaultBackend {
       {
         method: "POST",
         headers: { ...HEADERS, authorization: `Bearer ${jwt}`, "content-type": "application/json" },
-        // Narrowed to the vault and to what the Context Store does, whatever else the App may do.
+        // Narrowed to the vault and to what the server does, whatever else the App may do. GitHub
+        // refuses a permission the App doesn't have, so this list stays within docs/staging.md's.
         body: JSON.stringify({
           repositories: [this.#name],
-          permissions: { contents: "write", pull_requests: "write", metadata: "read" },
+          permissions: { contents: "write", metadata: "read" },
         }),
       },
     );
