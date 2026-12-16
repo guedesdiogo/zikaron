@@ -2,9 +2,9 @@
 
 - Status: Accepted
 - Date: 2026-12-16
-- Issue: [#42](https://github.com/guedesdiogo/zikaron/issues/42)
-- Amends: [ADR-0001](0001-identidade-e-confianca.md) §1, where it puts Cloudflare Access and the deploy configuration behind the identity. ADR-0001 §2 to §6 stay as they are, now per tenant. Until Story 3.7 of #42, Access and the deploy configuration go on working for Diogo's vault (§8)
-- Accepted by Diogo in the conversation of 2026-12-16 («Sim, aprovo», "Yes, I approve"; the record is in #42)
+- Issue: [#44](https://github.com/guedesdiogo/zikaron/issues/44), of the epic [#42](https://github.com/guedesdiogo/zikaron/issues/42)
+- Amends: [ADR-0001](0001-identidade-e-confianca.md) §1, where it puts Cloudflare Access and the deploy configuration behind the identity. ADR-0001 §2 to §6 stay as they are, now per tenant. Until Story 3.7 of #42, Access and the deploy configuration go on working for the first tenant (§8)
+- Accepted by Diogo in the conversation of 2026-12-16 («Sim, aprovo», "Yes, I approve"; the record is in #42). The review of PR #45 came after it, and added what the decisions leave open or don't cover, in §3, §5, §7 and §8. No decision changed
 
 The numbers 0004 and 0005 are reserved ([#35](https://github.com/guedesdiogo/zikaron/issues/35), and the interface and the approval of notes, in Epic 5), 0006 belongs to [#37](https://github.com/guedesdiogo/zikaron/issues/37), and 0007 to [#32](https://github.com/guedesdiogo/zikaron/issues/32).
 
@@ -15,20 +15,21 @@ Zikaron serves one person. Cloudflare Access signs the clients in, and the vault
 Diogo wants customers on it (2026-12-16). In his words: «não quero precisar que o meu cliente precise obrigatoriamente ter uma conta na cloudflare, precisamos deixar isso transparente» ("I don't want my customer to need a Cloudflare account; it has to be transparent"). He also asked for the GitHub repositories to be configured per tenant, and for the setup to be as simple as possible, at worst a script the customer's AI follows.
 
 What stands in the way today:
-- **Access is our own administration panel.** The customer would not need a Cloudflare account, but Diogo would create each login and each service token by hand. The free plan stops at [50 users](https://www.cloudflare.com/plans/zero-trust-services/).
+- **Access is our own administration panel.** The customer would not need a Cloudflare account, but the operator would create each login and each service token by hand. The free plan stops at [50 users](https://www.cloudflare.com/plans/zero-trust-services/).
 - **One vault per deploy.** A second vault means a second Worker, with its own App, key, webhook and secrets.
 - **Setting up a vault takes about a dozen manual steps** ([production.md](../production.md)).
 
 ADR-0001 rejected MCP's OAuth for two reasons. The clients supported it unevenly: today, [Claude Code](https://code.claude.com/docs/en/mcp) and [Claude's custom connectors](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) sign in with it. And an agent has nobody to sign in for it: that still holds, and §2 answers it.
 
-It also rejected a token per client, stored hashed, because a request without one would reach the Worker. §2 reverses that: without Access there is no edge layer to keep, and the Consequences say what it costs.
+It also rejected a token per client, stored hashed, because a request without one would reach the Worker, and because Access gives rotation and expiry. §2 reverses that: without Access there is no edge layer to keep, and the Consequences say what it costs. The owner rotates a key by creating another and revoking the old one.
 
 ### Terms
 
 - **Tenant:** one vault, with its owner, its agents and its settings.
 - **Owner:** the person whose word the vault holds. Each tenant has exactly one, with one sign-in, and in this version each person has one tenant.
-- **Agent:** what ADR-0001 calls a client (`noah`, `mac`). The OAuth "client" is a different thing: the program that asks for access.
-- **Operator:** Diogo, who runs the server and invites people.
+- **Agent:** what ADR-0001 calls a client in the configuration. The OAuth "client" is a different thing: the program that asks for access.
+- **Operator:** who runs the server and invites people.
+- **First tenant:** the vault served before the customers. Its owner is also the operator, and what is particular to it is configuration, not part of the product.
 
 ## Decision
 
@@ -49,7 +50,7 @@ It also rejected a token per client, stored hashed, because a request without on
 
 ### 3. The tenant and the agent come from the credential
 
-- **No field, header, path or query of a request picks the tenant or the agent.** This is ADR-0001's rule for the client, extended to the tenant. There is no default tenant.
+- **No field, header, path or query of a request picks the tenant or the agent.** This is ADR-0001's rule for the client, extended to the tenant. There is no default tenant. The two exceptions are the signed webhook, where the ids in the body pick the tenant (§5), and the `workers.dev` address, which only leads to the first one (§8).
 - One function turns a credential into a tenant and an agent. It checks the agent in the directory (§4) on every request, so a revocation takes effect at once, even while the token store still has the token.
 - **Who the person is comes from one function too.** Every screen of Zikaron's interface asks it. An agent's token or key never counts as the person, and neither does an Access service token.
 - A missing, unknown or revoked credential gets the same 401. A good credential of a suspended tenant gets a 403 that says so, because its owner has to know.
@@ -70,14 +71,15 @@ It also rejected a token per client, stored hashed, because a request without on
 ### 5. One GitHub App, and proof of whose vault it is
 
 - All tenants of an environment share one GitHub App, with *Contents: Read and write* and *Metadata: Read-only*. The customer installs it on the vault's repository only.
-- **The App belongs to Diogo's account and is public,** because GitHub [only lets the owner's account install a private one](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/making-a-github-app-public-or-private). Anyone can install it. Without an invitation and the checks below, that leads to no vault, and Zikaron reads nothing from the repository.
+- **GitHub also lets a person install it on all their repositories.** Zikaron only asks for tokens of the vault's repository, but whoever had the App's key could ask for the others. The plan of Story 3.4 takes to Diogo whether such an installation is refused.
+- **The App belongs to the operator's account and is public,** because GitHub [only lets the owner's account install a private one](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/making-a-github-app-public-or-private). Anyone can install it. Without an invitation and the checks below, that leads to no vault, and Zikaron reads nothing from the repository.
 - **Being able to see an installation does not prove ownership.** [GitHub's list](https://docs.github.com/en/rest/apps/installations) includes the installations a mere collaborator can read, and the `installation_id` in the return address [can be forged](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/about-the-setup-url). A repository becomes a vault only when, asked with the person's own GitHub token:
   - it belongs to **the person's own account**, not to an organization;
   - the installation covers it;
   - it is private;
   - no other tenant uses it. Two would be two automatic writers, which ADR-0001 forbids;
   - it was never the vault of a deleted account. The record of §4 is gone with the account, so an agent's old text would pass as the owner's. For this check alone, the directory keeps the repository's id after a deletion.
-- **The directory keeps numeric ids,** never the name: a freed name can be taken by a stranger. A renamed repository keeps working.
+- **The directory keeps numeric ids,** never the name: a freed name can be taken by a stranger. A renamed repository keeps working. Today the server asks GitHub by name, and Story 3.2 changes that.
 - **GitHub confirms it again at every token.** An installation token lasts an hour, and is asked for one repository id. If the repository was transferred or the App removed, GitHub refuses the next one. So even with the webhook lost, the vault stops within the hour. For a transferred repository, this comes from how installations work and was not tested: Story 3.2 proves it before any customer, or adds the owner to the periodic check below.
 - **A repository that became public is different:** GitHub goes on giving tokens. So the periodic sync, every 15 minutes, also asks whether it is still private, and suspends the tenant if not.
 - **One webhook,** the App's, with one secret. After the signature, the ids in the body pick the tenant. It can only ask for a sync or suspend: nothing it says turns a tenant on.
@@ -97,18 +99,18 @@ Creating an agent, by sign-in or by key, asks for a name and one question, with 
 | Reads what other people write: email, messages, web pages | `exposed` |
 | Neither | neither |
 
-- **If it does both, the answer is the first,** and the screen says why: an agent that acts must not receive what came from outside without a "yes". This is how ADR-0001 §7 already treats Claude Code on Diogo's Mac.
+- **If it does both, the answer is the first,** and the screen says why: an agent that acts must not receive what came from outside without a "yes". This is how ADR-0001 §7 already treats Claude Code. The next item says where this falls short.
 - **What that answer does not cover:** such an agent is not `exposed`, so what it concludes from an email is tainted only if it says that the source is external. The note still waits for the "yes", but the owner's other `privileged` agents receive it. The plan of Story 3.3 takes this to Diogo before any customer.
-- **Diogo's agents keep the settings of ADR-0001 §7** and are not asked again. Noah stays `exposed`, although it has a terminal.
+- **The agents the first tenant already has keep their settings** (ADR-0001 §7) and are not asked again. One of them is `exposed` although it has a terminal, and it stays so.
 - `ownerClaims` starts off. The owner turns it on in the agent's screen, with the warning of ADR-0001.
 - **Signing in again picks an agent that exists, or creates one.** A name is never reused for another agent, and `zikaron` is the server's.
 - **Retiring an agent is not distrusting it.** A retired agent loses its credentials and its notes keep their trust. A distrusted one also has its notes tainted, which is what removing a client from the configuration does today.
 
 ### 8. Access and the new sign-in live at different addresses
 
-- **At the new address,** only Zikaron's own credentials work.
-- **At the `workers.dev` address,** Access stays in front, as today. Only an Access token works there, and it only ever leads to the first tenant. `/health` and the signed webhook stay outside Access, as today, until they move to the new address.
-- Nothing changes for Diogo, who signs in to the interface through Access, or for his agents, until they move. Then the `workers.dev` address is turned off, and the Access code goes away.
+- **At the new address,** only Zikaron's own credentials work, and an Access token is not read. `/health` and the signed webhook take neither.
+- **At the `workers.dev` address,** Access stays in front, as today. Only an Access token works there, a key of Zikaron's is not read, and it only ever leads to the first tenant. `/health` and the signed webhook stay outside Access, as today, until they move to the new address.
+- Nothing changes for the first tenant until it moves: its owner signs in to the interface through Access, and so do its agents, each with its token. Then the `workers.dev` address is turned off, and the Access code goes away.
 
 ## Consequences
 
@@ -123,16 +125,16 @@ Creating an agent, by sign-in or by key, asks for a name and one question, with 
 
 ## Alternatives considered
 
-- **Keep Access and add the customers to it.** No new door to build. Rejected: each customer depends on Diogo's manual work, and the price grows per user.
-- **Access as the OAuth server** ([Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/)). It solves the sign-in of MCP clients. Rejected: the customers would still be users of Diogo's organization, and there would be nowhere to ask what each agent is.
-- **One Worker per customer** in Diogo's account ([Workers for Platforms](https://developers.cloudflare.com/cloudflare-for-platforms/workers-for-platforms/platform/pricing/), US$ 25 a month with 1,000 scripts). It also isolates the code. Rejected: every release and every secret is multiplied by the number of customers. It can come back for a customer who pays for a dedicated server.
+- **Keep Access and add the customers to it.** No new door to build. Rejected: each customer depends on the operator's manual work, and the price grows per user.
+- **Access as the OAuth server** ([Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/)). It solves the sign-in of MCP clients. Rejected: the customers would still be users of the operator's organization, and there would be nowhere to ask what each agent is.
+- **One Worker per customer** in the operator's account ([Workers for Platforms](https://developers.cloudflare.com/cloudflare-for-platforms/workers-for-platforms/platform/pricing/), US$ 25 a month with 1,000 scripts). It also isolates the code. Rejected: every release and every secret is multiplied by the number of customers. It can come back for a customer who pays for a dedicated server.
 - **One Worker in the customer's account.** Rejected: it requires the Cloudflare account Diogo wants to avoid.
 - **One database for all notes, with a tenant column.** Rejected: one forgotten filter in one query leaks a vault.
 - **The agents inside each Durable Object.** One more wall between tenants. Rejected: the credential has to be looked up before knowing which object to open, and deleting an account would have one more place to clean.
 - **A GitHub App per customer.** It limits what one key reaches. Rejected: it brings the key, the ids and the webhook back to the customer's setup.
 - **Any repository the person administers,** organizations included. Rejected for now: it needs to know who can push, and to notice when the person stops being an administrator.
 - **A Worker for the App's key from the first customer.** Rejected for now: a compromised main Worker could still ask it for tokens, and with a few invited people the gain doesn't pay for a second deploy.
-- **A screen for the operator.** Rejected for now: with a few invited people, a script on Diogo's machine does the same, without a public page that can open everything.
+- **A screen for the operator.** Rejected for now: with a few invited people, a script on the operator's machine does the same, without a public page that can open everything.
 - **Sign-in by email.** It serves people without GitHub. Rejected for now: the vault is on GitHub.
 
 ## References
