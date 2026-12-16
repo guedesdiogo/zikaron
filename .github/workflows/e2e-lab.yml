@@ -5,6 +5,18 @@ name: E2E lab
 # log shows the rest, and only the secrets come out masked.
 on:
   workflow_dispatch:
+    # The check of a run after a recovery (#98, docs/lab.md): a run mark and `window` or `present`.
+    # Both empty is the full run; the script refuses anything else before any call. They reach the
+    # script only through `env:`, never written into `run:`.
+    inputs:
+      check:
+        description: "A run mark to check, instead of a full run"
+        type: string
+        default: ""
+      expect:
+        description: "window or present, with check"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -33,4 +45,6 @@ jobs:
           E2E_BUILDER_CLIENT_SECRET: ${{ secrets.E2E_BUILDER_CLIENT_SECRET }}
           E2E_OTHER_CLIENT_SECRET: ${{ secrets.E2E_OTHER_CLIENT_SECRET }}
           E2E_VAULT_TOKEN: ${{ secrets.E2E_VAULT_TOKEN }}
+          E2E_CHECK: ${{ inputs.check }}
+          E2E_EXPECT: ${{ inputs.expect }}
         run: node scripts/e2e-lab.mjs
