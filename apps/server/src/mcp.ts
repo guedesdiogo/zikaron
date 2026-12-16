@@ -136,7 +136,7 @@ export const TOOLS = [
 const REASONS: Record<string, string> = {
   not_found: "Note not found.",
   changed:
-    "The note changed since the given version, or has a write waiting for the commit: read it again and write with the version that shows up.",
+    "The note changed since the given version: read it again and write with the version that shows up.",
   scope_not_allowed: "This scope is not yours to write.",
   too_large: "The note is too large.",
   cron: "Scheduled routines do not write to the memory.",

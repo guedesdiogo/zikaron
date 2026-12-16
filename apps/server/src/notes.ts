@@ -83,7 +83,7 @@ export interface NoteHit {
   archived: boolean;
   /** The provenance line of ADR-0001 §6. */
   origin: string;
-  /** The version a write returns, or null when a write still waits for its commit. */
+  /** The version a write takes back; null only for a version that is no longer current. */
   version: string | null;
 }
 

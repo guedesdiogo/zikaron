@@ -1,5 +1,6 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { MemoryIndex } from "@zikaron/memory";
 import { FakeVaultBackend } from "@zikaron/vault/fake";
 import { describe, expect, it, vi } from "vitest";
 import { replaceBackendForTesting } from "../src/index.ts";
@@ -137,6 +138,37 @@ describe("Vault forget", () => {
     expect(await stub.forget(["memory/people/ana.md"])).toMatchObject({ ok: true });
     expect(await stub.read("memory/people/ana.md")).toBe(base);
     expect(await stub.held()).toHaveLength(1);
+  });
+
+  it("undoes the whole erasure when the index's rebuild fails, and the owner runs it again", async () => {
+    const backend = new FakeVaultBackend({
+      "README.md": "# Vault",
+      [ana]: clean,
+      [bia]: "# Bia\n",
+    });
+    replaceBackendForTesting(backend);
+    const stub = vault("forget-rebuild-fails");
+    await stub.read("README.md");
+    await stub.write("alfa", [{ path: ana, content: `${clean}\nGosta de café.\n` }], "x");
+    const named = () =>
+      runInDurableObject(stub, (_instance, state) =>
+        state.storage.sql.exec("SELECT count(*) AS n FROM queue WHERE path = ?", ana).toArray(),
+      );
+    expect(await named()).toEqual([{ n: 1 }]);
+    const thrown = vi.spyOn(MemoryIndex.prototype, "rebuildNow").mockImplementationOnce(() => {
+      throw new Error("the index failed");
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await stub.forget([ana])).toEqual({ ok: false, reason: "unavailable" });
+    // Only the error's name, never a path.
+    expect(JSON.stringify(logged.mock.calls)).not.toContain("ana");
+    thrown.mockRestore();
+    logged.mockRestore();
+    expect(await named()).toEqual([{ n: 1 }]);
+    const quiet = vi.spyOn(console, "log").mockImplementation(() => {});
+    expect(await stub.forget([ana])).toMatchObject({ ok: true, forgotten: 1 });
+    quiet.mockRestore();
+    expect(await named()).toEqual([{ n: 0 }]);
   });
 
   it("refuses paths it can't name, and does nothing with the vault off", async () => {

@@ -13,7 +13,7 @@ import {
   memoryPath,
   type NoteRef,
   needsMemory,
-  noteVersion,
+  noteVersionSync,
   pack,
   readNote as parseNote,
   provenanceLine,
@@ -660,15 +660,15 @@ export class Vault extends DurableObject<VaultEnv> {
           // same transaction: a catch-up never drops one, so the erasure is whole only with it.
           const head = this.#get("head") ?? "";
           const { steps, authored } = this.#visibleSteps();
-          const ids = steps.map(() => this.#stepId(head));
-          this.#memory.rebuildNow(
-            steps.map((changes, i) => ({ sha: ids[i] ?? "", committedAt: Date.now(), changes })),
-            authored,
-          );
-          const last = ids.at(-1) ?? "";
+          let id = "";
+          const commits = steps.map((changes) => {
+            id = this.#stepId(head);
+            return { sha: id, committedAt: Date.now(), changes };
+          });
+          this.#memory.rebuildNow(commits, authored);
           this.#set("index_head", head);
-          this.#set("index_commit", last);
-          this.#set("index_visible", last);
+          this.#set("index_commit", id);
+          this.#set("index_visible", id);
           return rows;
         });
       } catch (error) {
@@ -721,23 +721,19 @@ export class Vault extends DurableObject<VaultEnv> {
     await this.#catchUp();
   }
 
-  /** The file shows exactly the index's version: none of its writes waits in the queue. */
-  async #synced(text: string | null, version: IndexedVersion): Promise<boolean> {
-    return text !== null && (await gitBlobSha(text)) === version.blobSha;
-  }
-
   /**
    * A path's current version as the write rule reads it (ADR-0001 §4): the trust comes from the
    * index, with every client's configuration. A merge of the server's write with the owner's edit
-   * keeps the owner's lines and counts as the owner's, as in Kelpie (#160).
+   * keeps the owner's lines and counts as the owner's, as in Kelpie (#160), from the sync that
+   * made it, while it waits in the queue too.
    */
   #previous(found: IndexedVersion, client: Client, policy: ReaderPolicy): Previous {
     const trust = this.#memory.trust(found.path, policy) ?? { ownerGrade: false, tainted: true };
     const merged =
       this.#exec(
-        `SELECT 1 AS one FROM files f JOIN owner_merges m ON m.path = f.path AND m.content = f.content
-         WHERE f.path = ?`,
+        "SELECT 1 AS one FROM owner_merges WHERE path = ? AND content = ?",
         found.path,
+        this.#visible(found.path),
       ).length > 0;
     return {
       ownerGrade: trust.ownerGrade || merged,
@@ -750,16 +746,6 @@ export class Vault extends DurableObject<VaultEnv> {
       pending: found.origin?.review === "pending",
       client: found.origin?.client ?? null,
     };
-  }
-
-  /** The client of a path's latest queued write, if one waits. */
-  #queuedBy(path: string): string | null {
-    return (
-      this.#exec<{ client: string }>(
-        "SELECT client FROM queue WHERE path = ? ORDER BY id DESC LIMIT 1",
-        path,
-      )[0]?.client ?? null
-    );
   }
 
   /**
@@ -824,7 +810,8 @@ export class Vault extends DurableObject<VaultEnv> {
 
   /**
    * The notes that answer a search, for `memory_search`: the same search as the recall, as a list
-   * in the fence. 3 by default, 10 at most. A note with a write in the queue gives no version.
+   * in the fence. 3 by default, 10 at most. Each current note gives its version, the one every
+   * read shows, queued or committed.
    */
   async search(
     name: string,
@@ -850,28 +837,23 @@ export class Vault extends DurableObject<VaultEnv> {
               reader: who.policy,
               includeArchived: options?.includeArchived === true,
             }).slice(0, k);
-      const found = (
-        await Promise.all(
-          hits.map(async (hit) => {
-            const version = this.#memory.versionOf(hit.path, hit.commit);
-            if (version === null) return [];
-            const synced = await this.#synced(this.#visible(hit.path), version);
-            const note: NoteHit = {
-              path: hit.path,
-              title: hit.title,
-              abstract: hit.abstract,
-              kind: hit.kind,
-              scope: version.scope,
-              validFrom: version.validFrom,
-              invalidAt: version.invalidAt,
-              archived: version.archived,
-              origin: provenanceLine(this.#memory, version, who.policy),
-              version: hit.current && synced ? version.blobSha.slice(0, 12) : null,
-            };
-            return [{ note, start: bodyWithoutHeading(version.title, version.body).slice(0, 400) }];
-          }),
-        )
-      ).flat();
+      const found = hits.flatMap((hit) => {
+        const version = this.#memory.versionOf(hit.path, hit.commit);
+        if (version === null) return [];
+        const note: NoteHit = {
+          path: hit.path,
+          title: hit.title,
+          abstract: hit.abstract,
+          kind: hit.kind,
+          scope: version.scope,
+          validFrom: version.validFrom,
+          invalidAt: version.invalidAt,
+          archived: version.archived,
+          origin: provenanceLine(this.#memory, version, who.policy),
+          version: hit.current ? version.blobSha.slice(0, 12) : null,
+        };
+        return [{ note, start: bodyWithoutHeading(version.title, version.body).slice(0, 400) }];
+      });
       return {
         ok: true,
         text: renderHits(
@@ -942,8 +924,8 @@ export class Vault extends DurableObject<VaultEnv> {
    *   type and scope, and keeps what the memory left out. Without `path`, the memory goes where the
    *   title puts it, numbered when the path is taken, in the `global` scope by default, or in the
    *   client's own, an area or a project.
-   * - **Versions (Kelpie's #297):** `path` asks for the version the reader saw; a version written
-   *   later, or a write still in the queue, is `changed`, and nothing is written.
+   * - **Versions (Kelpie's #297):** `path` asks for the version the reader saw, queued or
+   *   committed; a version written later is `changed`, and nothing is written.
    * - **The rule decides** the origin and the level, and refuses: a scheduled routine (`cron`),
    *   `pinned`, an owner's note, a core note, an archived one or another client's. Over a tainted
    *   version, the new one inherits the mark.
@@ -1004,21 +986,22 @@ export class Vault extends DurableObject<VaultEnv> {
           ok: true,
           action: "unchanged",
           path: found.path,
-          version: await noteVersion(text),
+          version: noteVersionSync(text),
         };
       }
       const expected = this.#versionProblem(input.version);
       if (expected.problem !== null) {
         return { ok: false, reason: "invalid", problems: [expected.problem] };
       }
-      if (
-        !(await this.#synced(text, found)) ||
-        expected.version !== (await noteVersion(text)) ||
-        this.#visible(found.path) !== text
-      ) {
-        return { ok: false, reason: "changed" };
-      }
-      return await this.#queueNote(client.name, found.path, written, "Write a note");
+      if (expected.version !== noteVersionSync(text)) return { ok: false, reason: "changed" };
+      // The queue checks again that the note still shows what was read.
+      return await this.#queueNote(
+        client.name,
+        found.path,
+        written,
+        "Write a note",
+        new Map([[found.path, text]]),
+      );
     } catch (error) {
       if (error instanceof MemoryFormatError) {
         return { ok: false, reason: "invalid", problems: [...error.problems] };
@@ -1087,8 +1070,8 @@ export class Vault extends DurableObject<VaultEnv> {
 
   /**
    * A new note: where the title puts it, numbered when another note has the path. A note that
-   * already says the same is `unchanged` only when the reader sees it, or when it is the reader's
-   * own write still in the queue: a note the reader can't see is never revealed.
+   * already says the same is `unchanged` only when the reader sees it: a note the reader can't see
+   * is never revealed.
    */
   async #writeNew(
     client: Client,
@@ -1102,14 +1085,12 @@ export class Vault extends DurableObject<VaultEnv> {
     const memory = buildMemory(input, null, decision);
     if (!mayCreateIn(client.name, memory.scope)) return { ok: false, reason: "scope_not_allowed" };
     const text = (await writeMemory(memory, { at })).text;
-    const version = await noteVersion(text);
-    const twin = await this.#sameNote(
+    const twin = this.#sameNote(
       this.#memory
         .titled(memory.title, { scopes: [memory.scope], reader: policy, limit: 20 })
         .filter((hit) => hit.kind === memory.kind)
         .map((hit) => hit.path),
       memory,
-      client,
       policy,
     );
     if (twin !== null) return { ok: true, action: "unchanged", ...twin };
@@ -1117,11 +1098,19 @@ export class Vault extends DurableObject<VaultEnv> {
     const own = memoryPath(memory.scope, memory.kind, memory.title, date);
     for (let n = 1; n <= MAX_PATH_NUMBER; n += 1) {
       const candidate = n === 1 ? own : own.replace(/\.md$/, `-${n}.md`);
-      // From here to the queue, nothing awaits: another write can't take the path in between.
       if (this.#visible(candidate) === null) {
-        return await this.#queueNote(client.name, candidate, text, "Write a note", version);
+        // The queue takes the path only if it is still free; if another write took it meanwhile,
+        // the same candidate is looked at again.
+        const queued = await this.#queueNote(
+          client.name,
+          candidate,
+          text,
+          "Write a note",
+          new Map([[candidate, null]]),
+        );
+        if (queued.ok || queued.reason !== "changed") return queued;
       }
-      const same = await this.#sameNote([candidate], memory, client, policy);
+      const same = this.#sameNote([candidate], memory, policy);
       if (same !== null) return { ok: true, action: "unchanged", ...same };
     }
     return {
@@ -1132,47 +1121,38 @@ export class Vault extends DurableObject<VaultEnv> {
   }
 
   /**
-   * The first of these notes that already says the memory and that the reader may know exists: one
-   * it sees, with no write in the queue, or its own write still in the queue.
+   * The first of these notes that already says the memory and that the reader sees, queued or
+   * committed, under its policy.
    */
-  async #sameNote(
+  #sameNote(
     paths: readonly string[],
     memory: MemoryInput,
-    client: Client,
     policy: ReaderPolicy,
-  ): Promise<{ path: string; version: string } | null> {
+  ): { path: string; version: string } | null {
     for (const path of paths) {
       const text = this.#visible(path);
       const note = text === null ? null : parseNote(path, text);
       if (text === null || note === null || !saysTheSame(note, memory)) continue;
       const indexed = this.#memory.current(path, { reader: policy });
-      const queuedBy = this.#queuedBy(path);
-      const known =
-        queuedBy === null
-          ? indexed !== null && (await this.#synced(text, indexed))
-          : queuedBy === client.name;
-      if (known) return { path, version: await noteVersion(text) };
+      if (indexed?.blobSha === gitBlobShaSync(text))
+        return { path, version: noteVersionSync(text) };
     }
     return null;
   }
 
-  /** Queues a version; the commit summary never names the note. */
+  /**
+   * Queues a version over the text the operation read (`expected`); the commit summary never names
+   * the note. Its version is fixed now, the same git gives it at the commit.
+   */
   async #queueNote(
     client: string,
     path: string,
     content: string,
     summary: string,
-    version?: string,
+    expected: ReadonlyMap<string, string | null>,
   ): Promise<WriteNoteResult> {
-    const written = await this.write(client, [{ path, content }], summary);
-    if (written.ok) {
-      return {
-        ok: true,
-        action: "written",
-        path,
-        version: version ?? (await noteVersion(content)),
-      };
-    }
+    const written = await this.#write(client, [{ path, content }], summary, expected);
+    if (written.ok) return { ok: true, action: "written", path, version: noteVersionSync(content) };
     if (written.reason === "invalid_path") {
       return { ok: false, reason: "invalid", problems: ["the note's path can't be written"] };
     }
@@ -1207,12 +1187,15 @@ export class Vault extends DurableObject<VaultEnv> {
             : "not_own";
         return { ok: false, reason };
       }
-      if (!(await this.#synced(text, found)) || this.#visible(path) !== text) {
-        return { ok: false, reason: "changed" };
-      }
-      const written = await this.write(client.name, [{ path, content: null }], "Remove a note");
+      const written = await this.#write(
+        client.name,
+        [{ path, content: null }],
+        "Remove a note",
+        new Map([[path, text]]),
+      );
       if (written.ok) return { ok: true, path };
-      return { ok: false, reason: written.reason === "vault_off" ? "vault_off" : "unavailable" };
+      // The path and the size were checked above: the note changed, or the index failed.
+      return { ok: false, reason: written.reason === "changed" ? "changed" : "unavailable" };
     } catch (error) {
       console.error("Vault: forgetting a note failed", errorName(error));
       return { ok: false, reason: "unavailable" };
@@ -1254,18 +1237,19 @@ export class Vault extends DurableObject<VaultEnv> {
         return { ok: false, reason: "invalid", problems: [expected.problem] };
       }
       const before = parseNote(path, text);
-      if (
-        before === null ||
-        !(await this.#synced(text, found)) ||
-        expected.version !== (await noteVersion(text))
-      ) {
+      if (before === null || expected.version !== noteVersionSync(text)) {
         return { ok: false, reason: "changed" };
       }
       const memory = { ...buildMemory(archivedInput(before), before, decision), archived: true };
       const written = (await writeMemory(memory, { at: new Date().toISOString(), existing: text }))
         .text;
-      if (this.#visible(path) !== text) return { ok: false, reason: "changed" };
-      return await this.#queueNote(client.name, path, written, "Archive a note");
+      return await this.#queueNote(
+        client.name,
+        path,
+        written,
+        "Archive a note",
+        new Map([[path, text]]),
+      );
     } catch (error) {
       if (error instanceof MemoryFormatError) {
         return { ok: false, reason: "invalid", problems: [...error.problems] };
@@ -1444,7 +1428,8 @@ export class Vault extends DurableObject<VaultEnv> {
    * - **The new version carries everything else,** like `archiveNote`, and the previous one's
    *   `origin` as it is: archiving neither washes the taint off nor adds it, and the trust computed
    *   on read doesn't change.
-   * - A note with a queued write, or held, waits for the next day; one that can't be rewritten
+   * - A note with a queued write, which reads already show, or held, waits for the next day; one
+   *   that can't be rewritten
    *   (an unreadable frontmatter) stays as it is.
    */
   async #archiveTasks(
@@ -1462,7 +1447,8 @@ export class Vault extends DurableObject<VaultEnv> {
       }
       if ([SERVER_CLIENT, ...configured.names].some((name) => coreCarries(note, name))) continue;
       const file = this.#fileOf(note.path);
-      // The index shows the vault's version, with no held conflict and no queued write.
+      // The index shows what readers see, a queued write too: only the committed version is
+      // archived, with no held conflict and no queued write.
       if (file?.blob_sha !== note.blobSha || this.#queuedWrite(note.path) !== undefined) continue;
       if (
         file.authored !== file.blob_sha ||
