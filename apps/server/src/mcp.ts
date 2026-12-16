@@ -146,7 +146,7 @@ const REASONS: Record<string, string> = {
   core_note: "The note belongs to the core and only the owner changes it; write a new note.",
   archived: "The note is archived and does not change.",
   not_own:
-    'Another client wrote the note. To change or archive it, write a new note that links to it; to forget it, it has to be waiting for the owner\'s "yes".',
+    'The note is not yours: only the client that wrote it, or the owner, changes or archives it. To add something, write a new note that links to it. To forget it, it has to be waiting for the owner\'s "yes".',
   unauthorized: "Client not authorized.",
   vault_off: "The memory is off.",
   unavailable: "The memory did not answer; try again.",

@@ -14,7 +14,7 @@ Two gaps in the write rule let a text nobody approved end up with more trust tha
 
 **The "yes" could land on a body the owner did not read.** The "yes" is removing the `review: pending` line. While Diogo reads a pending note, its client may write a new version of it. Two merges can then join the two changes:
 - git's, on Diogo's device, when he pulls the new version. With `taint: inherited` between `review` and `updated`, the two changes touched separate lines, and git joined them with no conflict: the new body, without `review: pending`, in a blob of the owner's;
-- the server's, when the new version was still in the queue. It joins line by line, with the same result.
+- the server's, when the new version was still in the queue. It joins line by line, and the new body lost its `review: pending`. That blob is the server's, so it did not count as the owner's, but it left the pending list without anyone having read it.
 
 **A client could rewrite another client's pending note.** The rule protected the owner's notes, not each client's. With the path and the version, any client that saw a pending note could change its body or archive it. The review of PR #16 recorded this as allowed by ADR-0001.
 
@@ -37,6 +37,7 @@ Two gaps in the write rule let a text nobody approved end up with more trust tha
 ## Consequences
 
 - **Two clients may leave two pending notes about the same fact.** Diogo, or a later merge of notes, joins them.
+- **A client no longer closes another's task or delegation.** Setting `status: done` is a new version, so it is up to the client that wrote the note, or to the owner's word.
 - **A strategy that always favors one side hides the conflict.** With `-X ours` or `-X theirs`, git can still join the "yes" with a body that was not read. [clients.md](../clients.md#obsidian-through-git) says not to use it.
 - **A pending note written before this decision keeps its order** until its next version.
 
