@@ -80,7 +80,7 @@ export const TOOLS = [
   },
   {
     name: "memory_read",
-    description: `Reads a memory note by its path, in pages of up to ${READ_PAGE_CHARS} characters: pass the offset the previous page gives. It shows the version memory_write asks for to change the note. An archived note is read this way too. ${DATA}`,
+    description: `Reads a memory note by its path, in pages of up to ${READ_PAGE_CHARS} characters: pass the offset the previous page gives. Pass maxChars for a smaller page. It shows the version memory_write asks for to change the note. An archived note is read this way too. ${DATA}`,
     annotations: { title: "Read a note", ...READS },
     inputSchema: {
       type: "object",
@@ -90,6 +90,13 @@ export const TOOLS = [
           type: "integer",
           minimum: 0,
           description: "Where the page starts, as the previous page said.",
+        },
+        maxChars: {
+          type: "integer",
+          minimum: 1,
+          maximum: READ_PAGE_CHARS,
+          description:
+            "The most characters of the note this page shows. A page the cap cuts ends with a Truncated footer.",
         },
       },
       required: ["path"],
@@ -292,10 +299,13 @@ const CALLS: Record<string, (args: Args, vault: VaultStub, client: string) => Pr
       return ok(result.text === "" ? "No notes found." : result.text);
     },
     async memory_read(args, vault, client) {
-      const problems = argProblems(args, { path: "string", offset: "number" }, ["path"]);
+      const problems = argProblems(args, { path: "string", offset: "number", maxChars: "number" }, [
+        "path",
+      ]);
       if (problems.length > 0) return refusal({ reason: "invalid", problems });
       const result = await vault.readNote(client, args.path as string, {
         offset: args.offset as number | undefined,
+        maxChars: args.maxChars as number | undefined,
       });
       return result.ok ? ok(result.text) : refusal(result);
     },

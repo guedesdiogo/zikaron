@@ -70,12 +70,19 @@ export interface ReadPageOptions {
   version: string;
   /** The note's links the reader may follow; shown on the first page only. */
   links: readonly PageLink[];
+  /**
+   * The most characters of the note's body this page shows, after escaping (#121): floored, at
+   * least 1, and no change at or above the page's room.
+   */
+  maxChars?: number;
 }
 
 export interface Page {
   text: string;
   /** Where the next page starts, or null at the end. */
   nextOffset: number | null;
+  /** The cap is below the page's room and the note continues after this page (#121). */
+  truncated: boolean;
 }
 
 /**
@@ -133,8 +140,12 @@ export function readPage(version: PageVersion, options: ReadPageOptions): Page {
   const frame = (page: string, footer: string) =>
     `${open}\n${head}\n${meta}${link}\n\n${page}\n\n${links}${footer}\n${close}`;
   const room = READ_PAGE_CHARS - frame("", LONGEST_FOOTER).length;
+  const limit =
+    options.maxChars === undefined
+      ? room
+      : Math.min(room, Math.max(Math.floor(options.maxChars) || 1, 1));
   // The body's slice, escaped: escaping can lengthen it, so the slice shrinks until it fits.
-  let length = Math.min(Math.max(room, 0), body.length - start);
+  let length = Math.min(Math.max(limit, 0), body.length - start);
   let page = "";
   for (;;) {
     let slice = body.slice(start, start + length);
@@ -143,8 +154,8 @@ export function readPage(version: PageVersion, options: ReadPageOptions): Page {
       slice = slice.slice(0, -1);
     }
     page = inert(slice);
-    if (page.length <= room || length <= 0) break;
-    length -= page.length - room;
+    if (page.length <= limit || length <= 0) break;
+    length -= page.length - limit;
   }
   // Always move on: at least a character, even a lone half of a surrogate pair.
   if (length <= 0 && start < body.length) {
@@ -152,8 +163,12 @@ export function readPage(version: PageVersion, options: ReadPageOptions): Page {
     page = inert(body.slice(start, start + length));
   }
   const next = start + length < body.length ? start + length : null;
-  const footer = next === null ? "End of the note." : `Continues: read again with offset ${next}.`;
-  return { text: frame(page, footer), nextOffset: next };
+  const truncated = limit < room && next !== null;
+  const footer =
+    next === null
+      ? "End of the note."
+      : `${truncated ? "Truncated" : "Continues"}: read again with offset ${next}.`;
+  return { text: frame(page, footer), nextOffset: next, truncated };
 }
 
 /** A note as search shows it. */

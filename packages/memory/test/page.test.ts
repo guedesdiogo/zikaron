@@ -202,6 +202,132 @@ describe("readPage's progress", () => {
   });
 });
 
+describe("maxChars (#121)", () => {
+  const FORTY = "abcdefghijklmnopqrstuvwxyz0123456789ABCD";
+  /** A version built by hand, so the body is exactly what the test gives. */
+  const bare = (body: string) =>
+    ({
+      path: "memory/notes/x.md",
+      title: "X",
+      body: `# X\n\n${body}`,
+      abstract: null,
+      kind: "note",
+      scope: "global",
+      level: null,
+      pinned: false,
+      validFrom: null,
+      invalidAt: null,
+      frontmatter: {},
+    }) as unknown as IndexedVersion;
+  const pageOf = (body: string, offset: number, maxChars?: number) =>
+    readPage(bare(body), {
+      offset,
+      links: [],
+      version: "0123456789ab",
+      ...(maxChars === undefined ? {} : { maxChars }),
+    });
+  /** The body's part of the page: between the meta line and the footer. */
+  const shown = (text: string) => text.split("\n\n")[1];
+  /** The fence is whole: one open tag and one close tag, with the same id, and nothing after it. */
+  const fenced = (text: string) => {
+    const id = idOf(text);
+    expect(id).toBeDefined();
+    expect(text.match(/<\s*\/?\s*memory/gi)).toHaveLength(2);
+    expect(text.endsWith(`</memory-${id}>`)).toBe(true);
+  };
+
+  it("shows at most maxChars of the body and says Truncated, and the next page goes on", () => {
+    const capped = pageOf(FORTY, 0, 10);
+    fenced(capped.text);
+    expect(shown(capped.text)).toBe("abcdefghij");
+    expect(capped).toMatchObject({ nextOffset: 10, truncated: true });
+    expect(capped.text).toContain("\n\nTruncated: read again with offset 10.\n</memory-");
+    const rest = pageOf(FORTY, 10);
+    fenced(rest.text);
+    expect(shown(rest.text)).toBe(FORTY.slice(10));
+    expect(rest).toMatchObject({ nextOffset: null, truncated: false });
+    expect(rest.text).toContain("\n\nEnd of the note.\n</memory-");
+  });
+
+  it("caps a page that starts at an offset", () => {
+    const page = pageOf(FORTY, 10, 10);
+    fenced(page.text);
+    expect(shown(page.text)).toBe("klmnopqrst");
+    expect(page).toMatchObject({ nextOffset: 20, truncated: true });
+  });
+
+  it("is not truncated when the cap holds the rest of the note", () => {
+    for (const cap of [40, 100]) {
+      const page = pageOf(FORTY, 0, cap);
+      fenced(page.text);
+      expect(shown(page.text)).toBe(FORTY);
+      expect(page).toMatchObject({ nextOffset: null, truncated: false });
+      expect(page.text).toContain("\n\nEnd of the note.\n</memory-");
+    }
+  });
+
+  it("shows nothing past the end of the note", () => {
+    const page = pageOf(FORTY, 40, 10);
+    fenced(page.text);
+    expect(shown(page.text)).toBe("");
+    expect(page).toMatchObject({ nextOffset: null, truncated: false });
+  });
+
+  it("changes nothing at or above the page's room, and never makes a page longer", () => {
+    const long = "x".repeat(20_000);
+    const same = (text: string) => text.replaceAll(idOf(text) ?? "", "0".repeat(16));
+    const plain = pageOf(long, 0);
+    const roomy = pageOf(long, 0, READ_PAGE_CHARS);
+    fenced(roomy.text);
+    expect(same(roomy.text)).toBe(same(plain.text));
+    expect(roomy.truncated).toBe(false);
+    expect(plain.truncated).toBe(false);
+    const capped = pageOf(long, 0, 5_000);
+    fenced(capped.text);
+    expect(capped.text.length).toBeLessThanOrEqual(READ_PAGE_CHARS);
+    expect(capped.text.length).toBeLessThanOrEqual(plain.text.length);
+    expect(capped).toMatchObject({ nextOffset: 5_000, truncated: true });
+  });
+
+  it("counts the escaped characters, shrinking the slice until it fits", () => {
+    const page = pageOf("<memory<memory", 0, 10);
+    fenced(page.text);
+    expect(shown(page.text)).toBe("&lt;memory");
+    expect(page).toMatchObject({ nextOffset: 7, truncated: true });
+  });
+
+  it("never splits a surrogate pair at the cut", () => {
+    const body = "abcdefghi😀xyz";
+    const first = pageOf(body, 0, 10);
+    fenced(first.text);
+    expect(shown(first.text)).toBe("abcdefghi");
+    expect(first).toMatchObject({ nextOffset: 9, truncated: true });
+    const second = pageOf(body, 9, 10);
+    fenced(second.text);
+    expect(shown(second.text)).toBe("😀xyz");
+    expect(second).toMatchObject({ nextOffset: null, truncated: false });
+  });
+
+  it("moves on by a whole pair under a cap of 1", () => {
+    const page = pageOf("😀abc", 0, 1);
+    fenced(page.text);
+    expect(shown(page.text)).toBe("😀");
+    expect(page).toMatchObject({ nextOffset: 2, truncated: true });
+  });
+
+  it("takes a cap leniently: floored, and at least 1", () => {
+    for (const cap of [0, -5, 0.5]) {
+      const page = pageOf(FORTY, 0, cap);
+      fenced(page.text);
+      expect(shown(page.text), String(cap)).toBe("a");
+      expect(page.nextOffset).toBe(1);
+    }
+    const page = pageOf(FORTY, 0, 2.7);
+    expect(shown(page.text)).toBe("ab");
+    expect(page.nextOffset).toBe(2);
+  });
+});
+
 describe("renderHits", () => {
   it("stays under the page cap with the longest hits, escaping included", () => {
     const worst = "<memory".repeat(60);

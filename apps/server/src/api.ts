@@ -93,11 +93,16 @@ const ROUTES: Record<string, (body: Body, vault: VaultStub, client: string) => P
       );
     },
     async read(body, vault, client) {
-      const problems = fieldProblems(body, { path: "string", offset: "number" }, ["path"]);
+      const problems = fieldProblems(
+        body,
+        { path: "string", offset: "number", maxChars: "number" },
+        ["path"],
+      );
       if (problems.length > 0) return invalid(...problems);
       return answer(
         await vault.readNote(client, body.path as string, {
           offset: body.offset as number | undefined,
+          maxChars: body.maxChars as number | undefined,
         }),
       );
     },

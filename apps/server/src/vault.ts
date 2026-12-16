@@ -1383,12 +1383,12 @@ export class Vault extends DurableObject<VaultEnv> {
   /**
    * A note, one page at a time, for `memory_read`: the index's version the reader can see, archived
    * too, and on the first page the links it can follow. Anything else is "not found", whether it
-   * exists or not.
+   * exists or not. `maxChars` makes the page smaller, and `truncated` says the cap cut it (#121).
    */
   async readNote(
     name: string,
     path: string,
-    options: { offset?: number | null | undefined } = {},
+    options: { offset?: number | null | undefined; maxChars?: number | null | undefined } = {},
   ): Promise<ReadResult> {
     const notFound: ReadResult = { ok: false, reason: "not_found" };
     const who = this.#who(name);
@@ -1418,8 +1418,16 @@ export class Vault extends DurableObject<VaultEnv> {
         links,
         version: shown,
         provenance: provenanceLine(this.#memory, version, reader),
+        ...(typeof options.maxChars === "number" ? { maxChars: options.maxChars } : {}),
       });
-      return { ok: true, path, text: page.text, nextOffset: page.nextOffset, version: shown };
+      return {
+        ok: true,
+        path,
+        text: page.text,
+        nextOffset: page.nextOffset,
+        version: shown,
+        truncated: page.truncated,
+      };
     } catch (error) {
       console.error("Vault: reading a note failed", errorName(error));
       return { ok: false, reason: "unavailable" };
