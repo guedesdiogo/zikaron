@@ -126,7 +126,15 @@ type Invalid = { ok: false; reason: "invalid"; problems: string[] };
 export type SearchResult = { ok: true; text: string; notes: NoteHit[] } | Failure | Invalid;
 
 export type ReadResult =
-  | { ok: true; path: string; text: string; nextOffset: number | null; version: string }
+  | {
+      ok: true;
+      path: string;
+      text: string;
+      nextOffset: number | null;
+      version: string;
+      /** The page's `maxChars` cut it: the cap is below the page's room and the note goes on. */
+      truncated: boolean;
+    }
   | { ok: false; reason: "not_found" }
   | Failure;
 

@@ -241,6 +241,7 @@ describe("the /v1 API", () => {
     ["search", { query: "café", includeArchived: "sim" }, "`includeArchived` must be a boolean"],
     ["search", {}, "`query` is required"],
     ["read", { path: "memory/notes/a.md", offset: "0" }, "`offset` must be a number"],
+    ["read", { path: "memory/notes/a.md", maxChars: "10" }, "`maxChars` must be a number"],
     ["write", { title: "A", body: "B", kind: "note" }, "`source` is required"],
     ["write", { source: "dono", title: "A", body: "B", kind: "note" }, "`source` must be owner"],
     ["forget", {}, "`path` is required"],
@@ -284,6 +285,30 @@ describe("the /v1 API", () => {
       omitted: 0,
       status: "vault_off",
     });
+  });
+});
+
+describe("memory_read and /v1/read with maxChars (#121)", () => {
+  const PATH = "memory/notes/quarenta.md";
+  beforeEach(() => {
+    vaultWith({ [PATH]: "# Quarenta\n\nabcdefghijklmnopqrstuvwxyz0123456789ABCD\n" });
+  });
+
+  it("memory_read shows at most maxChars of the note, says Truncated and keeps the fence", async () => {
+    const { text, isError } = await tool("builder", "memory_read", { path: PATH, maxChars: 10 });
+    expect(isError).toBe(false);
+    expect(text).toContain("\n\nabcdefghij\n\nTruncated: read again with offset 10.\n</memory-");
+    const id = /^<memory-([0-9a-f]{16}) /.exec(text)?.[1];
+    expect(id).toBeDefined();
+    expect(text.endsWith(`</memory-${id}>`)).toBe(true);
+  });
+
+  it("/v1/read answers truncated, and false without a cap", async () => {
+    const capped = await v1("builder", "read", { path: PATH, maxChars: 10 });
+    expect(capped.status).toBe(200);
+    expect(capped.body).toMatchObject({ ok: true, truncated: true, nextOffset: 10 });
+    const whole = await v1("builder", "read", { path: PATH });
+    expect(whole.body).toMatchObject({ ok: true, truncated: false, nextOffset: null });
   });
 });
 
@@ -374,6 +399,14 @@ describe("MCP", () => {
     expect(described("memory_pending")).toContain(`up to ${PENDING_LIMIT}`);
     const search = tools.find((each) => each.name === "memory_search") as (typeof TOOLS)[0];
     expect(search.inputSchema.properties.k.maximum).toBe(MAX_SEARCH_K);
+    const read = tools.find((each) => each.name === "memory_read") as unknown as {
+      inputSchema: { properties: Record<string, unknown> };
+    };
+    expect(read.inputSchema.properties.maxChars).toMatchObject({
+      type: "integer",
+      minimum: 1,
+      maximum: READ_PAGE_CHARS,
+    });
   });
 
   it("answers the JSON-RPC errors", async () => {
@@ -446,6 +479,7 @@ describe("MCP", () => {
     for (const [name, args, problem] of [
       ["memory_search", {}, "`query` is required"],
       ["memory_read", { path: 3 }, "`path` must be a string"],
+      ["memory_read", { path: "memory/notes/a.md", maxChars: "10" }, "`maxChars` must be a number"],
       ["memory_write", { title: "A", body: "B", kind: "note" }, "`source` is required"],
       ["memory_forget", {}, "`path` is required"],
       ["memory_archive", { path: "memory/notes/a.md" }, "`version` is required"],
