@@ -307,6 +307,15 @@ const AWS_TAIL = "FAKEFAKEFAKEFAKE";
 const Z19 = "Z".repeat(19);
 const Z42 = "Z".repeat(42);
 const A20 = "A".repeat(20);
+const FAKE_VALUE = "FAKEfake0123456789abcdef";
+const HEX64 = "0123456789abcdef".repeat(4);
+const HEX48 = "0123456789abcdef".repeat(3);
+const AIM_KEY = join("ai", "m_", AIM_TAIL);
+const AMS_KEY = join("am", "s_", AIM_TAIL);
+const SKB_FAKE = "fake0000".repeat(16);
+const FAKE_AWS_KEY = join("AK", "IA", AWS_TAIL);
+const NIL_UUID = "00000000-0000-0000-0000-000000000000";
+const AIM_Z42 = join("ai", "m_", Z42, "A.YYYYYYY");
 
 /**
  * ai-memory's tests at 6510ede35, by name: the input and the fragments of its secret. Our assertion
@@ -469,6 +478,269 @@ const AI_MEMORY_REDACTED: (readonly [test: string, input: string, ...secrets: st
     "eyJ",
     "C".repeat(10),
   ],
+  // Its case 5.
+  ...[
+    join("X-Api-Key: ", AIM_Z42),
+    join("X-Api-Key: prefix1234_", AIM_Z42),
+    join("token: ", AIM_Z42),
+    join('token = "prefix_', AIM_Z42, '"'),
+    join(
+      String.raw`{"stdout":"{\"token\":\"`,
+      AIM_Z42,
+      String.raw`\",\"attempts\":0}\n","interrupted":false}`,
+    ),
+  ].map(
+    (input) =>
+      [
+        "overlapping_credential_rules_redact_the_entire_outer_credential",
+        input,
+        Z42,
+        "YYYYYYY",
+        "prefix",
+      ] as const,
+  ),
+  ...[
+    join(
+      String.raw`{"stdout":"{\"url\":\"http://127.0.0.1:0/hook?event=post-tool-use\",\"body\":\"...\",\"created_ms\":0,\"auth_mode\":\"static\",\"token\":\"`,
+      HEX64,
+      String.raw`\",\"attempts\":0}\n","stderr":"","interrupted":false}`,
+    ),
+    `{"token":"${HEX64}"}`,
+    String.raw`{"stdout":"{\\\"token\\\":\\\"${HEX64}\\\"}"}`,
+    `token = "${HEX64}"\n`,
+    `token: '${HEX64}'\n`,
+    `TOKEN=${HEX64}`,
+  ].map((input) => ["ai_memorys_own_credentials_are_redacted", input, HEX64] as const),
+  ...[`{"token":"${AIM_KEY}","id":"k1"}`, `$ cat hook-key\n${AIM_KEY}\n`].map(
+    (input) => ["ai_memorys_own_credentials_are_redacted", input, AIM_TAIL] as const,
+  ),
+  ["ai_memorys_own_credentials_are_redacted", `Cookie: ai_memory_session=${AMS_KEY}`, AIM_TAIL],
+  ...[
+    `SECRET_KEY_BASE=${SKB_FAKE}`,
+    `export SECRET_KEY_BASE=${SKB_FAKE}`,
+    `SECRET_KEY_BASE: ${SKB_FAKE}`,
+    `secret_key_base: ${SKB_FAKE}`,
+    `secret_key_base = '${SKB_FAKE}'`,
+    `  secret_key_base: "${SKB_FAKE}",`,
+    `{"secret_key_base":"${SKB_FAKE}"}`,
+    `:secret_key_base => "${SKB_FAKE}"`,
+    `"SECRET_KEY_BASE" => "${SKB_FAKE}"`,
+    `%{"secret_key_base" => "${SKB_FAKE}"}`,
+    `"STRIPE_SECRET" => "${SKB_FAKE}"`,
+  ].map((input) => ["scrubs_rails_and_phoenix_secret_key_base", input, SKB_FAKE] as const),
+  ...[
+    `{"password" => "${FAKE_VALUE}"}`,
+    `{:password => '${FAKE_VALUE}'}`,
+    `$cfg = ['password' => '${FAKE_VALUE}'];`,
+    `password => ${FAKE_VALUE}`,
+    `%{"apiKey" => "${FAKE_VALUE}"}`,
+    `{'clientSecret'=>'${FAKE_VALUE}'}`,
+  ].map(
+    (input) => ["auth_header_pattern_accepts_a_hash_rocket_separator", input, FAKE_VALUE] as const,
+  ),
+  ["auth_header_pattern_accepts_a_hash_rocket_separator", `{"token" => "${HEX48}"}`, HEX48],
+  // Ours differs: a `token` value under their bare-key floor is redacted.
+  [
+    "auth_header_pattern_accepts_a_hash_rocket_separator",
+    '{"token" => "short-value"}',
+    "short-value",
+  ],
+  ...(
+    [
+      [
+        String.raw`{"stdout":"{\"db_password\": \"correct-horse-battery\"}\n","stderr":"","interrupted":false}`,
+        "correct-horse-battery",
+      ],
+      [
+        String.raw`{"stdout":"{\"OPENAI_API_KEY\": \"FAKEfake0123456789abcd\"}\n"}`,
+        "FAKEfake0123456789abcd",
+      ],
+      [String.raw`{"stdout":"password = \"correct-horse-battery\"\n"}`, "correct-horse-battery"],
+      [
+        String.raw`{"stdout":"{\"Authorization\": \"Basic YWRtaW46c2VjcmV0cGFzc3dvcmQ=\"}\n"}`,
+        "YWRtaW46c2VjcmV0cGFzc3dvcmQ=",
+      ],
+      [
+        String.raw`{"stdout":"{\u0022api_key\u0022: \u0022FAKEfake0123456789abcdef\u0022}"}`,
+        FAKE_VALUE,
+      ],
+      [
+        String.raw`{"stdout":"{\"env\": \"{\\\"db_password\\\":\\\"correct-horse-battery\\\"}\"}\n"}`,
+        "correct-horse-battery",
+      ],
+      [
+        String.raw`{"stdout":"DB_HOST=localhost\nLITESTREAM_ACCESS_KEY_ID=fake0000fake0000fake0000fake0000\n"}`,
+        "fake0000fake0000fake0000fake0000",
+      ],
+      [join(String.raw`{"stdout":"region=us-east-1\n`, FAKE_AWS_KEY, String.raw`\n"}`), AWS_TAIL],
+      [String.raw`{"stdout":"> X-Api-Key:\tFAKEfake0123456789abcdef\n"}`, FAKE_VALUE],
+    ] as const
+  ).map(
+    ([input, secret]) =>
+      ["scrubs_secret_values_inside_an_escaped_json_tool_result", input, secret] as const,
+  ),
+  ...(
+    [
+      [
+        String.raw`{"stdout":"{\"db_password\":\"correct-horse-battery\"}","stderr":"","interrupted":false}`,
+        "correct-horse-battery",
+      ],
+      [
+        join(
+          String.raw`{"stdout":"{\"DB_PASSWORD\":\"`,
+          FAKE_AWS_KEY,
+          String.raw`\"}","stderr":"","interrupted":false}`,
+        ),
+        AWS_TAIL,
+      ],
+      [
+        join(
+          String.raw`{"stdout":"{\"db_password\":\"`,
+          "sk",
+          "-",
+          FAKE_VALUE,
+          String.raw`\"}","stderr":"","interrupted":false}`,
+        ),
+        FAKE_VALUE,
+      ],
+      [
+        String.raw`{"stdout":"{\"SESSION_SECRET\":\"short\"}","stderr":"","interrupted":false}`,
+        "short",
+      ],
+      [
+        String.raw`{"stdout":"{\"env\":\"{\\\"DB_PASSWORD\\\":\\\"correct-horse-battery\\\"}\"}","stderr":"","interrupted":false}`,
+        "correct-horse-battery",
+      ],
+      [
+        String.raw`{"stdout":"{\"DB_PASSWORD\":\"a\\\"b\\\\c-correct-horse\"}","stderr":"","interrupted":false}`,
+        "correct-horse",
+      ],
+    ] as const
+  ).map(
+    ([input, secret]) =>
+      ["a_quoted_secret_in_compact_json_stops_at_its_closing_quote", input, secret] as const,
+  ),
+  [
+    "a_quoted_secret_in_compact_json_stops_at_its_closing_quote",
+    'DB_PASSWORD="correct horse battery"\nPORT=5432',
+    "correct",
+    "horse",
+    "battery",
+  ],
+  ...(
+    [
+      [String.raw`JWT_SECRET="firstHALF\nSECONDHALFsecret"`, "SECONDHALFsecret"],
+      [String.raw`export WEBHOOK_SECRET="abc\"SECONDHALFsecret"`, "SECONDHALFsecret"],
+      [
+        join("STRIPE_SECRET_KEY=", "sk", "_live_", String.raw`FAKE\tSECONDHALFsecret`),
+        "SECONDHALFsecret",
+      ],
+      ['DB_PASSWORD="abc"SECRETTAIL', "SECRETTAIL"],
+      ['DB_PASSWORD="abc"SECRETTAIL"more', "SECRETTAIL"],
+    ] as const
+  ).map(
+    ([input, secret]) =>
+      ["a_literal_escape_in_plain_text_never_shortens_a_redaction", input, secret] as const,
+  ),
+  ...[
+    String.raw`{"JWT_SECRET":"firstHALF\nSECONDHALFsecret"}`,
+    String.raw`"JWT_SECRET=firstHALF\nSECONDHALFsecret"`,
+    join('["STRIPE_SECRET_KEY=', "sk", "_live_", String.raw`FAKE\tSECONDHALFsecret"]`),
+    String.raw`["JWT_SECRET=firstHALF\r\nSECONDHALFsecret","keep"]`,
+    String.raw`"JWT_SECRET=firstHALF\nSECONDHALFsecretcmQ="`,
+    join("[".repeat(200), String.raw`"JWT_SECRET=firstHALF\nSECONDHALFsecret"`, "]".repeat(200)),
+  ].map(
+    (input) =>
+      [
+        "a_secret_continued_past_an_escape_in_a_json_body_is_redacted_whole",
+        input,
+        "SECONDHALF",
+      ] as const,
+  ),
+  // Ours differs: no assertion on where the marker starts, which may be after the escape's
+  // backslash: the secret is gone either way.
+  [
+    "a_redaction_never_starts_inside_an_escape",
+    String.raw`note: DB_HOST=x\nDB_PASSWORD=hunter2hunter2 done`,
+    "hunter2",
+  ],
+  ...[
+    `        "SecretAccessKey": "${FAKE_VALUE}",`,
+    `        "SessionToken": "${FAKE_VALUE}",`,
+    `{"Version":1,"SecretAccessKey":"${FAKE_VALUE}","SessionToken":"${FAKE_VALUE}"}`,
+    `{"secretAccessKey":"${FAKE_VALUE}","sessionToken":"${FAKE_VALUE}"}`,
+    `Endpoint=sb://example.servicebus.windows.net/;SharedAccessKeyName=send;SharedAccessKey=${FAKE_VALUE}=`,
+    `Endpoint=https://example.service.signalr.net;AccessKey=${FAKE_VALUE}=;Version=1.0;`,
+    `{"accessToken":"${FAKE_VALUE}","refreshToken":"${FAKE_VALUE}"}`,
+    String.raw`{"stdout":"{\n  \"SecretAccessKey\": \"${FAKE_VALUE}\"\n}\n"}`,
+  ].map((input) => ["scrubs_auth_word_names_written_without_a_hyphen", input, FAKE_VALUE] as const),
+  // Ours differs: `nextToken` with a credential-shaped value is redacted.
+  [
+    "names_without_an_auth_word_before_the_suffix_survive",
+    `{"nextToken":"${FAKE_VALUE}"}`,
+    FAKE_VALUE,
+  ],
+  // Ours differs: `accesskey="s"` is redacted.
+  [
+    "names_without_an_auth_word_before_the_suffix_survive",
+    '<a href="/" accesskey="s">Home</a>',
+    '"s"',
+  ],
+  ...[
+    `{"clientId":"${NIL_UUID}","clientSecret":"${FAKE_VALUE}","tenantId":"${NIL_UUID}"}`,
+    `    "ClientSecret": "${FAKE_VALUE}",`,
+    `            client-secret: ${FAKE_VALUE}`,
+    `spring.security.oauth2.client.registration.github.client-secret=${FAKE_VALUE}`,
+    `{"consumerSecret":"${FAKE_VALUE}","appSecret":"${FAKE_VALUE}"}`,
+    `{"apiSecret":"${FAKE_VALUE}"}`,
+    String.raw`{"stdout":"{\n  \"clientSecret\": \"${FAKE_VALUE}\"\n}\n"}`,
+  ].map((input) => ["scrubs_auth_word_secret_names", input, FAKE_VALUE] as const),
+  // Ours differs: `existingSecret: <name>` is redacted.
+  [
+    "secret_names_without_an_auth_word_survive",
+    "  existingSecret: my-release-postgresql",
+    "my-release-postgresql",
+  ],
+  // Ours differs: `"clientSecret"` with a `${…}` placeholder is redacted.
+  [
+    "secret_names_without_an_auth_word_survive",
+    join('  "clientSecret": "$', '{CLIENT_SECRET}",'),
+    "{CLIENT_SECRET}",
+  ],
+  ...[
+    `{'user': 'admin', 'password': '${FAKE_VALUE}'}`,
+    `{ user: 'admin', password: '${FAKE_VALUE}', port: 5432 }`,
+    `{ apiKey: '${FAKE_VALUE}', accessToken: '${FAKE_VALUE}' }`,
+    `psycopg2.connect(host='db', password='${FAKE_VALUE}')`,
+    `        'PASSWORD': '${FAKE_VALUE}',`,
+    `password: '${FAKE_VALUE}'`,
+    `export PASSWORD='${FAKE_VALUE}'`,
+    `headers: { Authorization: 'Basic ${FAKE_VALUE}' }`,
+    `{'user': 'admin', 'password': '${FAKE_VALUE}', 'port': 5432}`,
+  ].map((input) => ["scrubs_single_quoted_auth_values", input, FAKE_VALUE] as const),
+  [
+    "scrubs_single_quoted_auth_values",
+    join("{ apiKey: '", "sk", "-leak-0123456789abcdef0123' }"),
+    "leak-0123456789abcdef0123",
+  ],
+  // Ours differs: `"token"` with a short word is redacted.
+  [
+    "a_bare_token_key_without_a_credential_is_left_alone",
+    '{"token":"Hello","logprob":-0.12}',
+    "Hello",
+  ],
+  // Ours differs: the escaped `\"token\"` with a short value is redacted.
+  [
+    "a_bare_token_key_without_a_credential_is_left_alone",
+    String.raw`{"stdout":"{\"token\":\"short-lived\"}\n"}`,
+    "short-lived",
+  ],
+  // Ours differs: a `Continuation-Token` header value is redacted.
+  [
+    "a_bare_token_key_without_a_credential_is_left_alone",
+    "Continuation-Token: 0123456789abcdef0123456789abcdef0123456789",
+    "0123456789abcdef0123456789",
+  ],
 ];
 
 /** Cut or pasted in part, a private key takes the rest of the text with it (theirs stops at the line). */
@@ -523,6 +795,44 @@ const AI_MEMORY_KEPT: (readonly [test: string, input: string])[] = [
     "uses: pypa/gh-action-pypi-publish@release/v1",
     "docs/pypi-trusted-publishing-with-github-actions-and-oidc-tokens.md",
   ].map((input) => ["leaves_gitlab_npm_and_pypi_lookalikes_alone", input] as const),
+  ...[
+    "RUN SECRET_KEY_BASE_DUMMY=1 ./bin/rails assets:precompile",
+    "Rails.application.secret_key_base",
+    "set SECRET_KEY_BASE before the first deploy",
+    `sha256: ${HEX64}`,
+  ].map((input) => ["secret_key_base_without_a_value_survives", input] as const),
+  ["auth_header_pattern_accepts_a_hash_rocket_separator", `{"username" => "${FAKE_VALUE}"}`],
+  ...[
+    String.raw`{"stdout":"{\"Idempotency-Key\": \"00000000-0000-0000-0000-000000000000\"}\n"}`,
+    String.raw`{"stdout":"{\"Access-Control-Allow-Credentials\": true}\n"}`,
+    String.raw`{"stdout":"{\"password_hint\": \"see 1Password\"}\n"}`,
+    String.raw`{"stdout":"C:\\Users\\me\\token.txt\n"}`,
+    '{"stdout":"\\ud83d\\ude00 \\udead \\u12 \\x41 \\"}',
+  ].map((input) => ["an_escaped_json_tool_result_without_a_secret_is_left_alone", input] as const),
+  ...[
+    '"PartitionKey": "tenant-a",',
+    `IdempotencyKey: ${FAKE_VALUE}`,
+    "SharedAccessKeyName=ListenOnly;EntityPath=orders",
+    "accessToken: string;",
+    "const accessToken = await auth.getAccessToken();",
+  ].map((input) => ["names_without_an_auth_word_before_the_suffix_survive", input] as const),
+  ...["      secret:\n        secretName: tls-certificates", "  clientSecret: string;"].map(
+    (input) => ["secret_names_without_an_auth_word_survive", input] as const,
+  ),
+  ...[
+    "fetch(url, { credentials: 'include' })",
+    "{ password: '' }",
+    "{ type: 'password', name: 'password', autocomplete: 'current-password' }",
+    "input[type='password']",
+    "passwordHint: 'Use 8 or more characters'",
+    "the user's password isn't 'hunter2'",
+  ].map((input) => ["single_quoted_values_without_a_secret_survive", input] as const),
+  ...[
+    '{"tokens":1234,"token_count":1234567890}',
+    "token: the next word the model emits",
+    join("let ", "ai", "m_target_position = ", "ai", "m_offset + 1;"),
+    join("am", "s_ and ", "ai", "m_ are the key prefixes"),
+  ].map((input) => ["a_bare_token_key_without_a_credential_is_left_alone", input] as const),
 ];
 
 describe("sanitizeSecrets, ai-memory's cases at 6510ede35 (#46)", () => {
@@ -559,14 +869,14 @@ describe("sanitizeSecrets, ai-memory's cases at 6510ede35 (#46)", () => {
 
 const BODY = "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv1Wx2Yz3";
 const HEX = "0123456789abcdef";
-/**
- * One credential for each shaped rule of `sanitize.ts`, except `bearer_token` and the URL rules. A
- * new shaped rule brings its line here.
- */
 const SK_BODY = join("sk", "-", BODY);
 const GITHUB_TOKEN = join("gh", "p_", BODY);
 const AWS_BODY = BODY.toUpperCase().slice(0, 16);
 const AWS_KEY = join("AK", "IA", AWS_BODY);
+/**
+ * One credential for each shaped rule of `sanitize.ts`, except `bearer_token` and the URL rules. A
+ * new shaped rule brings its line here.
+ */
 const SHAPED: readonly string[] = [
   join("sk", "_live_", BODY),
   SK_BODY,
@@ -603,14 +913,17 @@ const SHAPED: readonly string[] = [
 ];
 /** What a credential can have glued to its end. `&` and `#` start another part of a URL. */
 const GLUED = [..."~.+/=-_!$%:@^,;|"];
-/** The contexts of the attached text: the scheme's characters do not include `:`. */
+/** After `Bearer `, the scheme's characters do not include `:`. */
 const attached = (context: string) =>
   SHAPED.filter((credential) => context !== "Bearer " || !credential.includes(":")).flatMap(
     (credential) => GLUED.map((glue) => `${context}${credential}${glue}restoXyz`),
   );
 
+/** Where a credential with attached text is written. */
+const CONTEXTS = ["Bearer ", "password: ", "token: ", "API_KEY=", "X-Api-Key: "];
+
 describe("sanitizeSecrets, text attached to a credential (#46)", () => {
-  it.each(["Bearer "])("redacts the attached text after %j", (context) => {
+  it.each(CONTEXTS)("redacts the attached text after %j", (context) => {
     const failures = attached(context).filter((input) =>
       sanitizeSecrets(input).text.includes("restoXyz"),
     );
@@ -618,19 +931,199 @@ describe("sanitizeSecrets, text attached to a credential (#46)", () => {
   });
 });
 
-describe("sanitizeSecrets, what stays (#46)", () => {
-  it.each(["branch task-19-query-expansion", "task-query-expansion-for-notes"])(
-    "leaves %j alone",
-    (ordinary) => {
-      expect(sanitizeSecrets(ordinary)).toEqual({ text: ordinary, redactions: 0 });
-    },
+const VALUE = tail(24);
+const SKB_VALUE = tail(48);
+/** The 7 rows and the 6 regression cases of the input comment on #46, and what must be gone. */
+const INPUT_COMMENT: (readonly [label: string, input: string, ...secrets: string[]])[] = [
+  ["the arrow, single quotes", `'token' => '${VALUE}'`, VALUE],
+  ["the arrow, double quotes", `"password" => "${VALUE}"`, VALUE],
+  ["a quoted header with Basic", `{'Authorization': 'Basic ${VALUE}'}`, VALUE],
+  ["a quoted header with Basic, in double quotes", `{"Authorization": "Basic ${VALUE}"}`, VALUE],
+  ["JSON inside a string", `"{\\"password\\": \\"${VALUE}\\"}"`, VALUE],
+  ["secret_key_base", `secret_key_base: ${SKB_VALUE}`, SKB_VALUE.slice(-16)],
+  ["attached text under a name", `password: ${join("sk", "-", VALUE)}.restoXyz`, VALUE, "restoXyz"],
+  ["attached text after Bearer", `Bearer ${join("gh", "p_", VALUE)}~restoXyz`, VALUE, "restoXyz"],
+  ["a quoted uppercase password name", `'PASSWORD': '${VALUE}'`, VALUE],
+  ["Authorization: Basic, without quotes", `Authorization: Basic ${VALUE}`, VALUE],
+  ["a quoted Authorization, with => and Bearer", `'Authorization' => 'Bearer ${VALUE}'`, VALUE],
+  [
+    "an API key with attached text after Bearer",
+    `Bearer ${join("sk", "-", VALUE)}.restoXyz`,
+    VALUE,
+    "restoXyz",
+  ],
+  [
+    "an API key with attached text in a URL's credentials",
+    `https://deploy:${join("sk", "-", VALUE)}.restoXyz@example.com/repo`,
+    VALUE,
+    "restoXyz",
+  ],
+  ["two keys glued together", `${join("sk", "-", VALUE)}${join("gh", "p_", VALUE)}`, VALUE],
+];
+
+describe("sanitizeSecrets, the cases of the input comment (#46)", () => {
+  it.each(INPUT_COMMENT)("redacts %s", (_label, input, ...secrets) => {
+    expect(leaks(input, secrets)).toBe(false);
+  });
+});
+
+/** The matrix of group 3: name, separator and value, each plain or wrapped. */
+const MATRIX_VALUES = ["a1B2c3D4e5F6g7", "kT-mR_wQ.zPxNv"];
+const matrix = () => {
+  const names = [
+    "password",
+    "senha",
+    "senha do wifi",
+    "token",
+    "accessToken",
+    "api_key",
+    "API_KEY",
+    "X-Api-Key",
+    "Authorization",
+    "client-secret",
+    "chave de api",
+    "DB_PASSWORD",
+  ];
+  const nameMarks = ["", '"', "'", "**", "`", '\\"'];
+  const separators = [":", "=", " = ", " => ", "=>", " := "];
+  const valueMarks = [
+    ["", ""],
+    ['"', '"'],
+    ["'", "'"],
+    ["`", "`"],
+    ['\\"', '\\"'],
+    ["' '", ""],
+  ];
+  return names.flatMap((name) =>
+    nameMarks.flatMap((mark) =>
+      separators.flatMap((separator) =>
+        MATRIX_VALUES.flatMap((value) =>
+          valueMarks.map(
+            ([open, close]) =>
+              [`${mark}${name}${mark}${separator}${open}${value}${close}`, value] as const,
+          ),
+        ),
+      ),
+    ),
   );
+};
+
+describe("sanitizeSecrets, names, quotes, separators and values (#46)", () => {
+  it("redacts every combination", () => {
+    const inputs = matrix();
+    expect(inputs).toHaveLength(5_184);
+    const failures = inputs.filter(([input, value]) => leaks(input, [value.slice(3)]));
+    expect(failures.map(([input]) => input)).toEqual([]);
+  });
+});
+
+/** Ordinary sentences that mention a password, a token or a key, and must come out whole. */
+const STAYS = [
+  // D1: the words that open a sentence.
+  "Regra de senha: no mínimo 12 caracteres.",
+  "Senha: pedir ao suporte.",
+  "**Senha:** pedir ao suporte.",
+  "Senha: 12 caracteres, no mínimo.",
+  "access_token: expira em 1 hora",
+  "Senha: ver no 1Password.",
+  // A place where the secret lives.
+  "A senha do wifi fica no 1Password, no cofre da casa.",
+  "senha do banco: op://Casa/banco/password",
+  "senha: 1Password (cofre Casa)",
+  // The word before the colon is not the name.
+  "Senha expirada: trocar até sexta.",
+  "The password policy: rotate every year.",
+  // A count.
+  "Limite do token: 4.000 caracteres.",
+  "max_tokens: 4096",
+  "Contexto em tokens: 128k",
+  "prompt tokens: 1200, completion tokens: 300",
+  "The token count is 4096.",
+  // A letters-only word.
+  "O token expira em 24 horas.",
+  "Token: expirado.",
+  "api key: pending",
+  // A flow.
+  "fluxo: login => senha => token",
+  // A database's key.
+  "primary_key: id",
+  "partition_key=tenant-a",
+  // Markdown that titles a list item.
+  "- **Segredos:** `secrecy`, comparação em tempo constante.",
+  "- **`gh auth token`:** `gh auth token`, depois o login.",
+  "- **`DEPLOY_KEY`:** the private half of a key pair.",
+  "**Token:** `expirado`",
+];
+/** Two whole notes, built from the sentences above. */
+const STAYS_NOTES = [
+  [
+    "# Acessos da casa",
+    "",
+    "A senha do wifi fica no 1Password, no cofre da casa.",
+    "",
+    "- **Senha:** pedir ao suporte.",
+    "- **Segredos:** `secrecy`, comparação em tempo constante.",
+    "- **`gh auth token`:** `gh auth token`, depois o login.",
+    "- Regra de senha: no mínimo 12 caracteres.",
+    "- O token expira em 24 horas. Limite do token: 4.000 caracteres.",
+    "",
+    "senha do banco: op://Casa/banco/password",
+    "fluxo: login => senha => token",
+  ].join("\n"),
+  [
+    "# Deploy notes",
+    "",
+    "The password policy: rotate every year. The token count is 4096.",
+    "",
+    "- **`DEPLOY_KEY`:** the private half of a key pair.",
+    "- **Token:** `expirado`",
+    "- api key: pending",
+    "- max_tokens: 4096",
+    "- prompt tokens: 1200, completion tokens: 300",
+    "",
+    "primary_key: id",
+    "partition_key=tenant-a",
+  ].join("\n"),
+];
+
+describe("sanitizeSecrets, what stays (#46)", () => {
+  it.each([
+    "branch task-19-query-expansion",
+    "task-query-expansion-for-notes",
+    ...STAYS,
+    ...STAYS_NOTES,
+  ])("leaves %j alone", (ordinary) => {
+    expect(sanitizeSecrets(ordinary)).toEqual({ text: ordinary, redactions: 0 });
+  });
+});
+
+/** D1, the redacted side: what follows the name, and must be gone. */
+const D1_REDACTED: (readonly [input: string, secret: string])[] = [
+  ["senha: abacaxi", "abacaxi"],
+  ["senha: abacaxi\nusuário: ana", "abacaxi"],
+  ["senha: abacaxi, usuário: ana", "abacaxi"],
+  ["senha: abacaxi é do banco de teste", "abacaxi"],
+  ["senha: ver", "ver"],
+  // The list of words applies only after ": ".
+  ["senha = ver no cofre", "ver"],
+  ["Senha: combinada com o suporte.", "combinada"],
+  ["Senha: pendente.", "pendente"],
+];
+
+describe("sanitizeSecrets, D1, the words that open a sentence (#46)", () => {
+  it.each(D1_REDACTED)("redacts the value in %j", (input, secret) => {
+    expect(leaks(input, [secret])).toBe(false);
+  });
 });
 
 describe("sanitizeSecrets, counting (#46)", () => {
   it("counts two credentials that overlap as one, and two apart as two", () => {
     expect(sanitizeSecrets(join("ai", "m_", Z19, "_s", "k-", A20)).redactions).toBe(1);
     expect(sanitizeSecrets(`${SK_BODY} e ${GITHUB_TOKEN}`).redactions).toBe(2);
+  });
+
+  it("counts a credential with attached text under a name as two", () => {
+    expect(sanitizeSecrets(`password: ${SK_BODY}.resto`).redactions).toBe(2);
   });
 });
 
@@ -734,7 +1227,13 @@ describe("sanitizeSecrets, idempotency (#46)", () => {
     const inputs = [
       ...AI_MEMORY_REDACTED.map(([, input]) => input),
       ...UNTERMINATED_KEYS,
-      ...attached("Bearer "),
+      ...AI_MEMORY_KEPT.map(([, input]) => input),
+      ...CONTEXTS.flatMap(attached),
+      ...INPUT_COMMENT.map(([, input]) => input),
+      ...matrix().map(([input]) => input),
+      ...STAYS,
+      ...STAYS_NOTES,
+      ...D1_REDACTED.map(([input]) => input),
     ];
     expect(inputs.filter(unsettled)).toEqual([]);
   });
@@ -766,11 +1265,40 @@ describe("sanitizeSecrets, slow texts (#46)", () => {
       join("-----BEGIN ", "PRIVATE KEY-----"),
       "https://a:b",
       join("Bearer ", "a".repeat(16), "~"),
+      "A_KEY",
+      "primary_",
+      "client-",
+      "secret_key_base ",
+      "--token ",
+      "token:a",
+      "senha => ",
+      "senha: no ",
+      "senha: 12 ",
+      "senha: \u{1f600}a1 ",
+      "password=' '",
+      'api_key="a\\"b" ',
+      "tokens: 4.000 ",
+      "senha: [REDACTED:x].a ",
+      "**senha:** ",
+      "token do wifi ",
+      "a senha nova é ",
     ].map((piece) => [`${JSON.stringify(piece)} repeated`, repeated(piece)] as const),
     ...(
       [
         [join("sk", "-"), "a"],
         [join("gl", "pat-", "a".repeat(20)), ".a"],
+        ["password", "\\"],
+        ['password="', "a b"],
+        ['password="', "a"],
+        ["password=", '"'],
+        ["senha:", "*"],
+        ["senha: `", "a "],
+        ["senha ", "palavra "],
+        ["senha do ", "wifi "],
+        ["token", " = "],
+        ["token", "\\n"],
+        ["tokens: ", "4."],
+        ["aws ", "a1b2"],
       ] as const
     ).map(
       ([start, piece]) => [`${JSON.stringify(piece)} after ${start}`, after(start, piece)] as const,
