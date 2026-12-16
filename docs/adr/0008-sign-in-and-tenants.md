@@ -5,7 +5,7 @@
 - Issue: [#42](https://github.com/guedesdiogo/zikaron/issues/42)
 - Amends, once accepted: [ADR-0001](0001-identidade-e-confianca.md) §1, where it puts Cloudflare Access and the deploy configuration behind the identity. ADR-0001 §2 to §6 stay as they are, now per tenant. The header of ADR-0001 changes in the PR that marks this one as accepted.
 
-The numbers 0004 and 0005 are reserved ([#35](https://github.com/guedesdiogo/zikaron/issues/35), and the confirmation page of #42), 0006 belongs to [#37](https://github.com/guedesdiogo/zikaron/issues/37), and 0007 to [#32](https://github.com/guedesdiogo/zikaron/issues/32).
+The numbers 0004 and 0005 are reserved ([#35](https://github.com/guedesdiogo/zikaron/issues/35), and the interface and the approval of notes, in Epic 5), 0006 belongs to [#37](https://github.com/guedesdiogo/zikaron/issues/37), and 0007 to [#32](https://github.com/guedesdiogo/zikaron/issues/32).
 
 ## Context
 
@@ -39,7 +39,7 @@ ADR-0001 rejected MCP's OAuth for two reasons. The clients supported it unevenly
 
 ### 2. An agent without a browser uses a key
 
-- The owner creates the key on a page, for one agent. It is shown once, stored as a hash, and can be revoked.
+- The owner creates the key in Zikaron's interface, for one agent. It is shown once, stored as a hash, and can be revoked.
 - The key is issued by Zikaron for Zikaron alone, so it works on `/v1` and on `/mcp`. The [MCP specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) asks for that: a server accepts only tokens meant for itself. No key or token from another service is accepted, and none that Zikaron receives is passed on.
 - One agent can have several credentials, and revoking one leaves the others.
 
@@ -47,6 +47,7 @@ ADR-0001 rejected MCP's OAuth for two reasons. The clients supported it unevenly
 
 - **No field, header, path or query of a request picks the tenant or the agent.** This is ADR-0001's rule for the client, extended to the tenant. There is no default tenant.
 - One function turns a credential into a tenant and an agent. It checks the agent in the directory (§4) on every request, so a revocation takes effect at once, even while the token store still has the token.
+- **Who the person is comes from one function too.** Every screen of Zikaron's interface asks it. An agent's token or key never counts as the person.
 - A missing, unknown or revoked credential gets the same 401. A good credential of a suspended tenant gets a 403 that says so, because its owner has to know.
 
 ### 4. One Worker, one Durable Object per tenant
@@ -89,8 +90,8 @@ Creating an agent, by sign-in or by key, asks for a name and one question, with 
 | Reads what other people write: email, messages, web pages | `exposed` |
 | Neither | neither |
 
-- **If it does both, the answer is the first,** and the page says why: an agent that acts must not receive what came from outside without a "yes". This is how ADR-0001 §7 already treats Claude Code on Diogo's Mac.
-- `ownerClaims` starts off. The owner turns it on in the agent's page, with the warning of ADR-0001.
+- **If it does both, the answer is the first,** and the screen says why: an agent that acts must not receive what came from outside without a "yes". This is how ADR-0001 §7 already treats Claude Code on Diogo's Mac.
+- `ownerClaims` starts off. The owner turns it on in the agent's screen, with the warning of ADR-0001.
 - **Signing in again picks an agent that exists, or creates one.** A name is never reused for another agent, and `zikaron` is the server's.
 - **Retiring an agent is not distrusting it.** A retired agent loses its credentials and its notes keep their trust. A distrusted one also has its notes tainted, which is what removing a client from the configuration does today.
 
@@ -103,7 +104,7 @@ Creating an agent, by sign-in or by key, asks for a name and one question, with 
 ## Consequences
 
 - **The trust rules of ADR-0001 don't change.** The channels, the provenance, the taint and the fence work inside a tenant.
-- **Zikaron answers for its own door.** Today, a request without a credential never reaches the Worker. At the new address it does, so the pages, the keys and the limits on attempts are ours to test.
+- **Zikaron answers for its own door.** Today, a request without a credential never reaches the Worker. At the new address it does, so the screens, the keys and the limits on attempts are ours to test.
 - **One mistake reaches everyone:** a bad release, or a hole in the function of §3. D1 is also a single point of failure for signing in. Every route has a test with two tenants.
 - **"A commit the server did not make is the owner's" still holds,** with one owner per tenant and a repository in their own account. A collaborator the owner adds to the repository speaks as the owner, and the guide says so.
 - **Companies wait.** A vault in an organization has many people who can push, each with their own voice. That is the multiplayer, with an ADR of its own.
