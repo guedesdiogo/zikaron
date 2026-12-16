@@ -748,6 +748,27 @@ export class MemoryIndex {
     this.finishRebuild();
   }
 
+  /**
+   * Drops the versions replaced before `before`, and their rows in `entities`, `aliases` and
+   * `links`, except at the paths in `keep`. Then drops the embeddings no version holds (#106).
+   * Synchronous; runs inside the caller's transaction, like `applyNow`.
+   */
+  pruneReplaced(before: number, keep: readonly string[]): number {
+    const doomed = `SELECT rowid FROM versions
+      WHERE is_current = 0 AND replaced_at < ? AND path NOT IN (SELECT value FROM json_each(?))`;
+    const keepJson = JSON.stringify(keep);
+    for (const table of ["entities", "aliases", "links"]) {
+      this.#exec(`DELETE FROM ${table} WHERE version IN (${doomed})`, before, keepJson);
+    }
+    const dropped = this.#exec<{ rowid: number }>(
+      `DELETE FROM versions WHERE rowid IN (${doomed}) RETURNING rowid`,
+      before,
+      keepJson,
+    ).length;
+    if (dropped > 0) this.#dropUnusedEmbeddings();
+    return dropped;
+  }
+
   #dropDerived(): void {
     for (const object of DERIVED_OBJECTS) this.#exec(`DROP ${object}`);
     this.#exec(DERIVED_SCHEMA);

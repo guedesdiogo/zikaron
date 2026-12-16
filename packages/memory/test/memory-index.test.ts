@@ -989,3 +989,124 @@ describe("pendingCount (#115)", () => {
     });
   });
 });
+
+describe("replaced versions (#106)", () => {
+  const DAY = 86_400_000;
+  const T = Date.parse("2026-12-01T00:00:00Z");
+  const PODADO = "memory/notes/podado.md";
+  const GUARDADO = "memory/notes/guardado.md";
+  const DITO = "memory/notes/dito.md";
+  const stepAt = (sha: string, committedAt: number, path: string, content: string | null) => ({
+    sha,
+    committedAt,
+    changes: [{ path, content }],
+  });
+  const podado = (word: string) =>
+    `---\nkind: note\nentities: [Lisboa]\naliases: [Podado antigo]\n---\n\n# Podado\n\nPalavra ${word}. Ver [[Lisboa]].\n`;
+  const guardado = (word: string) => `---\nkind: note\n---\n\n# Guardado\n\nPalavra ${word}.\n`;
+  /** A note "said by the owner" through the provider, by a client without `ownerClaims`. */
+  const said = (body: string) =>
+    `---\nkind: note\norigin:\n  client: other\n  channel: provider\n  source: owner\n---\n\n# Dito\n\n${body}\n`;
+  const count = (storage: DurableObjectStorage, query: string, ...bindings: SqlStorageValue[]) =>
+    Number(storage.sql.exec<{ n: number }>(query, ...bindings).one().n);
+  /** The rows of `entities`, `aliases` and `links` whose version is gone, per table. */
+  const orphans = (storage: DurableObjectStorage) =>
+    ["entities", "aliases", "links"].map((table) =>
+      count(
+        storage,
+        `SELECT count(*) AS n FROM ${table} WHERE version NOT IN (SELECT rowid FROM versions)`,
+      ),
+    );
+  const matches = (storage: DurableObjectStorage, word: string) =>
+    count(storage, "SELECT count(*) AS n FROM versions_fts WHERE versions_fts MATCH ?", word);
+
+  it("drops what was replaced before the cutoff, outside the kept paths", async () => {
+    await withIndex("prune-replaced", async (index, storage) => {
+      const steps = [
+        stepAt("a#1", T, PODADO, podado("alfa")),
+        stepAt("a#2", T, GUARDADO, guardado("alfa")),
+        stepAt("a#3", T + DAY, PODADO, podado("beta")),
+        stepAt("a#4", T + DAY, GUARDADO, guardado("beta")),
+        stepAt("a#5", T + 2 * DAY, PODADO, podado("gama")),
+        stepAt("a#6", T + 3 * DAY, GUARDADO, null),
+      ];
+      for (const step of steps) storage.transactionSync(() => index.applyNow(step, []));
+      const alfa = gitBlobShaSync(podado("alfa"));
+      const gama = gitBlobShaSync(podado("gama"));
+      index.putEmbeddings("m", [
+        { blobSha: alfa, vector: [1, 0] },
+        { blobSha: gama, vector: [0, 1] },
+      ]);
+      expect(index.vectorsOf("m", [alfa, gama]).size).toBe(2);
+      const rowid = count(
+        storage,
+        "SELECT rowid AS n FROM versions WHERE path = ? AND commit_sha = 'a#1'",
+        PODADO,
+      );
+      for (const table of ["entities", "aliases", "links"]) {
+        expect(
+          count(storage, `SELECT count(*) AS n FROM ${table} WHERE version = ?`, rowid),
+        ).toBeGreaterThan(0);
+      }
+      const pastAlfa = () =>
+        index
+          .search("alfa", { asOf: T + DAY / 2 })
+          .map((hit) => hit.path)
+          .sort();
+      expect(pastAlfa()).toEqual([GUARDADO, PODADO]);
+      expect(matches(storage, "alfa")).toBe(2);
+
+      const cutoff = T + DAY + DAY / 2;
+      expect(storage.transactionSync(() => index.pruneReplaced(cutoff, [GUARDADO]))).toBe(1);
+      expect(index.history(PODADO).map((v) => [v.commit, v.current])).toEqual([
+        ["a#3", false],
+        ["a#5", true],
+      ]);
+      expect(orphans(storage)).toEqual([0, 0, 0]);
+      expect(index.vectorsOf("m", [alfa]).size).toBe(0);
+      expect(index.history(GUARDADO).map((v) => v.commit)).toEqual(["a#2", "a#4"]);
+      expect(pastAlfa()).toEqual([GUARDADO]);
+      expect(matches(storage, "alfa")).toBe(1);
+
+      expect(storage.transactionSync(() => index.pruneReplaced(cutoff, [GUARDADO]))).toBe(0);
+      expect(index.history(PODADO)).toHaveLength(2);
+      expect(index.history(GUARDADO)).toHaveLength(2);
+      expect(storage.transactionSync(() => index.pruneReplaced(cutoff, []))).toBe(1);
+      // The `beta` of PODADO was replaced at exactly T + 2 days: the cutoff is strict.
+      expect(storage.transactionSync(() => index.pruneReplaced(T + 2 * DAY, []))).toBe(0);
+      expect(storage.transactionSync(() => index.pruneReplaced(T + 100 * DAY, []))).toBe(2);
+      expect(index.history(PODADO).map((v) => [v.commit, v.current])).toEqual([["a#5", true]]);
+      expect(index.history(GUARDADO)).toEqual([]);
+      expect(index.vectorsOf("m", [gama]).size).toBe(1);
+    });
+  });
+
+  it("never changes what the report lists", async () => {
+    for (const [name, since] of [
+      ["prune-report-before", T - DAY],
+      ["prune-report-between", T + DAY / 2],
+      ["prune-report-after", T + 2 * DAY],
+    ] as const) {
+      await withIndex(name, async (index, storage) => {
+        const text = said("Um.");
+        storage.transactionSync(() =>
+          index.applyNow(stepAt("b#1", T, DITO, text), [gitBlobShaSync(text)]),
+        );
+        storage.transactionSync(() => index.applyNow(stepAt("b#2", T + DAY, DITO, null), []));
+        const before = index.ownerClaimsSince(since);
+        storage.transactionSync(() => index.pruneReplaced(since, []));
+        expect(index.ownerClaimsSince(since)).toEqual(before);
+        if (since === T - DAY) {
+          // The claim was replaced at T + 1 day, after the cutoff: a drop that ignored it fails here.
+          expect(before).toHaveLength(1);
+        } else if (since === T + DAY / 2) {
+          expect(before).toEqual([]);
+          expect(index.history(DITO)).toHaveLength(1);
+        } else {
+          expect(before).toEqual([]);
+          expect(index.history(DITO)).toEqual([]);
+        }
+      });
+    }
+  });
+});

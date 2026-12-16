@@ -2053,9 +2053,10 @@ export class Vault extends DurableObject<VaultEnv> {
   }
 
   /**
-   * Once a day, after the GitHub work: the archive of the ended tasks and the report. It reads the
-   * index at the head; if it can't bring the index there, it tries again on the next alarm. Any
-   * other failure waits for the next day, and the log says only the error's name.
+   * Once a day, after the GitHub work: the archive of the ended tasks, the report, and the drop of
+   * the versions replaced more than a week before (#106). It reads the index at the head; if it
+   * can't bring the index there, it tries again on the next alarm. Any other failure waits for the
+   * next day, and the log says only the error's name.
    */
   async #lifecycle(): Promise<void> {
     if (this.#gateClosed()) return;
@@ -2080,6 +2081,17 @@ export class Vault extends DurableObject<VaultEnv> {
           ? { archived: 0, owners: [] }
           : await this.#archiveTasks(configured, now);
       this.#report(now, tasks.owners, tasks.archived > 0);
+      const dropped = this.ctx.storage.transactionSync(() =>
+        this.#memory.pruneReplaced(
+          now - REPORT_WINDOW_MS,
+          this.#exec<{ path: string }>("SELECT path FROM queue UNION SELECT path FROM held").map(
+            (row) => row.path,
+          ),
+        ),
+      );
+      if (dropped > 0) {
+        console.log("Vault: the daily routine dropped replaced versions", { versions: dropped });
+      }
     } catch (error) {
       // A recovery closed the gate: nothing failed, and the next run does the skipped work.
       if (error instanceof GateClosed) return;
