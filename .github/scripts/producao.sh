@@ -88,10 +88,10 @@ prs_e_issues() {
       | unique_by(.pr) | sort_by(.pr) )'
 }
 
-# The link of the mentor's «Aceite» on the issue, or empty.
+# The link of the mentor's «Aceite» («Acceptance» in English) on the issue, or empty.
 aceite() {
   gh api --paginate "repos/$1/issues/$2/comments" |
-    jq -r --arg mentor "$MENTOR" '.[] | select(.user.login == $mentor and (.body | startswith("**Aceite** ·"))) | .html_url' |
+    jq -r --arg mentor "$MENTOR" '.[] | select(.user.login == $mentor and (.body | startswith("**Aceite** ·") or startswith("**Acceptance** ·"))) | .html_url' |
     tail -n 1
 }
 

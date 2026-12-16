@@ -14,7 +14,7 @@ Project: `guedesdiogo/5`
 Language: en (owner's decision of 2026-10-25: public repos under `guedesdiogo` are written in English unless Diogo asks otherwise).
 
 - All prose in English: docs, ADRs, issues, PRs, commits and code comments. Identifiers in English.
-- The prumo protocol markers stay as the tooling reads them: the «**Revisão**» comment with `Resultado:` and `Pendentes:`, «**Aceite** ·», and the `run-name` «Produção vX.Y.Z» of `producao.yml`.
+- The prumo protocol markers stay as the tooling reads them: the «**Review**» comment with `Result:` and `Pending:`, «**Acceptance** ·», and the `run-name` «Produção vX.Y.Z» of `producao.yml`. The tooling also reads the Portuguese forms: «**Revisão**», `Resultado:`, `Pendentes:` and «**Aceite** ·».
 - Test fixtures may hold Portuguese text: the search, merge and summary tests exercise it.
 
 ## Flow
@@ -25,7 +25,7 @@ The prumo standard applies, with these particulars:
 - **Plan in the issue,** in the eight sections (Problem, Goals and non-goals, Proposed architecture, Alternatives considered, Risks and rollback, Acceptance criteria, Implementation plan, Expected verification).
 - **PR:** one `Closes #N` line per issue and the «Verification» section (residuals first, what ran with numbers, what did not run and why, risk, how to undo). The same Verification is commented on the issue.
 - **Commits** conventional, citing `issue #N` without a keyword.
-- **Merge** squash, under the prumo conditions, after the review (`/prumo:review`) is approved on the issue.
+- **Merge** squash, under the prumo conditions, after the review (`/prumo:review`) is approved on the issue. With the repo variable `PRUMO_AUTOMERGE` at `ligado`, the gate does this merge itself (prumo D59). A session merges by hand the PR that touches a protected path or has `merge:manual`.
 - **Decisions** in `docs/adr/`. Changing an accepted decision takes a new ADR.
 
 ## Gates
@@ -45,7 +45,7 @@ bun run test:coverage
 
 ## Limits
 
-- **CI runs only on GitHub runners.** The repo is public: no self-hosted runner, no `pull_request_target`, minimal `permissions` and actions pinned by SHA. The one exception is the prumo gate, `.github/workflows/portao.yml` (prumo S2b): it runs on `pull_request_target` with the CI app key from the `prumo-ci` environment, which only `main` can use, and it runs the `main` version of the workflow without checking out or running the PR's code.
+- **CI runs only on GitHub runners.** The repo is public: no self-hosted runner, no `pull_request_target`, minimal `permissions` and actions pinned by SHA. The one exception is the prumo gate, `.github/workflows/portao.yml` (prumo S2b): it runs on `pull_request_target`, on a Review comment and when CI ends, with the CI app key from the `prumo-ci` environment, which only `main` can use, and it runs the `main` version of the workflow without checking out or running the PR's code.
 - **The `kelpie-vault` is touched only in Story 1.9,** after Diogo stops Kelpie's context-store. Until then, only the test vault.
 - **Only synthetic data outside production:** tests, fixtures, the test vault, issues and PRs. No personal data in logs, issues, PRs or commits.
 - **Logs carry only counts and codes,** never a note's text, title or path.
