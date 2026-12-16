@@ -1,4 +1,4 @@
-// The lab's end-to-end run (Story 1.8), against the test vault, with synthetic data only. It runs
+// The lab's end-to-end run (Story 1.8), against the lab's vault, with synthetic data only. It runs
 // in CI (.github/workflows/e2e-lab.yml), with the test credentials of the lab environment;
 // no value is printed. Three test clients, as `ZIKARON_CLIENTS` configures them: `reader` (exposed,
 // ownerClaims), `builder` (privileged) and `other` (neither). The notes it writes keep Portuguese

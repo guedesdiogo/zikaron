@@ -35,7 +35,7 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Vault"] }],
   "env": {
-    // The lab (Story 1.8): CI publishes on every merge to main, against the test vault. It lives on
+    // The lab (Story 1.8): CI publishes on every merge to main, against the lab's vault. It lives on
     // workers.dev, with Cloudflare Access in front (turned on in the dashboard) and the GitHub
     // webhook and /health on bypass paths. Bindings and vars aren't inherited between environments:
     // they are repeated here, and the values come in as `--var` at deploy
