@@ -4,8 +4,10 @@
 // ownerClaims), `builder` (privileged) and `other` (neither). The notes it writes keep Portuguese
 // synthetic text, like the test fixtures.
 import { Buffer } from "node:buffer";
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 
 const env = (name) => {
   const value = process.env[name];
@@ -164,6 +166,85 @@ const mcpWrite = async (client, args) => {
   const text = json.result.content.map((part) => part.text).join("\n");
   return /^Written: (\S+), version [0-9a-f]{12}\.$/.exec(text)?.[1] ?? "";
 };
+
+/** A JSON-RPC message to /mcp, as the client: the JSON it answers. */
+const rpc = (client, message) =>
+  answered(
+    client,
+    "/mcp",
+    { jsonrpc: "2.0", id: 1, ...message },
+    { Accept: "application/json, text/event-stream" },
+  );
+
+const HOOK = fileURLToPath(new URL("../clients/claude-code/src/cli.ts", import.meta.url));
+
+/** The Claude Code hook, run as Claude Code runs it, with builder's id: its exit, time and output. */
+function hook(event, prompt, secret) {
+  const started = Date.now();
+  const result = spawnSync(
+    process.execPath,
+    ["--disable-warning=ExperimentalWarning", HOOK, event, BASE],
+    {
+      input: JSON.stringify({ prompt }),
+      encoding: "utf8",
+      timeout: 15_000,
+      env: {
+        PATH: process.env.PATH,
+        ZIKARON_CLIENT_ID: CLIENTS.builder.id,
+        ZIKARON_CLIENT_SECRET: secret,
+      },
+    },
+  );
+  return {
+    status: result.status,
+    ms: Date.now() - started,
+    stdout: result.stdout,
+    out: result.stdout === "" ? null : JSON.parse(result.stdout),
+  };
+}
+
+/** The MCP server's instructions and hints, and the hooks through the client (Story 2.4). */
+async function claudeCode(saidPath, outsidePath) {
+  const init = await rpc("builder", {
+    method: "initialize",
+    params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e" } },
+  });
+  const instructions = init.result?.instructions;
+  check(
+    "initialize carries the instructions",
+    typeof instructions === "string" && instructions.length >= 1 && instructions.length <= 4_096,
+  );
+  const tools = (await rpc("builder", { method: "tools/list", params: {} })).result?.tools ?? [];
+  const hints = (name) => tools.find((tool) => tool.name === name)?.annotations ?? {};
+  check(
+    "the tools carry the read-only and destructive hints",
+    hints("memory_search").readOnlyHint === true && hints("memory_forget").destructiveHint === true,
+  );
+
+  const recall = hook("recall", `${MARK} sintético`, CLIENTS.builder.secret);
+  const context = recall.out?.hookSpecificOutput?.additionalContext ?? "";
+  check(
+    "builder's hook recalls what the owner said, and not the outside note",
+    recall.status === 0 &&
+      recall.out?.systemMessage === undefined &&
+      context.startsWith("<memory-") &&
+      context.includes(saidPath) &&
+      !context.includes(outsidePath),
+  );
+  const refused = hook("recall", `${MARK} sintético`, "segredo-errado");
+  check(
+    "a wrong secret gives the hook's failure line, within its timeout",
+    refused.status === 0 &&
+      String(refused.out?.systemMessage).startsWith("Zikaron: no memory for this prompt (") &&
+      !refused.stdout.includes("segredo-errado") &&
+      refused.ms < 10_000,
+  );
+  const core = hook("core", "", CLIENTS.builder.secret);
+  check(
+    "builder's core hook brings no failure line",
+    core.status === 0 && (core.out === null || core.out.systemMessage === undefined),
+  );
+}
 
 const FORGED = {
   client: "reader",
@@ -336,6 +417,7 @@ async function main() {
   check("reader finds the outside note over MCP", await mcpSearch("reader", outsidePath));
   check("reader sees the outside note in pending", await pending("reader", outsidePath));
   check("builder reads what the owner said", await seen("builder", saidPath));
+  await claudeCode(saidPath, outsidePath);
   check("other does not see the outside note", !(await seen("other", outsidePath)));
 
   // 6. The owner confirms the outside note on GitHub, removing the review: pending.

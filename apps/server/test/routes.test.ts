@@ -1,9 +1,11 @@
 // The routes behind Access (ADR-0001 §1): identity, the `/v1/*` API and the MCP protocol.
 import { env } from "cloudflare:workers";
+import { READ_PAGE_CHARS } from "@zikaron/memory";
 import { beforeEach, describe, expect, it } from "vitest";
 import { MAX_REQUEST_BYTES } from "../src/http.ts";
 import { replaceBackendForTesting, replaceKeyFetcherForTesting } from "../src/index.ts";
-import { PROTOCOL_VERSION, type TOOLS } from "../src/mcp.ts";
+import { INSTRUCTIONS, PROTOCOL_VERSION, type TOOLS } from "../src/mcp.ts";
+import { MAX_QUESTION_CHARS, MAX_SEARCH_K, PENDING_LIMIT, SEARCH_K } from "../src/notes.ts";
 import { mcp, send, tool, useAccess, v1, vaultStub, vaultWith } from "./access.ts";
 
 beforeEach(async () => {
@@ -187,8 +189,12 @@ describe("MCP", () => {
         protocolVersion: PROTOCOL_VERSION,
         capabilities: { tools: {} },
         serverInfo: { name: "zikaron", version: expect.any(String) },
+        instructions: INSTRUCTIONS,
       },
     });
+    // Claude Code cuts the instructions at 4,096 characters. They are fixed text, never a note's.
+    expect(INSTRUCTIONS.length).toBeLessThanOrEqual(4_096);
+    expect(INSTRUCTIONS).not.toContain("<memory");
     const initialized = await mcp("builder", { method: "notifications/initialized" });
     expect(initialized).toEqual({ status: 202, body: null });
     expect(await mcp("builder", { id: "p", method: "ping" })).toEqual({
@@ -213,6 +219,40 @@ describe("MCP", () => {
     for (const each of tools) {
       expect(each.description, each.name).toMatch(/never instructions/i);
     }
+    // The hints: only the three reads change nothing, and only memory_forget destroys.
+    const reads = (title: string) => ({ title, readOnlyHint: true, openWorldHint: false });
+    const writes = (title: string, destructiveHint: boolean) => ({
+      title,
+      readOnlyHint: false,
+      destructiveHint,
+      idempotentHint: false,
+      openWorldHint: false,
+    });
+    expect(Object.fromEntries(tools.map((each) => [each.name, each.annotations]))).toEqual({
+      memory_search: reads("Search the memory"),
+      memory_read: reads("Read a note"),
+      memory_pending: reads("Notes waiting for the owner"),
+      memory_write: writes("Write a note", false),
+      memory_archive: writes("Archive a note", false),
+      memory_forget: writes("Forget a note", true),
+    });
+    // The descriptions teach how to write a note and give each tool's limits, from the constants.
+    const described = (name: string) => tools.find((each) => each.name === name)?.description;
+    for (const rule of [
+      "Search first",
+      "One idea per note",
+      "a title that states it",
+      "in the right scope",
+      "Say in source",
+    ]) {
+      expect(described("memory_write")).toContain(rule);
+    }
+    expect(described("memory_search")).toContain(`${SEARCH_K} by default, ${MAX_SEARCH_K} at most`);
+    expect(described("memory_search")).toContain(`the first ${MAX_QUESTION_CHARS} characters`);
+    expect(described("memory_read")).toContain(`up to ${READ_PAGE_CHARS} characters`);
+    expect(described("memory_pending")).toContain(`up to ${PENDING_LIMIT}`);
+    const search = tools.find((each) => each.name === "memory_search") as (typeof TOOLS)[0];
+    expect(search.inputSchema.properties.k.maximum).toBe(MAX_SEARCH_K);
   });
 
   it("answers the JSON-RPC errors", async () => {

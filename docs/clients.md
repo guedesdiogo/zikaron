@@ -8,7 +8,7 @@ Agents reach the memory only through these two doors. The vault's repository is 
 |---|---|---|---|---|
 | An agent that reads outside content (Hermes) | `/v1/*` through the provider, `/mcp` through the tools | yes | no | yes, where the owner accepted the risk |
 | An agent that acts with the owner's authority (Hermes) | `/v1/*` through the provider, `/mcp` through the tools | no | yes | no |
-| Claude Code | `/mcp` | no | yes | no |
+| Claude Code | `/mcp` through the tools, `/v1/core` and `/v1/recall` through the hooks | no | yes | no |
 | Obsidian, optional, and not a client | none: it edits a clone, which git and the webhook bring to Zikaron | — | — | — |
 
 **`ownerClaims` on an agent that reads outside content is a risk the owner accepts:** an email that fools the agent can then pass for the owner's word. The starting configuration of ADR-0001 (§7) has it on. Leave it off in any other agent of this kind until the owner accepts the risk for it.
@@ -17,9 +17,30 @@ Each client has its own service token in Access. The Client ID and the Client Se
 
 A client is an agent, never a person: its credential is never shared with another agent or handed to a person ([ADR-0004](adr/0004-zikaron-answers-for-what-it-writes.md) §4).
 
-## Claude Code: over MCP
+## Claude Code: tools and hooks
 
-Claude Code reaches the memory only through Zikaron's API, today the MCP server below. On a computer that keeps a clone of the vault, block the clone first ([below](#keep-the-clone-away-from-the-agents)).
+Claude Code reaches the memory only through Zikaron's API: the MCP server for the tools, and `/v1/core` and `/v1/recall` for the hooks. On a computer that keeps a clone of the vault, block the clone first ([below](#keep-the-clone-away-from-the-agents)).
+
+- **The tools:** the model calls them when it decides to search or to write.
+- **The hooks** (`clients/claude-code` in this repository) bring the memory without the model asking. `SessionStart` loads the core when a session starts, is cleared or is compacted. `UserPromptSubmit` adds the recall next to each prompt. They only read.
+
+### What it needs
+
+- **Node 22.18 or later,** which runs the client's TypeScript as it is. Check it with `node --version`.
+- **macOS or Linux:** the hooks' commands need a POSIX shell.
+- **A clone of this repository in the home folder,** at the tag of the latest release (`vX.Y.Z` on the repository's Releases page). Below, `<checkout>` is its absolute path, for example `/Users/you/zikaron`.
+- **The credential of a `privileged` client,** never one of a client that reads outside content without being `privileged`: the hooks would bring its tainted notes next to every prompt.
+
+### The variables
+
+- **Required:** `ZIKARON_CLIENT_ID` and `ZIKARON_CLIENT_SECRET`, the client's service token. They are never written in a file: the shell's profile reads them from the system's credential store.
+  - On macOS, store each one once with `security add-generic-password -a "$USER" -s zikaron-client-secret -w`, which asks for the value. The profile reads it with `export ZIKARON_CLIENT_SECRET="$(security find-generic-password -s zikaron-client-secret -w)"`.
+  - On Linux, store it with `secret-tool store --label=zikaron service zikaron-client-secret`, and read it with `secret-tool lookup service zikaron-client-secret`.
+  - The id likewise, as `zikaron-client-id`. Never a value in a profile or in a settings file's `env`.
+- **Optional:** `ZIKARON_CORE_TOKENS` and `ZIKARON_RECALL_TOKENS`, the budgets of the core and of each recall: 1,000 tokens by default, and 2,000 at most. Any other value counts as 1,000. Set them in the shell's profile or in the user settings' `env`.
+- **None of them** goes in a project's settings.
+
+### The MCP server
 
 An HTTP MCP server, with the two Access headers taken from the environment:
 
@@ -41,6 +62,69 @@ An HTTP MCP server, with the two Access headers taken from the environment:
 - **Tools:** `memory_search`, `memory_read`, `memory_write`, `memory_forget`, `memory_archive` and `memory_pending` ([api.md](api.md#the-tools)).
 - **Over MCP, nothing counts as the owner's:** a write goes in as a pending conclusion, until the "yes" in the vault.
 - **Claude Code is `privileged`:** it never receives a tainted note, not even one it wrote itself from something read outside.
+
+### The hooks
+
+In the user settings, `~/.claude/settings.json`, merged with what is already there, such as the `permissions` of [Keep the clone away from the agents](#keep-the-clone-away-from-the-agents). `<Worker>` is the Worker's host, the same as in the MCP server's `url`.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|clear|compact",
+        "hooks": [{ "type": "command", "command": "node --disable-warning=ExperimentalWarning \"<checkout>/clients/claude-code/src/cli.ts\" core https://<Worker>", "timeout": 10 }]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [{ "type": "command", "command": "node --disable-warning=ExperimentalWarning \"<checkout>/clients/claude-code/src/cli.ts\" recall https://<Worker>", "timeout": 6 }]
+      }
+    ]
+  },
+  "permissions": {
+    "deny": ["Edit(~/zikaron/**)"]
+  }
+}
+```
+
+- **The path and the address are written out,** with no variable, so that no project's `env` decides which file runs or where the prompt goes. With the Worker's address in it, keep this file out of public repositories.
+- **The matcher** leaves out `resume`: a resumed session already holds the core in its conversation. A compacted one may have lost it in the summary.
+- **The deny rule** keeps Claude Code's own tools from changing the checkout, here `~/zikaron`: Claude Code runs that file at every prompt, with the credential in its environment. Like the rules below, it is a barrier, not a guarantee.
+- **The timeouts:** the client gives up after 4 s on the core and 3 s on the recall, before the hooks' own 10 s and 6 s, so its failure line still gets out.
+
+### When there is no memory
+
+When a hook brings no memory, the session or the prompt goes on, and one line says so. Claude Code shows it to the user, and the model reads it too, so that it does not take the silence for "nothing found":
+- `Zikaron: this session has no memory (<code>).` for the core;
+- `Zikaron: no memory for this prompt (<code>).` for the recall.
+
+| Code | What happened |
+|---|---|
+| `not_configured` | The address, or one of the two credentials, is missing |
+| `bad_url` | The address is neither `https` nor an `http` one on `localhost`, `127.0.0.1` or `[::1]`, or it carries a user or a password |
+| `timeout` | Zikaron did not answer in time |
+| `network` | Zikaron could not be reached |
+| `http_<status>` | Another status than 200: a 3xx or 403 is Access's login page, a 401 a revoked token, a 503 a memory that is unavailable |
+| `bad_answer` | The answer was not Zikaron's JSON, or its block had no valid fence or was too large |
+| `internal` | The hook's input could not be read, or the event is unknown |
+
+- **An empty prompt and a `/` command** send nothing and bring nothing.
+- **An empty core or recall** prints nothing. Today some failures of the server also answer an empty block, and the client cannot tell them apart ([#119](https://github.com/guedesdiogo/zikaron/issues/119)).
+- **Removing the two hooks** from the settings is the only way to turn them off: no budget does.
+
+## What leaves the computer, and to whom
+
+| When | What | To whom | Kept? |
+|---|---|---|---|
+| A session starts, is cleared or is compacted | the Access headers and the budget | Cloudflare (Access, then the Worker) | the budget: no. The headers: see below |
+| Each prompt that is not empty or a `/` command: typed, started by Claude Code itself (a background agent's report, a scheduled task), or given to `claude -p` without `--bare` | its first 2,000 characters, the Access headers and the budget | Cloudflare (Access, then the Worker, which terminates the TLS) | the question: neither stored nor logged by Zikaron, and checked by hand in the lab's logs. The headers: see below |
+| The model calls a tool | the tool's arguments: a query, a path, a note to write | Cloudflare | a written note goes to the vault's repository on GitHub, and every version stays in its history |
+| The core and the recall come back | the notes' text | added to Claude Code's conversation, so it goes to the model's provider like every other part of it | as the provider keeps the conversation |
+
+- **The Access headers** go with every call, as they already do for the MCP server. Zikaron stores none of them. Whether Cloudflare's invocation logs record them is not yet checked ([#122](https://github.com/guedesdiogo/zikaron/issues/122)).
+- **GitHub never receives a question.**
+- **The hooks give the credential no new access.** The same credential already reached `/v1` and `/mcp`: Access covers the Worker's whole address. Claude Code has `ownerClaims: false`, so nothing it writes counts as the owner's, and the hooks only read.
 
 ## Hermes: the memory provider contract
 

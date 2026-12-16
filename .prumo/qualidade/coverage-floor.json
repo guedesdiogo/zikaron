@@ -8,6 +8,12 @@
       "functions": 98.91,
       "branches": 91.58
     },
-    "packages/vault": { "lines": 92.8, "statements": 91.16, "functions": 89.83, "branches": 85.71 }
+    "packages/vault": { "lines": 92.8, "statements": 91.16, "functions": 89.83, "branches": 85.71 },
+    "clients/claude-code": {
+      "lines": 95.52,
+      "statements": 94.8,
+      "functions": 91.66,
+      "branches": 98.46
+    }
   }
 }

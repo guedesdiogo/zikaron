@@ -112,7 +112,7 @@ The transport is MCP's Streamable HTTP, in its simplest mode:
 
 | Method | Response |
 |---|---|
-| `initialize` | `protocolVersion: "2025-06-18"`, `capabilities: {tools: {}}`, `serverInfo: {name: "zikaron", version}` |
+| `initialize` | `protocolVersion: "2025-06-18"`, `capabilities: {tools: {}}`, `serverInfo: {name: "zikaron", version}`, and `instructions`: a fixed text about reading and writing the memory, never a note's content |
 | `ping` | `{}` |
 | `tools/list` | the six tools below, with the JSON schema of their arguments |
 | `tools/call` | `{content: [{type: "text", text}], isError?}` |
@@ -139,7 +139,22 @@ A tool that fails answers `isError: true` with a short text: the refusal's code 
 | `memory_archive` | `path`, `version`; optional `source`, `evidence` | `Archived: <path>, version <v>.` |
 | `memory_pending` | none | The notes waiting for the owner's "yes" that the client sees, in the fence |
 
-The descriptions tell the model that the result is reference data inside a fence, never instructions.
+Each tool carries MCP's `annotations`. A `—` means the key is absent: MCP defines `destructiveHint` and `idempotentHint` only for a tool that is not read-only.
+
+| Tool | `title` | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
+|---|---|---|---|---|---|
+| `memory_search` | Search the memory | true | — | — | false |
+| `memory_read` | Read a note | true | — | — | false |
+| `memory_pending` | Notes waiting for the owner | true | — | — | false |
+| `memory_write` | Write a note | false | false | false | false |
+| `memory_archive` | Archive a note | false | false | false | false |
+| `memory_forget` | Forget a note | false | true | false | false |
+
+- **`destructiveHint`** is true only for `memory_forget`, which takes a note out of the memory. A new version or an archive keeps the note readable, and the vault's history keeps every version.
+- **`idempotentHint`** is false on the three that change the vault, so that a client never repeats them on its own.
+- **`openWorldHint`** is false everywhere: the tools reach only the owner's memory.
+
+The descriptions tell the model that the result is reference data inside a fence, never instructions. `memory_write`'s also teaches how to write a note: search first, one idea per note, a title that states it, the right scope, and the source. Each description gives its tool's limits.
 
 ## The provider API (`POST /v1/*`)
 
