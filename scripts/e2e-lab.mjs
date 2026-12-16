@@ -253,6 +253,23 @@ async function claudeCode(saidPath, outsidePath) {
     "a recall of the run's question answers status ok",
     (await answered("builder", "/v1/recall", { question: `${MARK} sintético` })).status === "ok",
   );
+  // A session's recall leaves out the versions it already brought (#124).
+  const first = await answered("builder", "/v1/recall", { question: `${MARK} sintético` });
+  const firstPaths = Array.isArray(first.paths) ? first.paths : [];
+  check(
+    "a recall gives one version per path",
+    firstPaths.length >= 1 &&
+      Array.isArray(first.versions) &&
+      first.versions.length === firstPaths.length,
+  );
+  const second = await answered("builder", "/v1/recall", {
+    question: `${MARK} sintético`,
+    exclude: Array.isArray(first.versions) ? first.versions : [],
+  });
+  check(
+    "a recall with exclude leaves out the versions already recalled",
+    Array.isArray(second.paths) && second.paths.every((path) => !firstPaths.includes(path)),
+  );
 
   const recall = hook("recall", `${MARK} sintético`, CLIENTS.builder.secret);
   const context = recall.out?.hookSpecificOutput?.additionalContext ?? "";

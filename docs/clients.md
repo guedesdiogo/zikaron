@@ -22,7 +22,7 @@ A client is an agent, never a person: its credential is never shared with anothe
 Claude Code reaches the memory only through Zikaron's API: the MCP server for the tools, and `/v1/core` and `/v1/recall` for the hooks. On a computer that keeps a clone of the vault, block the clone first ([below](#keep-the-clone-away-from-the-agents)).
 
 - **The tools:** the model calls them when it decides to search or to write.
-- **The hooks** (`clients/claude-code` in this repository) bring the memory without the model asking. `SessionStart` loads the core when a session starts, is cleared or is compacted. `UserPromptSubmit` adds the recall next to each prompt. They only read.
+- **The hooks** (`clients/claude-code` in this repository) bring the memory without the model asking. `SessionStart` loads the core when a session starts, is cleared or is compacted. `UserPromptSubmit` adds the recall next to each prompt, leaving out the notes the session already recalled. They only read from the server, and they keep on the computer the versions each recall brought ([below](#what-leaves-the-computer-and-to-whom)). A `SessionStart` with `clear` or `compact` empties the session's list, because its conversation no longer holds those recalls.
 
 ### What it needs
 
@@ -109,7 +109,7 @@ When a hook brings no memory, the session or the prompt goes on, and one line sa
 | `unauthorized` | Zikaron's memory does not know this client. Usually the 401 above comes first |
 | `vault_off` | Zikaron's memory is not configured |
 | `unavailable` | Zikaron's memory failed on the server |
-| `bad_answer` | The answer was not Zikaron's JSON, its status was unknown, or its block had no valid fence or was too large |
+| `bad_answer` | The answer was not Zikaron's JSON, its status was unknown, its block had no valid fence or was too large, or its `versions` was malformed |
 | `internal` | The hook's input could not be read, or the event is unknown |
 
 - **An empty prompt and a `/` command** send nothing and bring nothing.
@@ -122,13 +122,14 @@ When a hook brings no memory, the session or the prompt goes on, and one line sa
 | When | What | To whom | Kept? |
 |---|---|---|---|
 | A session starts, is cleared or is compacted | the Access headers and the budget | Cloudflare (Access, then the Worker) | the budget: no. The headers: see below |
-| Each prompt that is not empty or a `/` command: typed, started by Claude Code itself (a background agent's report, a scheduled task), or given to `claude -p` without `--bare` | its first 2,000 characters, the Access headers and the budget | Cloudflare (Access, then the Worker, which terminates the TLS) | the question: neither stored nor logged by Zikaron, and checked by hand in the lab's logs. The headers: see below |
+| Each prompt that is not empty or a `/` command: typed, started by Claude Code itself (a background agent's report, a scheduled task), or given to `claude -p` without `--bare` | its first 2,000 characters, the versions already recalled in the session, the Access headers and the budget | Cloudflare (Access, then the Worker, which terminates the TLS) | the question and the versions: neither stored nor logged by Zikaron, and the question checked by hand in the lab's logs. The headers: see below |
 | The model calls a tool | the tool's arguments: a query, a path, a note to write | Cloudflare | a written note goes to the vault's repository on GitHub, and every version stays in its history |
 | The core and the recall come back | the notes' text | added to Claude Code's conversation, so it goes to the model's provider like every other part of it | as the provider keeps the conversation |
+| The recall comes back | the versions of its notes, and nothing else of them | a file in `~/.zikaron/recall`, named by a hash of the session id, with mode 0600, in folders created with mode 0700 | until `/clear`, a compaction, or 7 days after a recall last added to it |
 
 - **The Access headers** go with every call, as they already do for the MCP server. Zikaron stores none of them. Whether Cloudflare's invocation logs record them is not yet checked ([#122](https://github.com/guedesdiogo/zikaron/issues/122)).
 - **GitHub never receives a question.**
-- **The hooks give the credential no new access.** The same credential already reached `/v1` and `/mcp`: Access covers the Worker's whole address. Claude Code has `ownerClaims: false`, so nothing it writes counts as the owner's, and the hooks only read.
+- **The hooks give the credential no new access.** The same credential already reached `/v1` and `/mcp`: Access covers the Worker's whole address. Claude Code has `ownerClaims: false`, so nothing it writes counts as the owner's, and the hooks only read from the server.
 
 ## Hermes: the memory provider contract
 
