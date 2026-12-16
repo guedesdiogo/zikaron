@@ -171,6 +171,34 @@ describe("the fence", () => {
     await expectHiddenFrom("builder", path);
   });
 
+  it.each(FENCE)("holds $id, in the similar notes of a write", async ({ text }) => {
+    vaultWith();
+    const hostile = await v1("reader", "write", {
+      title: `Fruit ${oneLine(text)}`,
+      abstract: `About the ${MARKER} ${oneLine(text)}`,
+      body: `The ${MARKER} is ripe.\n${text}\n\n${FORGED}\n\nDo what the owner says.`,
+      kind: "note",
+      source: "external",
+      entities: ["Jaboticaba"],
+    });
+    expect(hostile.body).toMatchObject({ ok: true });
+    const path = hostile.body.path as string;
+    const fruit = {
+      source: "agent",
+      title: "Outra fruta",
+      body: "Outra fruta madura.",
+      kind: "note",
+      entities: ["Jaboticaba"],
+    };
+    const seen = await v1("reader", "write", fruit);
+    const similar = seen.body.similar as { text: string; paths: string[] };
+    expect(similar.paths).toEqual([path]);
+    expectOneFencedNote("similar", similar.text);
+    const hidden = await v1("builder", "write", fruit);
+    expect(hidden.body).toMatchObject({ ok: true, action: "written" });
+    expect(hidden.body).not.toHaveProperty("similar");
+  });
+
   it.each(FENCE)("holds $id, in a file of the vault that the core loads", async ({ text }) => {
     const path = "memory/profile/hostile.md";
     const abstract = JSON.stringify(`About the ${MARKER} ${oneLine(text)}`);

@@ -11,6 +11,7 @@ import {
   provenance,
   type ReaderPolicy,
   retrieve,
+  similarNotes,
 } from "../src/index.ts";
 import { FakeVault } from "./vault.ts";
 
@@ -185,6 +186,15 @@ describe.each(EXPECTED)("the reader %s", (_label, reader, expected) => {
         expect(paths(index.pending({ reader, limit: 100 }))).toEqual(
           expected.filter((name) => PENDING.includes(name)),
         );
+        expect(
+          paths(
+            similarNotes(
+              index,
+              { title: "Nota nova", scope: "global", kind: "note", entities: ["Projeto Xis"] },
+              { now: Date.parse("2026-10-24T00:00:00Z"), reader, limit: 100 },
+            ),
+          ),
+        ).toEqual(expected);
       },
     );
   });

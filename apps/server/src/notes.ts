@@ -143,7 +143,15 @@ export type StatusResult =
 
 /** What a write or an archive answers. */
 export type WriteNoteResult =
-  | { ok: true; action: "written" | "unchanged"; path: string; version: string }
+  | {
+      ok: true;
+      action: "written";
+      path: string;
+      version: string;
+      /** The similar notes the writer sees, for a new note only (#114). */
+      similar?: { text: string; paths: string[] };
+    }
+  | { ok: true; action: "unchanged"; path: string; version: string }
   | Invalid
   | Failure
   | {
@@ -187,6 +195,8 @@ export const CORE_TOKENS = 1_000;
 export const MAX_CORE_TOKENS = 4_000;
 /** The agent's search (#126): few notes, like Hermes's `session_search`. */
 export const SEARCH_K = 3;
+/** The most similar notes a new note's answer lists (#114). */
+export const SIMILAR_LIMIT = 3;
 export const MAX_SEARCH_K = 10;
 /** The pending notes a list shows, most recent first. */
 export const PENDING_LIMIT = 100;

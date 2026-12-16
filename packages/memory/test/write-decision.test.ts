@@ -8,6 +8,7 @@ import {
   MemoryIndex,
   type MemoryInput,
   memoryPath,
+  similarNotes,
   writeMemory,
 } from "../src/index.ts";
 import { FakeVault } from "./vault.ts";
@@ -536,5 +537,79 @@ describe("decideWrite", () => {
         ).toEqual({ action: "ADD", source: "heuristic" });
       },
     );
+  });
+});
+
+describe("similarNotes", () => {
+  const ana = memory("Ana mudou de casa", { entities: ["Ana Souza"] });
+  const paths = (hits: { path: string }[]) => hits.map((hit) => hit.path);
+
+  it("takes the title hits and the entity hits in turn, each in its lookup's order", async () => {
+    await withNotes(
+      "similar-ordem",
+      [
+        memory("Ana mudou de casa", { path: "memory/notes/a-titulo-1.md" }),
+        memory("Ana mudou de casa", { path: "memory/notes/b-titulo-2.md", body: "Outra." }),
+        memory("Outra 1", { path: "memory/notes/c-entidade-1.md", entities: ["Ana Souza"] }),
+        memory("Outra 2", { path: "memory/notes/d-entidade-2.md", entities: ["Ana Souza"] }),
+        memory("Outra 3", { path: "memory/notes/e-entidade-3.md", entities: ["Ana Souza"] }),
+      ],
+      async (index) => {
+        expect(paths(similarNotes(index, ana, { now: NOW, limit: 3 }))).toEqual([
+          "memory/notes/a-titulo-1.md",
+          "memory/notes/c-entidade-1.md",
+          "memory/notes/b-titulo-2.md",
+        ]);
+      },
+    );
+  });
+
+  it("leaves out an excluded, expired or archived note, and one of another scope or kind", async () => {
+    const same = { entities: ["Ana Souza"] };
+    await withNotes(
+      "similar-fora",
+      [
+        memory("Ana mudou de casa", { path: "memory/notes/a-titulo-1.md" }),
+        memory("Ana mudou de casa", { ...same, path: "memory/notes/excluida.md" }),
+        memory("Ana mudou de casa", {
+          ...same,
+          path: "memory/notes/expirada.md",
+          invalidAt: "2026-10-15",
+        }),
+        memory("Ana mudou de casa", { ...same, path: "memory/notes/arquivada.md", archived: true }),
+        memory("Ana mudou de casa", { ...same, scope: "agent/kelpie" }),
+        memory("Ana mudou de casa", { ...same, kind: "decision" }),
+      ],
+      async (index) => {
+        expect(
+          paths(
+            similarNotes(index, ana, {
+              now: NOW,
+              limit: 10,
+              exclude: ["memory/notes/excluida.md"],
+            }),
+          ),
+        ).toEqual(["memory/notes/a-titulo-1.md"]);
+      },
+    );
+  });
+
+  it("leaves out a note merged into another", async () => {
+    await runInDurableObject(env.INDEX_HOST.getByName("similar-fundida"), async (_i, state) => {
+      const index = new MemoryIndex(state.storage);
+      const { text } = await writeMemory(memory("Ana mudou de casa"), {
+        at: "2026-10-01T00:00:00Z",
+      });
+      await index.applyCommit(
+        new FakeVault().commit({
+          "memory/notes/a-titulo-1.md": text,
+          "memory/notes/fundida.md":
+            '---\nentities:\n  - Ana Souza\nrelations:\n  merged_into:\n    - "[[memory/notes/a-titulo-1]]"\n---\n# Ana mudou de casa\n\nJunto.\n',
+        }),
+      );
+      expect(paths(similarNotes(index, ana, { now: NOW, limit: 10 }))).toEqual([
+        "memory/notes/a-titulo-1.md",
+      ]);
+    });
   });
 });

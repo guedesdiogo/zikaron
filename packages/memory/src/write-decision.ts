@@ -7,6 +7,7 @@ import { CONTRADICTION_BANDS } from "./lifecycle.ts";
 import type { IndexedVersion, MemoryIndex, SearchHit, SearchOptions } from "./memory-index.ts";
 import { bodyWithoutHeading } from "./retrieve.ts";
 import { instantOf } from "./time.ts";
+import type { ReaderPolicy } from "./visibility.ts";
 import type { MemoryInput } from "./write.ts";
 
 /**
@@ -154,27 +155,16 @@ export async function decideWrite(
     });
   if (twin !== undefined) return { action: "NOOP", path: twin.path, source: "heuristic" };
 
-  const scoped = { scopes: [input.scope], limit: LOOKUP, notExpiredAt: options.now };
-  const keys = normalizeEntities(input.entities ?? []).map((entity) => entity.key);
-  const lookups = [
-    index.titled(input.title, scoped),
-    // Without aliases: a note titled with another's alias isn't taken for it (#103).
-    keys.length > 0 ? index.entityHits(keys, { ...scoped, aliases: false }) : [],
-    options.vector === undefined ? [] : close(index, scoped, options.vector, options.bands),
-  ].map((hits) => hits.filter((hit) => hit.kind === input.kind && !excluded.has(hit.path)));
-  // In turn, so a lookup with many hits doesn't crowd out the others.
-  const candidates = new Map<string, SearchHit>();
-  for (let i = 0; i < LOOKUP && candidates.size < MAX_CANDIDATES; i += 1) {
-    for (const hits of lookups) {
-      const hit = hits[i];
-      if (hit !== undefined && candidates.size < MAX_CANDIDATES && !candidates.has(hit.path)) {
-        candidates.set(hit.path, hit);
-      }
-    }
-  }
-  if (candidates.size === 0) return add;
+  const found = similarNotes(index, input, {
+    now: options.now,
+    limit: MAX_CANDIDATES,
+    exclude: options.exclude,
+    vector: options.vector,
+    bands: options.bands,
+  });
+  if (found.length === 0) return add;
 
-  const notes = [...candidates.values()].flatMap((hit) => {
+  const notes = found.flatMap((hit) => {
     const version = index.current(hit.path);
     return version === null ? [] : [{ path: hit.path, version }];
   });
@@ -219,6 +209,59 @@ export async function decideWrite(
   const refined = first("refines");
   if (refined !== undefined) return { action: "UPDATE", path: refined, source: "qualifier" };
   return { action: "ADD", source: "qualifier" };
+}
+
+export interface SimilarOptions {
+  /** Now, in epoch milliseconds: a note whose `invalid_at` has passed is left out. */
+  now: number;
+  /** The most notes returned. */
+  limit: number;
+  /** Only the notes this read policy lets its client see (ADR-0001 §5); every note when left out. */
+  reader?: ReaderPolicy | undefined;
+  /** Paths that are never listed, such as the note just written. */
+  exclude?: readonly string[] | undefined;
+  /** For `decideWrite`; the server passes none. */
+  vector?: { model: string; values: readonly number[] } | undefined;
+  /** For `decideWrite`; the server passes none. */
+  bands?: Readonly<Record<string, readonly [number, number]>> | undefined;
+}
+
+/**
+ * The notes close to a memory (#114): current, unexpired, in its scope and of its kind, with its
+ * title, one of its entities or, given a vector, a close one. The lookups are taken in turn, each
+ * in its own order, up to `limit`. The read policy goes into each lookup's SQL, so a note the
+ * reader can't see takes no place among a lookup's rows.
+ */
+export function similarNotes(
+  index: MemoryIndex,
+  memory: Pick<MemoryInput, "title" | "scope" | "kind" | "entities">,
+  options: SimilarOptions,
+): SearchHit[] {
+  const excluded = new Set(options.exclude ?? []);
+  const scoped: SearchOptions = {
+    scopes: [memory.scope],
+    limit: LOOKUP,
+    notExpiredAt: options.now,
+    ...(options.reader === undefined ? {} : { reader: options.reader }),
+  };
+  const keys = normalizeEntities(memory.entities ?? []).map((entity) => entity.key);
+  const lookups = [
+    index.titled(memory.title, scoped),
+    // Without aliases: a note titled with another's alias isn't taken for it (#103).
+    keys.length > 0 ? index.entityHits(keys, { ...scoped, aliases: false }) : [],
+    options.vector === undefined ? [] : close(index, scoped, options.vector, options.bands),
+  ].map((hits) => hits.filter((hit) => hit.kind === memory.kind && !excluded.has(hit.path)));
+  // In turn, so a lookup with many hits doesn't crowd out the others.
+  const candidates = new Map<string, SearchHit>();
+  for (let i = 0; i < LOOKUP && candidates.size < options.limit; i += 1) {
+    for (const hits of lookups) {
+      const hit = hits[i];
+      if (hit !== undefined && candidates.size < options.limit && !candidates.has(hit.path)) {
+        candidates.set(hit.path, hit);
+      }
+    }
+  }
+  return [...candidates.values()];
 }
 
 /** The notes whose vector is at least the low end of the model's band; none for other models. */

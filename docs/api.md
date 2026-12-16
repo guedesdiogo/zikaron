@@ -73,7 +73,7 @@ The rules are those of [ADR-0001](adr/0001-identidade-e-confianca.md), with the 
 
 ### Reading
 
-- **Every read goes through the reader's policy:** the core, the recall, the search, the read by path, a note's links and the pending list.
+- **Every read goes through the reader's policy:** the core, the recall, the search, the read by path, a note's links, the pending list, and the similar notes in a new note's answer.
 - **A note the reader cannot see answers like a note that does not exist,** with the same status and the same body.
 - **What is read is what Zikaron accepted.** A write shows up at once, under the same rules as after its commit, which follows seconds later.
 
@@ -134,7 +134,7 @@ A tool that fails answers `isError: true` with a short text: the refusal's code 
 |---|---|---|
 | `memory_search` | `query`; `k` (1 to 10, default 3); `includeArchived` | The notes in the fence, best first, each with kind, scope, origin and version |
 | `memory_read` | `path`; `offset` | One page of the note in the fence, up to 9,500 characters, with the version and, on the first page, the links the reader sees |
-| `memory_write` | `title`, `body`, `kind`, `source` (`agent` or `external`); optional `evidence`, `confidence`, `scope`, `entities`, `validFrom`, `invalidAt`, `abstract`, `path` and `version`, `status`, `link` | `Written: <path>, version <v>.` or `Already in the memory: …` |
+| `memory_write` | `title`, `body`, `kind`, `source` (`agent` or `external`); optional `evidence`, `confidence`, `scope`, `entities`, `validFrom`, `invalidAt`, `abstract`, `path` and `version`, `status`, `link` | `Written: <path>, version <v>.`; for a new note with similar notes, followed by a blank line, the line `Similar notes you can see. …` and one fenced block with up to 3 similar notes the client sees. Or `Already in the memory: …` |
 | `memory_forget` | `path` | `Removed: <path>.` |
 | `memory_archive` | `path`, `version`; optional `source`, `evidence` | `Archived: <path>, version <v>.` |
 | `memory_pending` | none | The notes waiting for the owner's "yes" that the client sees, in the fence |
@@ -307,6 +307,8 @@ An archived note is read by its path. A note that does not exist, or that the re
 ```json
 { "ok": true, "action": "written", "path": "memory/preferences/coffee-without-sugar.md", "version": "9c41…" }
 ```
+
+A new note with similar notes also carries `similar`: `{ "text": "<memory-…>…</memory-…>", "paths": ["…"] }`. It holds up to 3 notes the client sees, in the note's scope and of its kind, with its title or one of its entities. Only a new note carries it: never a new version, an `unchanged` or an archive. Without similar notes, the field is absent. A failed lookup does not change the answer.
 
 ### `/v1/forget`
 
