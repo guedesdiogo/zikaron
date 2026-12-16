@@ -48,11 +48,6 @@ export type CommitOutcome =
   | { kind: "stale" }
   | { kind: "refused"; reason: string };
 
-export interface PullRequest {
-  number: number;
-  url: string;
-}
-
 export interface VaultBackend {
   defaultBranch(): Promise<string>;
   /** The branch's head commit, or null when the branch doesn't exist. */
@@ -65,14 +60,6 @@ export interface VaultBackend {
    */
   diff(from: string, to: string): Promise<VaultDiff | null>;
   commit(request: CommitRequest): Promise<CommitOutcome>;
-  createBranch(name: string, from: string): Promise<void>;
-  deleteBranch(name: string): Promise<void>;
-  openPullRequest(request: {
-    branch: string;
-    base: string;
-    title: string;
-    body: string;
-  }): Promise<PullRequest>;
 }
 
 /** The files the Context Store keeps: Markdown, outside hidden folders such as `.obsidian/`. */

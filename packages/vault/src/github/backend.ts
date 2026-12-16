@@ -6,7 +6,6 @@ import {
   type CommitRequest,
   type FileChange,
   isVaultText,
-  type PullRequest,
   type VaultBackend,
   type VaultDiff,
   type VaultFile,
@@ -107,17 +106,11 @@ export class GitHubVaultBackend implements VaultBackend {
     call: string,
     method: string,
     path: string,
-    body?: unknown,
   ): Promise<{ status: number; body: T | null }> {
     const token = await this.#installationToken();
     const response = await this.#options.fetch(`${API}/repos/${this.#owner}/${this.#name}${path}`, {
       method,
-      headers: {
-        ...HEADERS,
-        authorization: `Bearer ${token}`,
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      headers: { ...HEADERS, authorization: `Bearer ${token}` },
     });
     const parsed = (await readJson(response)) as T | null;
     if (response.status >= 500 || response.status === 401 || response.status === 403) {
@@ -331,41 +324,6 @@ export class GitHubVaultBackend implements VaultBackend {
     // GitHub answered, and refused this change; a rate limit passes, so it isn't a refusal.
     if (type !== undefined && type !== "RATE_LIMITED") return { kind: "refused", reason: type };
     throw new GitHubError("commit", 200, type ?? "no commit");
-  }
-
-  async createBranch(name: string, from: string): Promise<void> {
-    const { status } = await this.#rest("create branch", "POST", "/git/refs", {
-      ref: `refs/heads/${name}`,
-      sha: from,
-    });
-    if (status !== 201) throw new GitHubError("create branch", status);
-  }
-
-  async deleteBranch(name: string): Promise<void> {
-    const { status } = await this.#rest(
-      "delete branch",
-      "DELETE",
-      `/git/refs/heads/${encodeURIComponent(name).replaceAll("%2F", "/")}`,
-    );
-    if (status !== 204 && status !== 404) throw new GitHubError("delete branch", status);
-  }
-
-  async openPullRequest(request: {
-    branch: string;
-    base: string;
-    title: string;
-    body: string;
-  }): Promise<PullRequest> {
-    const { status, body } = await this.#rest<{ number?: number; html_url?: string }>(
-      "open pull request",
-      "POST",
-      "/pulls",
-      { title: request.title, body: request.body, head: request.branch, base: request.base },
-    );
-    if (status !== 201 || typeof body?.number !== "number" || typeof body.html_url !== "string") {
-      throw new GitHubError("open pull request", status);
-    }
-    return { number: body.number, url: body.html_url };
   }
 }
 
