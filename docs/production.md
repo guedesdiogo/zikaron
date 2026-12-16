@@ -1,6 +1,6 @@
 # Production
 
-The production `zikaron` writes to the real vault, `guedesdiogo/kelpie-vault`. It is published only by a GitHub release, on the operator's order (`.github/workflows/producao.yml`, which calls the same `deploy.yml` as staging). Nothing is published from a machine.
+The production `zikaron` writes to the real vault, `guedesdiogo/kelpie-vault`. It is published only by a GitHub release, on the order of the server's operator, whose account is in `PRUMO_DONOS` (`.github/workflows/producao.yml`, which calls the same `deploy.yml` as staging). Nothing is published from a machine.
 
 ## First of all: a single writer
 

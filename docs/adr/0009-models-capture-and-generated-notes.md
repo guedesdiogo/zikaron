@@ -63,7 +63,7 @@ This brings four new risks:
 - **The capture route only stores.** It writes no note and accepts no claim about who said what. The session belongs to the client of the credential.
 - **It receives** the prompts, the final answers and the names of the tools used, never what a tool read or returned.
 - **The raw text stays in the Durable Object, never in git,** for 7 days. The owner may choose from 0 to 30. With 0, it is deleted as soon as the session is summarized, and waits for the summary for one day at most. Cloudflare's recovery copy keeps it for up to 30 days more.
-- **It starts with one client,** Claude Code. Any other client is refused until a decision of its own.
+- **It starts with one client,** a single Claude Code. Any other client, even another Claude Code, is refused until a decision of its own.
 
 ### 5. The server writes generated notes (amends ADR-0001 §4)
 

@@ -12,7 +12,7 @@ Several clients write and read the same memory: an agent that reads outside cont
 
 Diogo's rules (interview of 2026-10-24, in #1):
 - **Q3:** what the owner said goes in on its own; what an agent deduced, or read in an email, page or document, goes in only with the owner's "yes", and until then it stays marked as inferred; scheduled routines never write.
-- **Q24:** the recall rule applies per identity, and the server enforces it, not the persona. Each agent receives what the owner said or edited and its own notes. The agent that acts never receives what the agent that reads outside content took from an email or page, nor what it deduced. The agent that reads outside content receives the notes of the one that acts.
+- **Q24:** the recall rule applies per identity, and the server enforces it, not the persona. Each agent receives what the owner said or edited and its own notes. The agent that acts never receives what the agent that reads outside content took from an email or page, nor what that agent deduced. The agent that reads outside content receives the notes of the one that acts.
 
 The reason for Q24: one agent reads outside content, and the other types in sessions that take its text as if it were the owner's. A memory planted in the first by email that reached the second would become an order from the owner in a session with a terminal.
 
@@ -95,7 +95,7 @@ A version is **tainted** when it does not count as the owner's and:
 - a note's graph neighbors and resolved links;
 - the lists (pending, archived).
 
-For it, the tainted note answers as nonexistent, with the same answer as a note that does not exist, and cannot be written over. This also applies to its own notes: a `privileged` client that writes something read from outside only gets it back after the "yes". It is the strictest reading of Q24, whose reason is that nothing read from outside reaches the sessions of the agent that acts as if it were an order.
+For it, the tainted note answers as nonexistent, with the same answer as a note that does not exist, and cannot be written over. This also applies to its own notes: a `privileged` client that writes something read from outside only gets it back after the "yes". It is the strictest reading of Q24, whose reason is that nothing read from outside reaches, as an order, the sessions of an agent that acts with the owner's authority.
 
 What each client receives:
 

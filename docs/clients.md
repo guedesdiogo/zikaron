@@ -4,12 +4,12 @@ Every client talks to the same Worker. What sets them apart is each one's config
 
 | Kind of client | Door | `exposed` | `privileged` | `ownerClaims` |
 |---|---|---|---|---|
-| An agent that reads outside content (Hermes) | `/v1/*` through the provider, `/mcp` through the tools | yes | no | only if the owner accepts the risk |
+| An agent that reads outside content (Hermes) | `/v1/*` through the provider, `/mcp` through the tools | yes | no | yes, where the owner accepted the risk |
 | An agent that acts with the owner's authority (Hermes) | `/v1/*` through the provider, `/mcp` through the tools | no | yes | no |
 | Claude Code | `/mcp` | no | yes | no |
 | Obsidian | none: git and the webhook | — | — | — |
 
-**`ownerClaims` is a choice, not a default,** for an agent that reads outside content: an email that fools it can then pass for the owner's word. ADR-0001 says what the risk is, and its starting configuration (§7) accepts it.
+**`ownerClaims` on an agent that reads outside content is a risk the owner accepts:** an email that fools the agent can then pass for the owner's word. The starting configuration of ADR-0001 (§7) has it on. Leave it off in any other agent of this kind until the owner accepts the risk for it.
 
 Each client has its own service token in Access. The Client ID and the Client Secret live in the client's environment, never in the repo or in a chat.
 
