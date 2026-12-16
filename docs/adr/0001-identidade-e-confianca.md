@@ -4,7 +4,7 @@
 - Date: 2026-10-24
 - Issue: [#1](https://github.com/guedesdiogo/zikaron/issues/1)
 - Accepted by Diogo in the conversation of 2026-10-24 (the answers are quoted in #1)
-- Amended by: [ADR-0003](0003-corrija-pela-palavra-do-dono.md), an owner's note changes on the owner's word, through the provider as well; [ADR-0006](0006-the-yes-and-the-clients-own-notes.md), the "yes" holds for the version read, and each client changes only its own notes
+- Amended by: [ADR-0003](0003-corrija-pela-palavra-do-dono.md), an owner's note changes on the owner's word, through the provider as well; [ADR-0006](0006-the-yes-and-the-clients-own-notes.md), the "yes" holds for the version read, and each client changes only its own notes; [ADR-0009](0009-models-capture-and-generated-notes.md), the server may write what a model concluded from a session (§3 and §4), and who receives it (§5)
 
 ## Context
 

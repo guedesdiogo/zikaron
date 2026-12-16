@@ -19,7 +19,7 @@ export type Judge = (
 
 const MAX_CANDIDATES = 30;
 const SNIPPET_CHARS = 600;
-/** A judge that hasn't answered by then is ignored, and the fused order stays (ADR-0009). */
+/** A judge that hasn't answered by then is ignored, and the fused order stays (Kelpie's ADR-0009). */
 const JUDGE_TIMEOUT_MS = 5_000;
 
 /** A note as the judge sees it: its title, its abstract, then its body, without its heading. */
