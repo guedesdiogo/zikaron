@@ -310,6 +310,42 @@ describe("the gate in the vault (#98, case 5)", () => {
   });
 });
 
+describe("the gate in the daily routine (#98, case 5)", () => {
+  it("ends a run the gate closes in its middle: no archive, and no failure", async () => {
+    await started();
+    await written("other", {
+      title: "Lavar o carro",
+      body: "Lavar o carro no sábado.",
+      kind: "task",
+      status: "done",
+    } as MemoryWriteInput);
+    await runAlarm(stub());
+    await setState("lifecycle_after", "0");
+    const logged = vi.spyOn(console, "log");
+    const result = await runInDurableObject(stub(), async (instance) => {
+      // The routine's first hash, as it rewrites the task, is where the gate closes.
+      const digest = crypto.subtle.digest.bind(crypto.subtle);
+      let call: Promise<RecoverResult> | undefined;
+      const spy = vi.spyOn(crypto.subtle, "digest").mockImplementation((algorithm, data) => {
+        call ??= instance.recover({ to: Date.now() - MINUTE });
+        return digest(algorithm, data);
+      });
+      await instance.alarm();
+      spy.mockRestore();
+      return call === undefined ? null : await call;
+    });
+    expect(result?.ok).toBe(true);
+    expect(await sql("SELECT path FROM archived_tasks")).toEqual([]);
+    expect(await sql("SELECT id FROM queue")).toEqual([]);
+    expect(await stateOf("last_error")).toBeNull();
+    // The run ended at the gate: it didn't go on to count a failed task.
+    expect(logged.mock.calls.map((call) => call[0])).not.toContain(
+      "Vault: the daily routine looked at the tasks",
+    );
+    logged.mockRestore();
+  });
+});
+
 describe("the call (#98, case 6)", () => {
   it("arms nothing when GitHub fails, or keeps moving", async () => {
     const backend = await started();

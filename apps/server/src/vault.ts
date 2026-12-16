@@ -2026,6 +2026,8 @@ export class Vault extends DurableObject<VaultEnv> {
           : await this.#archiveTasks(configured, now);
       this.#report(now, tasks.owners, tasks.archived > 0);
     } catch (error) {
+      // A recovery closed the gate: nothing failed, and the next run does the skipped work.
+      if (error instanceof GateClosed) return;
       this.#failed("routine");
       console.error("Vault: the daily routine failed", errorName(error));
     }
@@ -2095,7 +2097,9 @@ export class Vault extends DurableObject<VaultEnv> {
           );
         });
         archived += 1;
-      } catch {
+      } catch (error) {
+        // A recovery closed the gate: the run ends here (#98).
+        if (error instanceof GateClosed) throw error;
         failed += 1;
       }
     }
