@@ -917,6 +917,8 @@ describe("recall and the core (ADR-0001 §6)", () => {
       text: "",
       tokens: 0,
       paths: [],
+      omitted: 0,
+      status: "nothing_to_search",
     });
     const core = (await v1("builder", "core", { budgetTokens: 1_000_000 })).body;
     expect(core.tokens).toBeGreaterThan(1_000);

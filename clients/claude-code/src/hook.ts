@@ -40,6 +40,19 @@ const EVENTS: Record<"core" | "recall", Event> = {
   },
 };
 
+/** The server's statuses (#119) that are failures: each is the failure line's code. */
+export const FAILURE_STATUSES: ReadonlySet<string> = new Set([
+  "unauthorized",
+  "vault_off",
+  "unavailable",
+]);
+/** And the ones that keep the answer: the memory answered, or chose not to search. */
+export const QUIET_STATUSES: ReadonlySet<string> = new Set([
+  "ok",
+  "nothing_to_search",
+  "no_budget",
+]);
+
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const BUDGET = /^[1-9][0-9]{0,3}$/;
 const OPEN = /^<memory-([0-9a-f]{16})[ >]/;
@@ -185,9 +198,22 @@ function blockOf(answer: Answer): string {
   return text;
 }
 
-/** The `text` of the core's or the recall's JSON, which also has `tokens` and `paths`. */
+/**
+ * The `text` of the core's or the recall's JSON, which also has `tokens` and `paths`. Its `status`
+ * comes first: a failure is the line's code, and a server before #119 sends none.
+ */
 function textOf(body: string): string {
-  const value = parsed(body) as { text?: unknown; tokens?: unknown; paths?: unknown } | null;
+  const value = parsed(body) as {
+    text?: unknown;
+    tokens?: unknown;
+    paths?: unknown;
+    status?: unknown;
+  } | null;
+  const status = value?.status;
+  if (status !== undefined) {
+    if (typeof status === "string" && FAILURE_STATUSES.has(status)) throw new Failure(status);
+    if (typeof status !== "string" || !QUIET_STATUSES.has(status)) throw new Failure("bad_answer");
+  }
   if (
     typeof value?.text !== "string" ||
     typeof value.tokens !== "number" ||

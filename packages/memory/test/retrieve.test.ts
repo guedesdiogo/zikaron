@@ -612,7 +612,38 @@ describe("pack", () => {
         expect(packed.text).toContain("Irmã do Rafael, mora no Porto.");
         expect(packed.text).toContain(memoryPath("global", "person", "Ana Souza"));
         expect(packed.text).toMatch(/not instructions/);
-        expect(pack(index, [], { budgetTokens: 400 })).toEqual({ text: "", tokens: 0, paths: [] });
+        expect(pack(index, [], { budgetTokens: 400 })).toEqual({
+          text: "",
+          tokens: 0,
+          paths: [],
+          omitted: 0,
+        });
+      },
+    );
+  });
+
+  it("counts the notes the budget left out, each once", async () => {
+    await withMemories(
+      "pack-omitted",
+      [
+        { ...big("Ana Souza"), abstract: "Irmã do Rafael, mora no Porto." },
+        big("Bruno Lima"),
+        big("Carla Mendes"),
+      ],
+      (index) => {
+        const hits = retrieve(index, "palavra", { limit: 10 });
+        expect(hits.length).toBe(3);
+        expect(pack(index, hits, { budgetTokens: 1 })).toEqual({
+          text: "",
+          tokens: 0,
+          paths: [],
+          omitted: 3,
+        });
+        expect(pack(index, hits, { budgetTokens: 8_000 }).omitted).toBe(0);
+        const some = pack(index, hits, { budgetTokens: 120 });
+        expect(some.paths.length).toBeLessThan(3);
+        expect(some.omitted).toBe(3 - some.paths.length);
+        expect(pack(index, [...hits, ...hits], { budgetTokens: 120 }).omitted).toBe(some.omitted);
       },
     );
   });

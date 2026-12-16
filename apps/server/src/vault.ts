@@ -63,6 +63,7 @@ import {
   MAX_QUESTION_CHARS,
   MAX_RECALL_TOKENS,
   MAX_SEARCH_K,
+  type MemoryStatus,
   type MemoryWriteInput,
   mayCreateIn,
   type NoteClaim,
@@ -1199,26 +1200,36 @@ export class Vault extends DurableObject<VaultEnv> {
   /**
    * The core (#112) for the client: the notes pinned in the global scope or in its own, the owner's
    * profile and its own, only the ones it can see, each with its origin. 1,000 tokens by default,
-   * 4,000 at most. A failure answers an empty block, and the conversation goes on without it.
+   * 4,000 at most. A failure answers an empty block, and the conversation goes on without it; its
+   * `status` says why (#119). An unknown client is told so before anything about the vault.
    */
   async core(name: string, budgetTokens?: number | null): Promise<CoreResult | Rebuilding> {
-    const empty: CoreResult = { text: "", tokens: 0, paths: [], omitted: 0 };
+    const empty = (status: MemoryStatus): CoreResult => ({
+      text: "",
+      tokens: 0,
+      paths: [],
+      omitted: 0,
+      status,
+    });
     const who = this.#who(name);
+    if (who === null) return empty("unauthorized");
+    if (this.#backend() === null) return empty("vault_off");
     const budget = budgetOf(budgetTokens, CORE_TOKENS, MAX_CORE_TOKENS);
-    if (who === null || budget === 0 || this.#backend() === null) return empty;
+    if (budget === 0) return empty("no_budget");
     try {
       if (!(await this.#memoryReady())) return REBUILDING;
       const serverLine = this.#serverLine(who.policy);
-      return coreBlock(this.#memory, {
+      const core = coreBlock(this.#memory, {
         agentId: who.client.name,
         budgetTokens: budget,
         now: Date.now(),
         reader: who.policy,
         ...(serverLine === null ? {} : { serverLine }),
       });
+      return { ...core, status: "ok" };
     } catch (error) {
       console.error("Vault: the core failed", errorName(error));
-      return empty;
+      return empty("unavailable");
     }
   }
 
@@ -1258,7 +1269,7 @@ export class Vault extends DurableObject<VaultEnv> {
    * The memories that answer a question, in the fence (#110), without vectors or rerank: the
    * `needsMemory` gate, the search with the reader's policy, without the expired ones, and the
    * packing into the budget (1,000 tokens by default, 8,000 at most). A failure answers an empty
-   * block.
+   * block, with the `status` that says why (#119), in the core's order, then the gate.
    */
   async recall(
     name: string,
@@ -1268,13 +1279,20 @@ export class Vault extends DurableObject<VaultEnv> {
       includeArchived?: boolean | null | undefined;
     } = {},
   ): Promise<RecallResult | Rebuilding> {
-    const empty: RecallResult = { text: "", tokens: 0, paths: [] };
+    const empty = (status: MemoryStatus): RecallResult => ({
+      text: "",
+      tokens: 0,
+      paths: [],
+      omitted: 0,
+      status,
+    });
     const who = this.#who(name);
+    if (who === null) return empty("unauthorized");
+    if (this.#backend() === null) return empty("vault_off");
     const budget = budgetOf(options?.budgetTokens, RECALL_TOKENS, MAX_RECALL_TOKENS);
+    if (budget === 0) return empty("no_budget");
     const text = typeof question === "string" ? question.slice(0, MAX_QUESTION_CHARS).trim() : "";
-    if (who === null || budget === 0 || !needsMemory(text) || this.#backend() === null) {
-      return empty;
-    }
+    if (!needsMemory(text)) return empty("nothing_to_search");
     try {
       if (!(await this.#memoryReady())) return REBUILDING;
       const hits = retrieve(this.#memory, text, {
@@ -1283,10 +1301,11 @@ export class Vault extends DurableObject<VaultEnv> {
         reader: who.policy,
         includeArchived: options?.includeArchived === true,
       });
-      return pack(this.#memory, hits, { budgetTokens: budget, reader: who.policy });
+      const packed = pack(this.#memory, hits, { budgetTokens: budget, reader: who.policy });
+      return { ...packed, status: "ok" };
     } catch (error) {
       console.error("Vault: recall failed", errorName(error));
-      return empty;
+      return empty("unavailable");
     }
   }
 

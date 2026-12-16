@@ -2,14 +2,17 @@
 // passes the server's block only when it has the fence's shape, so the real blocks must have it,
 // and must fit Claude Code's cap at the client's largest budget. Synthetic notes only.
 import {
+  FAILURE_STATUSES,
   isServerBlock,
   MAX_BUDGET_TOKENS,
   MAX_CONTEXT_CHARS,
   QUESTION_CHARS,
+  QUIET_STATUSES,
+  run,
 } from "@zikaron/claude-code";
 import { beforeEach, describe, expect, it } from "vitest";
-import { MAX_QUESTION_CHARS, RECALL_LIMIT } from "../src/notes.ts";
-import { flush, useAccess, v1, vaultWith } from "./access.ts";
+import { MAX_QUESTION_CHARS, MEMORY_STATUSES, RECALL_LIMIT } from "../src/notes.ts";
+import { flush, useAccess, v1, vaultStub, vaultWith } from "./access.ts";
 
 beforeEach(async () => {
   await useAccess();
@@ -30,6 +33,37 @@ const bodyOf = (sentence: string, chars: number) =>
 describe("the Claude Code client's contract", () => {
   it("cuts the question where the server stops reading", () => {
     expect(QUESTION_CHARS).toBe(MAX_QUESTION_CHARS);
+  });
+
+  it("knows each of the server's statuses (#119)", () => {
+    expect([...FAILURE_STATUSES, ...QUIET_STATUSES].sort()).toEqual([...MEMORY_STATUSES].sort());
+  });
+
+  it("turns the server's answer to a client it doesn't know into its failure line", async () => {
+    vaultWith();
+    const stub = vaultStub();
+    const answers = {
+      core: await stub.core("ninguem"),
+      recall: await stub.recall("ninguem", "onde mora a Ana?"),
+    };
+    const env = { ZIKARON_CLIENT_ID: "id-de-teste", ZIKARON_CLIENT_SECRET: "segredo-de-teste" };
+    const lines = {
+      core: "Zikaron: this session has no memory (unauthorized).",
+      recall: "Zikaron: no memory for this prompt (unauthorized).",
+    };
+    for (const event of ["core", "recall"] as const) {
+      const served = (async () =>
+        new Response(JSON.stringify(answers[event]), {
+          headers: { "content-type": "application/json" },
+        })) as typeof fetch;
+      const out = await run(
+        [event, "https://zikaron.example"],
+        JSON.stringify({ prompt: "onde mora a Ana?" }),
+        env,
+        served,
+      );
+      expect(JSON.parse(out).systemMessage).toBe(lines[event]);
+    }
   });
 
   it("accepts the real core and recall blocks", async () => {
