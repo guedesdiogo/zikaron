@@ -5,7 +5,8 @@
 # publishes its tag's commit. A pre-release publishes nothing. The agent creates the release with
 #   .github/scripts/producao.sh release <patch|minor|major|vX.Y.Z> --publicar
 # (a production deploy: only with the owner's order in the turn; git-guard F checks it). Rolling
-# back, or forcing the `critico` lock, is a Run workflow from main with the tag:
+# back is a Run workflow from main with the tag. So is `forcar`, which records that a release went
+# out without the mentor's «Aceite» (optional since prumo D56):
 #   gh workflow run producao.yml --ref main -f tag=v0.1.0
 #
 # Repo variables: PRUMO_DONOS (who requests production, comma-separated) and PRUMO_MENTOR (who
@@ -28,11 +29,11 @@ on:
         type: string
         required: true
       forcar:
-        description: Publishes even with a `critico` issue without the mentor's «Aceite» (an owner only, with the reason)
+        description: Record that a release went out without the mentor's «Aceite», which is optional; only an owner, with the reason
         type: boolean
         default: false
       motivo:
-        description: Why force
+        description: Why the release went out without the mentor's «Aceite»
         type: string
         default: ""
 
@@ -126,13 +127,15 @@ jobs:
           echo "sha=$sha" >>"$GITHUB_OUTPUT"
           echo "Production: $TAG, commit \`$sha\`, requested by $ATOR." >>"$GITHUB_STEP_SUMMARY"
 
-  # A release that brings a `critico` issue without the mentor's «Aceite» stops here, before the
-  # deploy, and the run summary lists the issues (KAN-14). The range starts at the tag in
-  # production, so a release that stopped keeps stopping the following ones. An issue whose PR the
-  # mentor opened counts as accepted. With `forcar`, an owner publishes anyway: the issues get the
-  # «Aceite forçado» comment and the mentor, a retroactive review issue.
+  # Warns, before the deploy, about each `critico` issue of the release without the mentor's «Aceite»,
+  # and lists them in the run summary. The deploy goes on: the «Aceite» is optional (prumo D56).
+  # - The range starts at the tag in production.
+  # - Only the mentor's comment counts. Every PR here comes from the mentor's account, so opening one
+  #   is not acceptance.
+  # - If a GitHub read fails, this job fails and the deploy waits.
+  # - With `forcar`, the issues get the «Aceite forçado» comment, and the mentor gets a review issue.
   trava:
-    name: Critico lock
+    name: Critico warning
     needs: gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -146,7 +149,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Critico issues with the mentor's Aceite
+      - name: Warn about critico issues without the mentor's Aceite
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
