@@ -37,7 +37,7 @@ Kelpie has been off since 2026-10-23 (guedesdiogo/kelpie#514). Its code is MIT, 
 
 **Stays in Kelpie:**
 - `compile`, persona (`SOUL.md`), rules (`AGENTS.md`), skills, agent files, `propose` and the proposal PRs: they belong to the Kelpie product.
-- Hermes's memory files (`MEMORY.md` and `USER.md` with the `§` separator): Hermes moves to Zikaron through a provider (guedesdiogo/hermes-agents#21).
+- Hermes's memory files (`MEMORY.md` and `USER.md` with the `§` separator): Hermes moves to Zikaron through a provider.
 - The `Kelpie-Agent`, `Kelpie-Via` and `Kelpie-Skill` trailers. Zikaron uses `Zikaron-Client: <client>`.
 - The llm-gateway, the qualifier (Clef, Jev) and everything that calls a model: rerank, embeddings, the model-based write decision, the model-based conflict resolution and Dream. The package code stays, switched off; a model only comes back by Diogo's decision, as a paid option.
 - The eval (`packages/memory/eval`): it depends on Kelpie's qualifier and gateway. The results stay as reference in Kelpie.

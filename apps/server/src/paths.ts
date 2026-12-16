@@ -2,8 +2,8 @@ import { isReservedPath } from "@zikaron/memory";
 import { isVaultText } from "@zikaron/vault";
 
 /**
- * A client's name (`noah`, `alan`, `mac`…): a slug, which names the `agent/<name>` scope and the
- * `agents/<name>/memory/` folder (ADR-0001 §1).
+ * A client's name (`reader`, `builder`, `claude-code`…): a slug, which names the `agent/<name>`
+ * scope and the `agents/<name>/memory/` folder (ADR-0001 §1).
  */
 export function isClientName(value: unknown): value is string {
   return typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(value);

@@ -4,13 +4,13 @@
 - Date: 2026-10-24
 - Issue: [#9](https://github.com/guedesdiogo/zikaron/issues/9)
 - Amends: [ADR-0001](0001-identidade-e-confianca.md) §4
-- Follows from Diogo's decisions already approved in [#1](https://github.com/guedesdiogo/zikaron/issues/1): Q6 ("correct" creates a new version, and the old one stays in the history) and Q24 (Noah's `ownerClaims`, «Sim, já vale», "Yes, it applies now")
+- Follows from Diogo's decisions already approved in [#1](https://github.com/guedesdiogo/zikaron/issues/1): Q6 ("correct" creates a new version, and the old one stays in the history) and Q24 (the `ownerClaims` of the agent that reads outside content, «Sim, já vale», "Yes, it applies now")
 
 ## Context
 
-ADR-0001 §4 says no agent rewrites a note that counts as Diogo's. The rule comes from Kelpie (guedesdiogo/kelpie#149): an agent's conclusion must not erase what the owner said.
+ADR-0001 §4 says no agent rewrites a note that counts as the owner's. The rule comes from Kelpie (guedesdiogo/kelpie#149): an agent's conclusion must not erase what the owner said.
 
-Read literally, it also blocks the "correct" of Q6 when it arrives through the conversation. Diogo tells Noah "correct: Ana moved to Porto", and Noah writes through the provider, with `source: owner` and the message id. That write already counts as Diogo's for every client, because Noah has `ownerClaims` (the Q24 decision). Refusing it would force Noah to create a new note next to the old one, and Q6's chain of versions would be lost.
+Read literally, it also blocks the "correct" of Q6 when it arrives through the conversation. The owner tells an agent "correct: Ana moved to Porto", and the agent writes through the provider, with `source: owner` and the message id. That write already counts as the owner's for every client, because that agent has `ownerClaims` (the Q24 decision). Refusing it would force the agent to create a new note next to the old one, and Q6's chain of versions would be lost.
 
 ## Decision
 
@@ -26,7 +26,7 @@ Read literally, it also blocks the "correct" of Q6 when it arrives through the c
 ## Consequences
 
 - The "correct" through the conversation keeps the chain of versions, and git keeps the previous version.
-- **The risk is the same as `ownerClaims`, a little larger:** a Noah induced by an email could already write something as said by Diogo; now it can also replace a note of Diogo's. Git keeps the previous one, and the daily report (Story 1.7) lists the owner's notes that changed. Turning off Noah's `ownerClaims` closes both doors at once.
+- **The risk is the same as `ownerClaims`, a little larger:** an agent with `ownerClaims` induced by an email could already write something as said by the owner; now it can also replace a note of the owner's. Git keeps the previous one, and the daily report (Story 1.7) lists the owner's notes that changed. Turning off that agent's `ownerClaims` closes both doors at once.
 
 ## Alternatives considered
 

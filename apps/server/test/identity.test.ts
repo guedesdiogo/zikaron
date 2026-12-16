@@ -66,7 +66,7 @@ async function token(
     iat: SECONDS - 10,
     exp: SECONDS + 3600,
     sub: "",
-    common_name: "id-do-noah.access",
+    common_name: "id-do-reader.access",
     ...claims,
   });
   const signature = await crypto.subtle.sign(
@@ -78,9 +78,14 @@ async function token(
 }
 
 const CLIENTS_JSON = JSON.stringify({
-  "id-do-noah.access": { name: "noah", exposed: true, privileged: false, ownerClaims: true },
-  "id-do-alan.access": { name: "alan", exposed: false, privileged: true, ownerClaims: false },
-  "id-do-mac.access": { name: "mac", exposed: false, privileged: true, ownerClaims: false },
+  "id-do-reader.access": { name: "reader", exposed: true, privileged: false, ownerClaims: true },
+  "id-do-builder.access": { name: "builder", exposed: false, privileged: true, ownerClaims: false },
+  "id-do-claude-code.access": {
+    name: "claude-code",
+    exposed: false,
+    privileged: true,
+    ownerClaims: false,
+  },
 });
 
 beforeEach(async () => {
@@ -94,7 +99,7 @@ describe("verifyAccessJwt", () => {
   it("returns the Client ID of a valid service token", async () => {
     const fetcher = await fetcherFor([signing, "k1"]);
     expect(await verifyAccessJwt(await token(), APP, { now: NOW, fetcher })).toBe(
-      "id-do-noah.access",
+      "id-do-reader.access",
     );
   });
 
@@ -121,7 +126,7 @@ describe("verifyAccessJwt", () => {
   it("refuses a tampered signature", async () => {
     const fetcher = await fetcherFor([signing, "k1"]);
     const [header, , signature] = (await token()).split(".");
-    const forged = `${header}.${jsonPart({ type: "app", aud: [APP.aud], iss: APP.teamDomain, exp: SECONDS + 60, common_name: "id-do-alan.access" })}.${signature}`;
+    const forged = `${header}.${jsonPart({ type: "app", aud: [APP.aud], iss: APP.teamDomain, exp: SECONDS + 60, common_name: "id-do-builder.access" })}.${signature}`;
     expect(await verifyAccessJwt(forged, APP, { now: NOW, fetcher })).toBeNull();
   });
 
@@ -158,7 +163,7 @@ describe("the Access keys", () => {
       ] as { kid: string; kty: string }[],
     });
     expect(await verifyAccessJwt(await token(), APP, { now: NOW, fetcher })).toBe(
-      "id-do-noah.access",
+      "id-do-reader.access",
     );
     expect(
       await verifyAccessJwt(await token({}, { pair: other, kid: "k2" }), APP, {
@@ -189,8 +194,8 @@ describe("the Access keys", () => {
 describe("parseClients", () => {
   it("reads the clients by Client ID", () => {
     const clients = parseClients(CLIENTS_JSON);
-    expect(clients.get("id-do-noah.access")).toEqual({
-      name: "noah",
+    expect(clients.get("id-do-reader.access")).toEqual({
+      name: "reader",
       exposed: true,
       privileged: false,
       ownerClaims: true,
@@ -203,33 +208,37 @@ describe("parseClients", () => {
     ["that isn't an object", "[]"],
     [
       "with a name off the pattern",
-      JSON.stringify({ a: { name: "Noah", exposed: true, privileged: false, ownerClaims: false } }),
+      JSON.stringify({
+        a: { name: "Reader", exposed: true, privileged: false, ownerClaims: false },
+      }),
     ],
     [
       "with a flag that isn't boolean",
       JSON.stringify({
-        a: { name: "noah", exposed: "sim", privileged: false, ownerClaims: false },
+        a: { name: "reader", exposed: "sim", privileged: false, ownerClaims: false },
       }),
     ],
     [
       "with an unknown key",
       JSON.stringify({
-        a: { name: "noah", exposed: true, privileged: false, ownerClaims: false, admin: true },
+        a: { name: "reader", exposed: true, privileged: false, ownerClaims: false, admin: true },
       }),
     ],
     [
       "with a client both exposed and privileged",
-      JSON.stringify({ a: { name: "noah", exposed: true, privileged: true, ownerClaims: false } }),
+      JSON.stringify({
+        a: { name: "reader", exposed: true, privileged: true, ownerClaims: false },
+      }),
     ],
     [
       "with a repeated Client ID",
-      '{"a": {"name": "noah", "exposed": true, "privileged": false, "ownerClaims": false}, "a": {"name": "alan", "exposed": false, "privileged": true, "ownerClaims": false}}',
+      '{"a": {"name": "reader", "exposed": true, "privileged": false, "ownerClaims": false}, "a": {"name": "builder", "exposed": false, "privileged": true, "ownerClaims": false}}',
     ],
     [
       "with a repeated name",
       JSON.stringify({
-        a: { name: "noah", exposed: true, privileged: false, ownerClaims: false },
-        b: { name: "noah", exposed: false, privileged: false, ownerClaims: false },
+        a: { name: "reader", exposed: true, privileged: false, ownerClaims: false },
+        b: { name: "reader", exposed: false, privileged: false, ownerClaims: false },
       }),
     ],
     [
@@ -246,13 +255,13 @@ describe("parseClients", () => {
     const clients = parseClients(CLIENTS_JSON);
     const of = (id: string) =>
       readerPolicy(clients.get(id) as NonNullable<ReturnType<Clients["get"]>>, clients);
-    expect(of("id-do-noah.access")).toEqual({
-      client: "noah",
+    expect(of("id-do-reader.access")).toEqual({
+      client: "reader",
       mode: "exposed",
-      trusted: ["alan", "mac"],
-      ownerClaims: ["noah"],
+      trusted: ["builder", "claude-code"],
+      ownerClaims: ["reader"],
     });
-    expect(of("id-do-alan.access").mode).toBe("privileged");
+    expect(of("id-do-builder.access").mode).toBe("privileged");
   });
 });
 
@@ -264,13 +273,13 @@ describe("clientOf", () => {
       new Request("https://zikaron.example/mcp", {
         method: "POST",
         headers: { ...(jwt === null ? {} : { "Cf-Access-Jwt-Assertion": jwt }), ...extra },
-        body: JSON.stringify({ client: "alan" }),
+        body: JSON.stringify({ client: "builder" }),
       });
     expect(
       (await clientOf(request(await token()), APP, clients, { now: NOW, fetcher }))?.name,
-    ).toBe("noah");
+    ).toBe("reader");
     expect(
-      await clientOf(request(null, { "X-Client": "alan" }), APP, clients, { now: NOW, fetcher }),
+      await clientOf(request(null, { "X-Client": "builder" }), APP, clients, { now: NOW, fetcher }),
     ).toBeNull();
     expect(
       await clientOf(

@@ -615,7 +615,7 @@ The provenance of every version the server writes ([ADR-0001](adr/0001-identidad
 
 ```yaml
 origin:
-  client: noah            # the credential's client; names the agent/<client> scope
+  client: reader          # the credential's client; names the agent/<client> scope
   channel: provider       # provider | tool
   source: owner           # owner | agent | external
   evidence: "telegram:msg/123"   # optional, one line of up to 300 characters
@@ -644,7 +644,7 @@ The line carries only closed vocabulary and the client's name; the evidence, fre
 |---|---|---|---|
 | `task`: a to-do with no time | `tasks/` | episodic | `status: open\|done` |
 | `document`: a document kept by name, link and subject | `documents/` | semantic | `link`, required |
-| `delegation`: what is with Alan | `delegations/` | episodic | `status: open\|done` |
+| `delegation`: what is with another agent | `delegations/` | episodic | `status: open\|done` |
 
 - **`status`** only applies to `task` and `delegation`, and **`link`** only to `document`. The writer refuses them on the other kinds. On those, a `status` or `link` key is the owner's: the reader does not read it and the writer does not erase it.
 - **`link`** is an http(s) URL, without spaces, controls or bidirectional marks, of up to 2,000 characters. A `document` without it is refused by the writer; the reader indexes it with a warning.
@@ -653,7 +653,7 @@ The line carries only closed vocabulary and the client's name; the evidence, fre
 
 ### The archive
 
-`archived: true` archives the note: «arquivados devem ser acessados apenas quando solicitado diretamente», "archived ones should be accessed only when asked for directly" (Diogo, Q5).
+`archived: true` archives the note: «arquivados devem ser acessados apenas quando solicitado diretamente», "archived ones should be accessed only when asked for directly" ([Q5](https://github.com/guedesdiogo/zikaron/issues/1)).
 - **It leaves:** search by text, by title, by entity and by vector; the graph neighbors (an archived note has no neighbors either); the core, even when pinned; the lifecycle jobs.
 - **In the past too:** a search with `asOf` leaves out the note archived today, just as a merge mark is read as it is today.
 - **It stays in:** the same path and the same chain of versions; the read by path; link resolution, so a link does not start pointing at a namesake; a search, or a note's neighbors, that ask for `includeArchived`.

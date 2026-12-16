@@ -127,10 +127,10 @@ describe("readPage, in Zikaron's format (#6)", () => {
       offset: 0,
       links: [],
       version: "0123456789ab",
-      provenance: "origin: alan, conclusion, pending",
+      provenance: "origin: builder, conclusion, pending",
     });
     expect(page.text).toContain(
-      "task · global · updated 2026-10-01 · explicit · archived · status done · origin: alan, conclusion, pending · version 0123456789ab",
+      "task · global · updated 2026-10-01 · explicit · archived · status done · origin: builder, conclusion, pending · version 0123456789ab",
     );
     expect(page.text).not.toContain("Kelpie");
     expect(page.text).not.toContain("\nlink ");

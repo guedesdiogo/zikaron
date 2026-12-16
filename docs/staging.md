@@ -14,7 +14,7 @@ No value below goes into the repo or through a chat. The repo is public, and the
 | Secret | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | The Access team and application |
 | Secret | `ZIKARON_CLIENTS` | The JSON of the test clients ([api.md](api.md#the-deploy-configuration)) |
 | Secret | `STAGING_URL` | The Worker's address, `https://zikaron-staging.<subdomain>.workers.dev`, exactly as wrangler prints it, with no trailing slash: that way the log masks it. If the token exists and this does not, the deploy fails before publishing, so the address does not go out unmasked |
-| Secret | `E2E_NOAH_CLIENT_ID`, `E2E_ALAN_CLIENT_ID`, `E2E_OUTRO_CLIENT_ID` and the three `E2E_*_CLIENT_SECRET` | The three test tokens |
+| Secret | `E2E_READER_CLIENT_ID`, `E2E_BUILDER_CLIENT_ID`, `E2E_OTHER_CLIENT_ID` and the three `E2E_*_CLIENT_SECRET` | The three test tokens |
 | Secret | `E2E_VAULT_TOKEN` | Fine-grained GitHub token, *Contents: Read and write* on the test vault only |
 | Variable of the `staging` environment | `VAULT_REPOSITORY` | `guedesdiogo/zikaron-cofre-teste` |
 | Worker secret | `GITHUB_APP_PRIVATE_KEY` | The App's key, in PKCS#8 |
@@ -24,7 +24,7 @@ The environment secrets go in through `prumo-secrets aplicar`, which reads the n
 
 **The CI token** is a token of its own, with only *Account › Workers Scripts › Edit* and *Account › Account Settings › Read* on Zikaron's account, with no zone permission. Even so, it is valid for the whole account: the staging token could publish over the production Worker of the same account. It is an accepted risk while production and staging share the account; separating them takes another account.
 
-The three test clients in `ZIKARON_CLIENTS`: `noah` (`exposed`, `ownerClaims`), `alan` (`privileged`) and `outro` (neither).
+The three test clients in `ZIKARON_CLIENTS`: `reader` (`exposed`, `ownerClaims`), `builder` (`privileged`) and `other` (neither).
 
 ## Step by step
 
@@ -43,7 +43,7 @@ The three test clients in `ZIKARON_CLIENTS`: `noah` (`exposed`, `ownerClaims`), 
    Then delete the `.pem`.
 5. **Access:**
    - turn on Access for the `workers.dev` of `zikaron-staging`;
-   - create the service tokens `noah-teste`, `alan-teste` and `outro-teste` and a *Service Auth* policy with them;
+   - create the service tokens `reader-teste`, `builder-teste` and `other-teste` and a *Service Auth* policy with them;
    - create a *bypass* application for the `/webhooks/github` path and another for `/health`, which only states the environment and the commit. Without the `/health` one, the deploy publishes, but its check fails and the run goes red;
    - write `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ZIKARON_CLIENTS` and the three Client IDs as secrets (`prumo-secrets aplicar`).
 6. **Webhook:** `CLOUDFLARE_ACCOUNT_ID=<account> scripts/webhook-staging.sh guedesdiogo/zikaron-cofre-teste <STAGING_URL>`. The script generates the secret and writes it to the Worker and to the repository's webhook, without printing it.
@@ -54,11 +54,11 @@ The three test clients in `ZIKARON_CLIENTS`: `noah` (`exposed`, `ownerClaims`), 
 
 `scripts/e2e-staging.mjs` uses a new marker on every run and checks that:
 - without a credential, the edge refuses;
-- `noah` writes an outside note and something the owner said;
+- `reader` writes an outside note and something the owner said;
 - a write with `context: cron` is refused;
-- `alan` does not see the outside note through read, search, recall, pending or MCP, and neither does `outro`; `noah` does;
-- `alan` sees what the owner said, through `noah`'s `ownerClaims`;
-- removing the `review: pending` on GitHub shows the outside note to `alan`, through the webhook;
-- a note written directly on GitHub reaches `alan`'s recall.
+- `builder` does not see the outside note through read, search, recall, pending or MCP, and neither does `other`; `reader` does;
+- `builder` sees what the owner said, through `reader`'s `ownerClaims`;
+- removing the `review: pending` on GitHub shows the outside note to `builder`, through the webhook;
+- a note written directly on GitHub reaches `builder`'s recall.
 
 The test vault is disposable: the run's notes stay there, with the run's marker in the title.
