@@ -60,17 +60,36 @@ export interface MemoryWriteInput {
   aliases?: unknown;
 }
 
+/**
+ * Why the core or the recall answers what it does (#119): `ok` when the memory answered, a block or
+ * nothing found; the others come with the empty block. `unauthorized`, `vault_off` and
+ * `unavailable` are failures; `no_budget` and `nothing_to_search` are a choice.
+ */
+export const MEMORY_STATUSES = [
+  "ok",
+  "unauthorized",
+  "vault_off",
+  "no_budget",
+  "nothing_to_search",
+  "unavailable",
+] as const;
+export type MemoryStatus = (typeof MEMORY_STATUSES)[number];
+
 export interface CoreResult {
   text: string;
   tokens: number;
   paths: string[];
   omitted: number;
+  status: MemoryStatus;
 }
 
 export interface RecallResult {
   text: string;
   tokens: number;
   paths: string[];
+  /** The notes found that the budget left out. */
+  omitted: number;
+  status: MemoryStatus;
 }
 
 /** A note the search found, the best first. */

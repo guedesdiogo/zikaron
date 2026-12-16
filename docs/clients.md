@@ -106,12 +106,15 @@ When a hook brings no memory, the session or the prompt goes on, and one line sa
 | `timeout` | Zikaron did not answer in time |
 | `network` | Zikaron could not be reached |
 | `http_<status>` | Another status than 200: a 3xx or 403 is Access's login page, a 401 a revoked token, a 503 a memory that is unavailable |
-| `bad_answer` | The answer was not Zikaron's JSON, or its block had no valid fence or was too large |
+| `unauthorized` | Zikaron's memory does not know this client. Usually the 401 above comes first |
+| `vault_off` | Zikaron's memory is not configured |
+| `unavailable` | Zikaron's memory failed on the server |
+| `bad_answer` | The answer was not Zikaron's JSON, its status was unknown, or its block had no valid fence or was too large |
 | `internal` | The hook's input could not be read, or the event is unknown |
 
 - **An empty prompt and a `/` command** send nothing and bring nothing.
 - **The server's line:** when something waits for the owner (the sync stopped, notes waiting for the "yes" that the client sees, its notes held by a conflict), the core opens with one line of the server's fixed text, inside the fence. The hook passes it as it is, and the model tells the owner. `memory_status` has the details ([api.md](api.md#v1status)).
-- **An empty core or recall** prints nothing. Today some failures of the server also answer an empty block, and the client cannot tell them apart ([#119](https://github.com/guedesdiogo/zikaron/issues/119)).
+- **An empty core or recall** prints nothing: nothing was found, or the message had nothing to search. The server's failures say so in the answer's status ([api.md](api.md#v1core)), and the hook prints their line.
 - **Removing the two hooks** from the settings is the only way to turn them off: no budget does.
 
 ## What leaves the computer, and to whom

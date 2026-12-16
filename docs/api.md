@@ -178,8 +178,24 @@ Hermes uses it like this:
 The core: the notes pinned in the global scope or the client's, the owner's profile and the client's, only the ones it sees. The budget is 1,000 tokens by default, and 4,000 at most.
 
 ```json
-{ "text": "<memory-…>…</memory-…>", "tokens": 812, "paths": ["memory/profile/…"], "omitted": 0 }
+{ "text": "<memory-…>…</memory-…>", "tokens": 812, "paths": ["memory/profile/…"], "omitted": 0, "status": "ok" }
 ```
+
+**The status** (#119). Every answer of the core and the recall carries one, so that an empty block that is a failure does not look like "nothing found":
+
+| `status` | When | The block |
+|---|---|---|
+| `ok` | the memory answered | the notes, or empty when nothing was found |
+| `unauthorized` | the vault does not know the client | empty |
+| `vault_off` | the vault is not configured | empty |
+| `no_budget` | the budget is 0, or under 1 | empty |
+| `nothing_to_search` | the recall only: the question has nothing to search ("ok", "thanks", a command) | empty |
+| `unavailable` | the index failed | empty |
+
+- `unauthorized`, `vault_off` and `unavailable` are failures; `ok`, `nothing_to_search` and `no_budget` are not.
+- They come in that order: a client the vault does not know learns nothing about the vault.
+- Over HTTP, a client outside `ZIKARON_CLIENTS` gets the Worker's 401 before the vault. The vault's `unauthorized` reaches HTTP only when the client leaves the configuration between the route and the vault.
+- Each comes with 200 and the empty block, as before #119.
 
 **The server's line** (#115). When the sync stopped, or the client may see notes waiting for the owner's "yes", or its own notes are held by a conflict, the block opens with one line of fixed text, inside the fence, that ends in the block's id, and the block's tag says the line is the server's, not a note:
 
@@ -189,7 +205,7 @@ zikaron: the sync with GitHub stopped; 2 notes you can see wait for the owner's 
 
 - The clauses, in this order and joined by `; `: `the sync with GitHub stopped`; `<n> notes you can see wait for the owner's "yes"`; `<n> of your notes are held by a conflict the owner has to resolve` (the singular for one).
 - The counts are `/v1/status`'s, under the client's own policy. A `privileged` client counts no tainted note, even its own: stricter than [ADR-0005](adr/0005-owners-interface-and-levels.md) §3, which lets such an agent see its own tainted note wait in Epic 5's list.
-- The line takes its share of the budget first. When no note fits, the block is the line and the count of what didn't; when the line doesn't fit, the block is empty, as before.
+- The line takes its share of the budget first. When no note fits, the block is the line and the count of what didn't; when the line doesn't fit, the block is empty, as before, with `status: "ok"`.
 - With nothing waiting, the block is the same as without the line. If the counts fail, the core comes without the line.
 
 ### `/v1/recall`
@@ -200,7 +216,7 @@ zikaron: the sync with GitHub stopped; 2 notes you can see wait for the owner's 
 
 The memories that answer the question, in a fenced block within the budget: 1,000 tokens by default, 8,000 at most.
 
-- **A message with nothing to search** ("ok", "got it", a command) answers an empty block.
+- **A message with nothing to search** ("ok", "got it", a command) answers an empty block, with `status: "nothing_to_search"`.
 - **Expired notes** stay out, except in a question about how things were.
 - **The block is data, not instruction:**
   - the block's tags and each note's header carry a random id;
@@ -208,20 +224,22 @@ The memories that answer the question, in a fenced block within the budget: 1,00
   - each note states its origin on the line right below the header, and its dates on the next one ([memory-format.md](memory-format.md#the-dates-line)). Both end with the same id as the block, so a note's body cannot forge them.
 
 ```json
-{ "text": "<memory-…>\n## Title (path) [id]\norigin: owner [id]\nrecorded 2026-12-16 [id]\n…\n</memory-…>", "tokens": 540, "paths": ["…"] }
+{ "text": "<memory-…>\n## Title (path) [id]\norigin: owner [id]\nrecorded 2026-12-16 [id]\n…\n</memory-…>", "tokens": 540, "paths": ["…"], "omitted": 0, "status": "ok" }
 ```
+
+`omitted` counts the notes the search found that did not fit in the budget. The search returns at most its first few notes, so the count stays within them. A note cut to fit counts as in the block.
 
 The origin line is one of these:
 - `origin: owner`, when the version counts as the owner's;
 - `origin: <client>, conclusion|from outside|claims to be the owner's[, pending][, inherited taint]`;
 - `origin: unknown`, for a server version without the `origin` block.
 
-A failure of the core or the recall answers an empty block, so the conversation goes on without memory, and a rebuild answers 503 `rebuilding` (below).
+A failure of the core or the recall answers an empty block, so the conversation goes on without memory, with its status: `unauthorized`, `vault_off` or `unavailable`. A rebuild answers 503 `rebuilding` (below).
 
 ### During a rebuild
 
 A new index schema starts the index over (#103). Until the server has rebuilt it, in steps of at most 200 files, nothing is answered from a partial index:
-- **Every memory operation** (`/v1/core`, `/v1/recall`, `/v1/search`, `/v1/read`, `/v1/write`, `/v1/forget`, `/v1/archive`, `/v1/pending` and their MCP tools) answers 503 `{"ok": false, "reason": "rebuilding"}`, and over MCP `Refused (rebuilding)`. A refusal the request earns on its own comes first: an unknown client, a field that is not valid, a scheduled routine, `pinned` or `aliases`, and the memory off. The core and the recall keep their empty block for those.
+- **Every memory operation** (`/v1/core`, `/v1/recall`, `/v1/search`, `/v1/read`, `/v1/write`, `/v1/forget`, `/v1/archive`, `/v1/pending` and their MCP tools) answers 503 `{"ok": false, "reason": "rebuilding"}`, and over MCP `Refused (rebuilding)`. A refusal the request earns on its own comes first: an unknown client, a field that is not valid, a scheduled routine, `pinned` or `aliases`, and the memory off. The core and the recall keep their empty block, with its status, for those.
 - **The status** (`/v1/status`, `memory_status`) still answers 200, with `index: "rebuilding"` and no counts.
 - **Nothing is written or synced** meanwhile: no write goes in, and the commits of writes accepted before, the owner's pushes and the daily routine wait for the last step, which lets them go.
 - **The window:** a vault of 10,000 notes took 51 steps and about 10 seconds of work, none over 0.4 s, in the measure of Task 2.5.2 (#135, `bun run --filter @zikaron/server measure`, workerd on a development machine). On Cloudflare, the wait between alarms comes on top. A step that fails is retried after 5 seconds, then twice as long each time, up to a minute.

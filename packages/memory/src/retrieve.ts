@@ -442,6 +442,8 @@ export interface Packed {
   tokens: number;
   /** The notes packed, in order. */
   paths: string[];
+  /** The distinct hits with a version that the budget left out; a note cut to fit is packed. */
+  omitted: number;
 }
 
 export const CHARS_PER_TOKEN = 4;
@@ -484,6 +486,18 @@ export const oneLine = (text: string, max: number) =>
 export function blockId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(8));
   return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** The notes `pack` can show: each path's first hit, when the index still has its version. */
+function notesIn(index: MemoryIndex, hits: readonly SearchHit[]): number {
+  const seen = new Set<string>();
+  let notes = 0;
+  for (const hit of hits) {
+    if (seen.has(hit.path)) continue;
+    seen.add(hit.path);
+    if (index.versionOf(hit.path, hit.commit) !== null) notes += 1;
+  }
+  return notes;
 }
 
 /**
@@ -550,11 +564,14 @@ export function pack(index: MemoryIndex, hits: readonly SearchHit[], options: Pa
       left -= added.length;
     }
   }
-  if (entries.length === 0) return { text: "", tokens: 0, paths: [] };
+  // Every entry is one of these notes, so the rest are the ones the budget left out.
+  const omitted = notesIn(index, hits) - entries.length;
+  if (entries.length === 0) return { text: "", tokens: 0, paths: [], omitted };
   const text = `${open}\n${entries.map((entry) => `${entry.head}${entry.text}`).join("\n\n")}\n${close}`;
   return {
     text,
     tokens: Math.ceil(text.length / CHARS_PER_TOKEN),
     paths: entries.map((entry) => entry.path),
+    omitted,
   };
 }

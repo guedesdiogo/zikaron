@@ -243,6 +243,16 @@ async function claudeCode(saidPath, outsidePath) {
     "the tools carry the read-only and destructive hints",
     hints("memory_search").readOnlyHint === true && hints("memory_forget").destructiveHint === true,
   );
+  // The status of the core and the recall (#119).
+  check("the core answers status ok", (await answered("builder", "/v1/core", {})).status === "ok");
+  check(
+    'a recall of "ok" answers nothing_to_search',
+    (await answered("builder", "/v1/recall", { question: "ok" })).status === "nothing_to_search",
+  );
+  check(
+    "a recall of the run's question answers status ok",
+    (await answered("builder", "/v1/recall", { question: `${MARK} sintético` })).status === "ok",
+  );
 
   const recall = hook("recall", `${MARK} sintético`, CLIENTS.builder.secret);
   const context = recall.out?.hookSpecificOutput?.additionalContext ?? "";
