@@ -7,7 +7,7 @@
   "compatibility_date": "2026-10-01",
   "observability": { "enabled": true },
   // The top level is for tests and local development, off workers.dev. CI always publishes with
-  // `--env` (staging or producao), never this one.
+  // `--env` (lab or prod), never this one.
   "workers_dev": false,
   "preview_urls": false,
   // The GitHub App and the vault's repository belong to a deploy, and come in as `--var` at deploy.
@@ -35,13 +35,13 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Vault"] }],
   "env": {
-    // Staging (Story 1.8): CI publishes on every merge to main, against the test vault. It lives on
+    // The lab (Story 1.8): CI publishes on every merge to main, against the test vault. It lives on
     // workers.dev, with Cloudflare Access in front (turned on in the dashboard) and the GitHub
     // webhook and /health on bypass paths. Bindings and vars aren't inherited between environments:
     // they are repeated here, and the values come in as `--var` at deploy
     // (.github/workflows/deploy.yml).
-    "staging": {
-      "name": "zikaron-staging",
+    "lab": {
+      "name": "lab-zikaron",
       "workers_dev": true,
       "preview_urls": false,
       "vars": {
@@ -59,9 +59,9 @@
       }
     },
     // Production (Story 1.9): release only, on the owner's order (.github/workflows/producao.yml),
-    // against the real vault (docs/production.md). Like staging: workers.dev, Access in front, the
+    // against the real vault (docs/production.md). Like the lab: workers.dev, Access in front, the
     // webhook and /health on bypass, and the values as `--var` at deploy.
-    "producao": {
+    "prod": {
       "name": "zikaron",
       "workers_dev": true,
       "preview_urls": false,

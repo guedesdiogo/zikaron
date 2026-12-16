@@ -3,16 +3,16 @@
     {
       "nome": "CLOUDFLARE_API_TOKEN",
       "destino": "gh",
-      "ambiente": "staging",
+      "ambiente": "lab",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
       "link": "https://dash.cloudflare.com/profile/api-tokens",
-      "instrucao": "Create a token of its own with only Account › Workers Scripts › Edit and Account › Account Settings › Read, on the Zikaron account, and paste the value."
+      "instrucao": "Create a token called lab-zikaron-deploy, with only Account › Workers Scripts › Edit and Account › Account Settings › Read, on the Zikaron account, and paste the value."
     },
     {
       "nome": "CLOUDFLARE_ACCOUNT_ID",
       "destino": "gh",
-      "ambiente": "staging",
+      "ambiente": "lab",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
       "link": "https://dash.cloudflare.com/",
@@ -21,25 +21,25 @@
     {
       "nome": "ZIKARON_GITHUB_APP_ID",
       "destino": "gh",
-      "ambiente": "staging",
+      "ambiente": "lab",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
       "link": "https://github.com/settings/apps",
-      "instrucao": "The App ID of the zikaron GitHub App."
+      "instrucao": "The App ID of the lab's GitHub App, lab-zikaron."
     },
     {
       "nome": "ZIKARON_GITHUB_INSTALLATION_ID",
       "destino": "gh",
-      "ambiente": "staging",
+      "ambiente": "lab",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
       "link": "https://github.com/settings/installations",
-      "instrucao": "The number at the end of the address of the zikaron App's installation on the test vault."
+      "instrucao": "The number at the end of the address of the lab-zikaron App's installation on the lab's vault, lab-zikaron-vault."
     },
     {
       "nome": "ACCESS_TEAM_DOMAIN",
       "destino": "gh",
-      "ambiente": "staging",
+      "ambiente": "lab",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
       "link": "https://one.dash.cloudflare.com/",
@@ -48,105 +48,105 @@
     {
       "nome": "ACCESS_AUD",
       "destino": "gh",
-      "ambiente": "staging",
+      "ambiente": "lab",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
       "link": "https://one.dash.cloudflare.com/",
-      "instrucao": "Access › Applications › the zikaron-staging application › the Application Audience (AUD) Tag."
+      "instrucao": "Access › Applications › the lab-zikaron application (not lab-zikaron-open) › the Application Audience (AUD) Tag."
     },
     {
       "nome": "ZIKARON_CLIENTS",
       "destino": "gh",
-      "ambiente": "staging",
+      "ambiente": "lab",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
-      "instrucao": "The JSON from docs/api.md, with the Client IDs of noah-teste, alan-teste and outro-teste, on one line."
+      "instrucao": "The JSON from docs/lab.md, with the Client IDs of lab-reader, lab-builder and lab-other, on one line."
     },
     {
-      "nome": "STAGING_URL",
+      "nome": "WORKER_URL",
       "destino": "gh",
-      "ambiente": "staging",
+      "ambiente": "lab",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
       "link": "https://dash.cloudflare.com/",
-      "instrucao": "https://zikaron-staging.<subdomain>.workers.dev, with no trailing slash: the account's workers.dev subdomain shows up under Workers & Pages. It has to exist before the first deploy, which does not publish without it."
+      "instrucao": "https://lab-zikaron.<subdomain>.workers.dev, with no trailing slash: the account's workers.dev subdomain shows up under Workers & Pages. It has to exist before the first deploy, which does not publish without it."
     },
     {
-      "nome": "E2E_NOAH_CLIENT_ID",
+      "nome": "E2E_READER_CLIENT_ID",
       "destino": "gh",
-      "ambiente": "staging",
+      "ambiente": "lab",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
       "link": "https://one.dash.cloudflare.com/",
-      "instrucao": "Access › Service credentials › noah-teste: the Client ID."
+      "instrucao": "Access › Service credentials › lab-reader: the Client ID."
     },
     {
-      "nome": "E2E_NOAH_CLIENT_SECRET",
+      "nome": "E2E_READER_CLIENT_SECRET",
       "destino": "gh",
-      "ambiente": "staging",
+      "ambiente": "lab",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
       "link": "https://one.dash.cloudflare.com/",
-      "instrucao": "Access › Service credentials › noah-teste: the Client Secret."
+      "instrucao": "Access › Service credentials › lab-reader: the Client Secret."
     },
     {
-      "nome": "E2E_ALAN_CLIENT_ID",
+      "nome": "E2E_BUILDER_CLIENT_ID",
       "destino": "gh",
-      "ambiente": "staging",
+      "ambiente": "lab",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
       "link": "https://one.dash.cloudflare.com/",
-      "instrucao": "Access › Service credentials › alan-teste: the Client ID."
+      "instrucao": "Access › Service credentials › lab-builder: the Client ID."
     },
     {
-      "nome": "E2E_ALAN_CLIENT_SECRET",
+      "nome": "E2E_BUILDER_CLIENT_SECRET",
       "destino": "gh",
-      "ambiente": "staging",
+      "ambiente": "lab",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
       "link": "https://one.dash.cloudflare.com/",
-      "instrucao": "Access › Service credentials › alan-teste: the Client Secret."
+      "instrucao": "Access › Service credentials › lab-builder: the Client Secret."
     },
     {
-      "nome": "E2E_OUTRO_CLIENT_ID",
+      "nome": "E2E_OTHER_CLIENT_ID",
       "destino": "gh",
-      "ambiente": "staging",
+      "ambiente": "lab",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
       "link": "https://one.dash.cloudflare.com/",
-      "instrucao": "Access › Service credentials › outro-teste: the Client ID."
+      "instrucao": "Access › Service credentials › lab-other: the Client ID."
     },
     {
-      "nome": "E2E_OUTRO_CLIENT_SECRET",
+      "nome": "E2E_OTHER_CLIENT_SECRET",
       "destino": "gh",
-      "ambiente": "staging",
+      "ambiente": "lab",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
       "link": "https://one.dash.cloudflare.com/",
-      "instrucao": "Access › Service credentials › outro-teste: the Client Secret."
+      "instrucao": "Access › Service credentials › lab-other: the Client Secret."
     },
     {
       "nome": "E2E_VAULT_TOKEN",
       "destino": "gh",
-      "ambiente": "staging",
+      "ambiente": "lab",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
       "link": "https://github.com/settings/personal-access-tokens/new",
-      "instrucao": "Fine-grained token with Contents: Read and write on the zikaron-cofre-teste repository only."
+      "instrucao": "Fine-grained token called lab-zikaron-e2e, with Contents: Read and write on the lab-zikaron-vault repository only."
     },
     {
       "nome": "CLOUDFLARE_API_TOKEN",
       "destino": "gh",
-      "ambiente": "producao",
+      "ambiente": "prod",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
       "link": "https://dash.cloudflare.com/profile/api-tokens",
-      "instrucao": "Create a token of production's own, with the same permissions as the staging token (Account › Workers Scripts › Edit and Account › Account Settings › Read), on the Zikaron account, and paste the value."
+      "instrucao": "Create a token called zikaron-deploy, with the same permissions as the lab's (Account › Workers Scripts › Edit and Account › Account Settings › Read), on the Zikaron account, and paste the value."
     },
     {
       "nome": "CLOUDFLARE_ACCOUNT_ID",
       "destino": "gh",
-      "ambiente": "producao",
+      "ambiente": "prod",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
       "link": "https://dash.cloudflare.com/",
@@ -155,25 +155,25 @@
     {
       "nome": "ZIKARON_GITHUB_APP_ID",
       "destino": "gh",
-      "ambiente": "producao",
+      "ambiente": "prod",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
       "link": "https://github.com/settings/apps",
-      "instrucao": "The App ID of the production GitHub App, zikaron-producao (never the staging zikaron)."
+      "instrucao": "The App ID of the production GitHub App, zikaron (never the lab's, lab-zikaron)."
     },
     {
       "nome": "ZIKARON_GITHUB_INSTALLATION_ID",
       "destino": "gh",
-      "ambiente": "producao",
+      "ambiente": "prod",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
       "link": "https://github.com/settings/installations",
-      "instrucao": "The number at the end of the address of the zikaron-producao App's installation on kelpie-vault. Only after Kelpie's context-store stops (docs/production.md)."
+      "instrucao": "The number at the end of the address of the zikaron App's installation on kelpie-vault. Only after Kelpie's context-store stops (docs/production.md)."
     },
     {
       "nome": "ACCESS_TEAM_DOMAIN",
       "destino": "gh",
-      "ambiente": "producao",
+      "ambiente": "prod",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
       "link": "https://one.dash.cloudflare.com/",
@@ -182,24 +182,24 @@
     {
       "nome": "ACCESS_AUD",
       "destino": "gh",
-      "ambiente": "producao",
+      "ambiente": "prod",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
       "link": "https://one.dash.cloudflare.com/",
-      "instrucao": "Access › Applications › the zikaron (production) application › the Application Audience (AUD) Tag."
+      "instrucao": "Access › Applications › the zikaron application (not zikaron-open) › the Application Audience (AUD) Tag."
     },
     {
       "nome": "ZIKARON_CLIENTS",
       "destino": "gh",
-      "ambiente": "producao",
+      "ambiente": "prod",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
-      "instrucao": "The JSON from docs/api.md, with the Client IDs of the noah, alan and mac service tokens and the flags of ADR-0001 §7, on one line."
+      "instrucao": "The JSON from docs/api.md, with the Client ID of each real client's service token and the flags of ADR-0001 §7, on one line."
     },
     {
-      "nome": "PRODUCAO_URL",
+      "nome": "WORKER_URL",
       "destino": "gh",
-      "ambiente": "producao",
+      "ambiente": "prod",
       "repo": "guedesdiogo/zikaron",
       "origem": "humano",
       "link": "https://dash.cloudflare.com/",

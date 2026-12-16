@@ -1,0 +1,36 @@
+name: E2E lab
+
+# The lab's end-to-end run (Story 1.8), by hand, against the test vault. The credentials belong
+# to test clients and live as secrets in the `lab` environment, which only accepts main: the
+# log is public, and only the secrets come out masked.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: End-to-end run
+    runs-on: ubuntu-latest
+    environment: lab
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: scripts/e2e-lab.mjs
+        env:
+          WORKER_URL: ${{ secrets.WORKER_URL }}
+          VAULT_REPOSITORY: ${{ vars.VAULT_REPOSITORY }}
+          E2E_READER_CLIENT_ID: ${{ secrets.E2E_READER_CLIENT_ID }}
+          E2E_BUILDER_CLIENT_ID: ${{ secrets.E2E_BUILDER_CLIENT_ID }}
+          E2E_OTHER_CLIENT_ID: ${{ secrets.E2E_OTHER_CLIENT_ID }}
+          E2E_READER_CLIENT_SECRET: ${{ secrets.E2E_READER_CLIENT_SECRET }}
+          E2E_BUILDER_CLIENT_SECRET: ${{ secrets.E2E_BUILDER_CLIENT_SECRET }}
+          E2E_OTHER_CLIENT_SECRET: ${{ secrets.E2E_OTHER_CLIENT_SECRET }}
+          E2E_VAULT_TOKEN: ${{ secrets.E2E_VAULT_TOKEN }}
+        run: node scripts/e2e-lab.mjs

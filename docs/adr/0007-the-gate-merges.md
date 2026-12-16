@@ -37,7 +37,7 @@ A PR with green CI and an approved Review waited for an open session, because on
 - **The gate merges `critico` and `seguranca` PRs too,** when the Review approves them. Diogo's control over them is the plan: no code starts before he approves it.
 - **The Review is not independent.** Every session acts as Diogo's account, so the gate cannot tell who wrote the comment, only that it came from that account. The same goes for the `ordem-do-owner` label: what keeps a session from adding it alone is the git-guard, on Diogo's machines, and not GitHub.
 - **A PR can bring its own exception to the ratchet.** CI accepts it. It is seen in two places: the file is a protected path, so a session merges that PR, and the Review checks the reason.
-- **A merge reaches staging with no end-to-end test after it,** until [#12](https://github.com/guedesdiogo/zikaron/issues/12). The deploy checks only `/health`. A merge goes no further than staging: production goes out only by a release that Diogo orders.
+- **A merge reaches the lab with no end-to-end test after it,** until [#12](https://github.com/guedesdiogo/zikaron/issues/12). The deploy checks only `/health`. A merge goes no further than the lab: production goes out only by a release that Diogo orders.
 
 **To turn it off,** on Diogo's order:
 - `gh variable delete PRUMO_AUTOMERGE --repo guedesdiogo/zikaron` goes back to the merge by a session;

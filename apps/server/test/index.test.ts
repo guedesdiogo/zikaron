@@ -121,11 +121,11 @@ describe("the /health route", () => {
     expect(await local.json()).toStrictEqual({ status: "ok", environment: "", commit: "" });
 
     const commit = "b".repeat(40);
-    const deployed = { ...env, ZIKARON_ENV: "producao" as "", ZIKARON_COMMIT: commit as "" };
+    const deployed = { ...env, ZIKARON_ENV: "prod" as "", ZIKARON_COMMIT: commit as "" };
     const response = await worker.fetch(health(), deployed);
     expect(await response.json()).toStrictEqual({
       status: "ok",
-      environment: "producao",
+      environment: "prod",
       commit,
     });
   });
