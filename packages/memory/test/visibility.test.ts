@@ -207,6 +207,65 @@ describe("without a reader", () => {
       expect(names(index.pending({ limit: 100 }).map((hit) => hit.path))).toEqual(PENDING);
     });
   });
+
+  it("with ownerOnly, keeps only what the server didn't write", async () => {
+    await withVault("owner-todos", async (index) => {
+      await embedAll(index);
+      const only = { ownerOnly: true, limit: 100 };
+      const paths = (hits: { path: string }[]) => names(hits.map((hit) => hit.path));
+      const owners = ["confirmada", "dono"];
+      expect(paths(index.search("comum", only))).toEqual(owners);
+      expect(paths(index.entityHits(["projeto xis"], only))).toEqual(owners);
+      expect(paths(index.vectorHits("m", [1, 0], only))).toEqual(owners);
+      expect(paths(index.neighbours(HUB, only))).toEqual(owners);
+      expect(paths(await retrieve(index, "Projeto Xis comum", only))).toEqual(owners);
+    });
+  });
+});
+
+/** Every note gets the same vector, [1, 0] under the model "m". */
+async function embedAll(index: MemoryIndex) {
+  const embedded = await Promise.all(
+    Object.entries(NOTES).map(async ([name, { origin }]) => ({
+      blobSha: await gitBlobSha(note(name, origin)),
+      vector: [1, 0],
+    })),
+  );
+  index.putEmbeddings("m", embedded);
+}
+
+/** The owner's notes each reader gets, with the labels of EXPECTED (#116). */
+const OWNER_EXPECTED: [string, ReaderPolicy, string[]][] = [
+  ["exposed (reader)", READER, ["confirmada", "dono", "reader-dono"]],
+  ["privileged (builder)", BUILDER, ["confirmada", "dono", "reader-dono"]],
+  ["privileged (no ownerClaims)", BUILDER_SEM_CLAIMS, ["confirmada", "dono"]],
+  ["plain (other)", OTHER, ["confirmada", "dono", "reader-dono"]],
+];
+
+describe.each(OWNER_EXPECTED)("the reader %s, with ownerOnly (#116)", (label, reader, owner) => {
+  it("gets only the owner's notes on the lookups of the search and the recall", async () => {
+    await withVault(
+      `owner-${reader.client}-${reader.mode}-${reader.ownerClaims.length}`,
+      async (index) => {
+        await embedAll(index);
+        const only = { reader, ownerOnly: true, limit: 100 };
+        const paths = (hits: { path: string }[]) => names(hits.map((hit) => hit.path));
+        expect(paths(index.search("comum", only))).toEqual(owner);
+        expect(paths(index.entityHits(["projeto xis"], only))).toEqual(owner);
+        expect(paths(index.vectorHits("m", [1, 0], only))).toEqual(owner);
+        expect(paths(index.neighbours(HUB, only))).toEqual(owner);
+        expect(paths(await retrieve(index, "Projeto Xis comum", only))).toEqual(owner);
+        // Without the filter, the embeddings reach every note the reader sees.
+        expect(paths(index.vectorHits("m", [1, 0], { reader, limit: 100 }))).toEqual(
+          EXPECTED.find(([each]) => each === label)?.[2],
+        );
+        // A seed that isn't the owner's has neighbours without the filter, and none with it.
+        const seed = pathOf("builder-concluiu");
+        expect(index.neighbours(seed, { reader, limit: 100 })).not.toEqual([]);
+        expect(index.neighbours(seed, only)).toEqual([]);
+      },
+    );
+  });
 });
 
 /** The line right below each note's heading in a block, by the note's name. */

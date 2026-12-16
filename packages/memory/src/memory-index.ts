@@ -111,6 +111,11 @@ export interface SearchOptions {
   includeArchived?: boolean;
   /** Only the versions this reader may see (ADR-0001 §5); every version when left out. */
   reader?: ReaderPolicy;
+  /**
+   * Only the versions that count as the owner's for `reader` (ADR-0001 §3, #116). Without a reader,
+   * only the versions the server didn't write.
+   */
+  ownerOnly?: boolean;
 }
 
 export interface SearchHit {
@@ -346,6 +351,9 @@ const MERGED_INTO = `FROM links m JOIN versions t
 /** A version that isn't a note merged into another (#112): what went into it is found there. */
 const NOT_MERGED = `NOT EXISTS (SELECT 1 ${MERGED_INTO})`;
 
+/** A reader with no `ownerClaims`: under it, only the owner's own edits count as the owner's. */
+const NO_CLAIMS: ReaderPolicy = { client: "", mode: "exposed", trusted: [], ownerClaims: [] };
+
 /**
  * The versions a lookup sees, as SQL over `v`: current ones, or those of `asOf`, valid at
  * `validAt`, in `scopes`, and not merged into another note unless `includeMerged`.
@@ -386,6 +394,11 @@ function versionFilter(options: SearchOptions, includeMerged = false): [string, 
     const [visible, visibleBindings] = visibleSql(options.reader);
     filters.push(visible);
     bindings.push(...visibleBindings);
+  }
+  if (options.ownerOnly === true) {
+    const [owner, ownerBindings] = ownerGradeSql(options.reader ?? NO_CLAIMS);
+    filters.push(owner);
+    bindings.push(...ownerBindings);
   }
   if (!includeMerged) filters.push(NOT_MERGED);
   return [filters.join(" AND "), bindings];
@@ -1253,12 +1266,14 @@ export class MemoryIndex {
       scopes?: readonly Scope[];
       includeArchived?: boolean;
       reader?: ReaderPolicy;
+      ownerOnly?: boolean;
     } = {},
   ): SearchHit[] {
     const scoped = {
       ...(options.scopes === undefined ? {} : { scopes: options.scopes }),
       ...(options.includeArchived ? { includeArchived: true } : {}),
       ...(options.reader === undefined ? {} : { reader: options.reader }),
+      ...(options.ownerOnly ? { ownerOnly: true } : {}),
     };
     const [inScopes, scopeBindings] = versionFilter(scoped);
     const exists = this.#exec(

@@ -129,6 +129,48 @@ describe("identity (ADR-0001 §1)", () => {
 });
 
 describe("reading (ADR-0001 §5)", () => {
+  it("ownerOnly keeps only what counts as the owner's (#116)", async () => {
+    vaultWith({ "memory/notes/cafe-dono.md": "# Café do dono\n\nO dono toma café sem açúcar.\n" });
+    const said = await v1("reader", "write", {
+      source: "owner",
+      evidence: "telegram:msg/9",
+      title: "Café com leite",
+      body: "O dono disse que toma café com leite à tarde.",
+      kind: "preference",
+    });
+    const concluded = await v1("builder", "write", {
+      source: "agent",
+      title: "Café forte",
+      body: "O agente concluiu que café forte ajuda.",
+      kind: "note",
+    });
+    expect(said.body.ok).toBe(true);
+    expect(concluded.body.ok).toBe(true);
+    const OWNER = ["memory/notes/cafe-dono.md", said.body.path as string].sort();
+    const agent = concluded.body.path as string;
+    await flush();
+    for (const client of ["reader", "builder", "other"] as const) {
+      const all = await found(client, "café");
+      expect(all).toContain(agent);
+      expect([...(await found(client, "café", { ownerOnly: true }))].sort()).toEqual(OWNER);
+      expect(await found(client, "café", { ownerOnly: false })).toEqual(all);
+      const question = { question: "o que o dono toma de café?" };
+      const recalled = await v1(client, "recall", question);
+      expect(recalled.status).toBe(200);
+      expect(recalled.body.paths).toContain(agent);
+      const owners = await v1(client, "recall", { ...question, ownerOnly: true });
+      expect(owners.status).toBe(200);
+      expect([...(owners.body.paths as string[])].sort()).toEqual(OWNER);
+    }
+    const plain = await tool("builder", "memory_search", { query: "café" });
+    expect(plain.text).toContain("Café forte");
+    const owned = await tool("builder", "memory_search", { query: "café", ownerOnly: true });
+    expect(owned.isError).toBe(false);
+    expect(owned.text).toContain("Café do dono");
+    expect(owned.text).toContain("Café com leite");
+    expect(owned.text).not.toContain("Café forte");
+  });
+
   it("an outside note written by `reader` never reaches `builder`, by any path; it does reach `reader`", async () => {
     const backend = vaultWith();
     const written = await tool("reader", "memory_write", {

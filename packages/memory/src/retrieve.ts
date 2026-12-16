@@ -348,6 +348,7 @@ export function retrieve(
         ...(options.scopes === undefined ? {} : { scopes: options.scopes }),
         ...(options.includeArchived ? { includeArchived: true } : {}),
         ...(options.reader === undefined ? {} : { reader: options.reader }),
+        ...(options.ownerOnly ? { ownerOnly: true } : {}),
       })) {
         if (seen.has(hit.path)) continue;
         seen.add(hit.path);

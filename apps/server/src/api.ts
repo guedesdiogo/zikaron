@@ -78,13 +78,19 @@ const ROUTES: Record<string, (body: Body, vault: VaultStub, client: string) => P
     async recall(body, vault, client) {
       const problems = fieldProblems(
         body,
-        { question: "string", budgetTokens: "number", includeArchived: "boolean" },
+        {
+          question: "string",
+          budgetTokens: "number",
+          includeArchived: "boolean",
+          ownerOnly: "boolean",
+        },
         ["question"],
       ).concat(excludeProblems(body.exclude));
       if (problems.length > 0) return invalid(...problems);
       const recall = await vault.recall(client, body.question as string, {
         budgetTokens: body.budgetTokens as number | undefined,
         includeArchived: body.includeArchived as boolean | undefined,
+        ownerOnly: body.ownerOnly as boolean | null | undefined,
         ...(Array.isArray(body.exclude) ? { exclude: body.exclude as string[] } : {}),
       });
       return "reason" in recall ? answer(recall) : json(200, recall);
@@ -92,7 +98,7 @@ const ROUTES: Record<string, (body: Body, vault: VaultStub, client: string) => P
     async search(body, vault, client) {
       const problems = fieldProblems(
         body,
-        { query: "string", k: "number", includeArchived: "boolean" },
+        { query: "string", k: "number", includeArchived: "boolean", ownerOnly: "boolean" },
         ["query"],
       );
       if (problems.length > 0) return invalid(...problems);
@@ -100,6 +106,7 @@ const ROUTES: Record<string, (body: Body, vault: VaultStub, client: string) => P
         await vault.search(client, body.query as string, {
           k: body.k as number | undefined,
           includeArchived: body.includeArchived as boolean | undefined,
+          ownerOnly: body.ownerOnly as boolean | null | undefined,
         }),
       );
     },

@@ -302,6 +302,8 @@ describe("the /v1 API", () => {
     ["recall", { question: "onde mora a Ana?", exclude: ["0123456789AB"] }, EXCLUDE_PROBLEM],
     ["core", { budgetTokens: "mil" }, "`budgetTokens` must be a number"],
     ["search", { query: "café", includeArchived: "sim" }, "`includeArchived` must be a boolean"],
+    ["search", { query: "café", ownerOnly: "sim" }, "`ownerOnly` must be a boolean"],
+    ["recall", { question: "café?", ownerOnly: 1 }, "`ownerOnly` must be a boolean"],
     ["search", {}, "`query` is required"],
     ["read", { path: "memory/notes/a.md", offset: "0" }, "`offset` must be a number"],
     ["read", { path: "memory/notes/a.md", maxChars: "10" }, "`maxChars` must be a number"],
@@ -546,6 +548,7 @@ describe("MCP", () => {
     });
     for (const [name, args, problem] of [
       ["memory_search", {}, "`query` is required"],
+      ["memory_search", { query: "café", ownerOnly: "sim" }, "`ownerOnly` must be a boolean"],
       ["memory_read", { path: 3 }, "`path` must be a string"],
       ["memory_read", { path: "memory/notes/a.md", maxChars: "10" }, "`maxChars` must be a number"],
       ["memory_write", { title: "A", body: "B", kind: "note" }, "`source` is required"],

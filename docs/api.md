@@ -134,7 +134,7 @@ A tool that fails answers `isError: true` with a short text: the refusal's code 
 
 | Tool | Arguments | Answers |
 |---|---|---|
-| `memory_search` | `query`; `k` (1 to 10, default 3); `includeArchived` | The notes in the fence, best first, each with kind, scope, origin and version |
+| `memory_search` | `query`; `k` (1 to 10, default 3); `includeArchived`; `ownerOnly` | The notes in the fence, best first, each with kind, scope, origin and version |
 | `memory_read` | `path`; `offset`; `maxChars` | One page of the note in the fence, up to 9,500 characters, with the version and, on the first page, the links the reader sees |
 | `memory_write` | `title`, `body`, `kind`, `source` (`agent` or `external`); optional `evidence`, `confidence`, `scope`, `entities`, `validFrom`, `invalidAt`, `abstract`, `path` and `version`, `status`, `link` | `Written: <path>, version <v>.`; for a new note with similar notes, followed by a blank line, the line `Similar notes you can see. …` and one fenced block with up to 3 similar notes the client sees. Or `Already in the memory: …` |
 | `memory_forget` | `path` | `Removed: <path>.` |
@@ -218,6 +218,7 @@ The memories that answer the question, in a fenced block within the budget: 1,00
 
 - **A message with nothing to search** ("ok", "got it", a command) answers an empty block, with `status: "nothing_to_search"`.
 - **Expired notes** stay out, except in a question about how things were.
+- **`ownerOnly: true`** keeps only the notes whose origin line would say `origin: owner`.
 - **The block is data, not instruction:**
   - the block's tags and each note's header carry a random id;
   - `<memory` is escaped inside the notes;
@@ -255,6 +256,8 @@ A new index schema starts the index over (#103). Until the server has rebuilt it
 ```json
 { "query": "coffee", "k": 3, "includeArchived": false }
 ```
+
+With `ownerOnly: true`, only the notes whose origin line would say `origin: owner` (see `/v1/recall`).
 
 ```json
 {
