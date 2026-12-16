@@ -71,24 +71,81 @@ const QUOTED = String.raw`"${FRESH}[^"\n]{1,200}"|'${FRESH}[^'\n]{1,200}'`;
 const field = (names: string) =>
   String.raw`[*\x60"']{0,3}\b[A-Za-z0-9_-]{0,40}?(?:${names})s?${FOR}[*\x60"']{0,3}\s*[=:]\s*`;
 
-/** Most specific first. A false positive costs a word; a miss puts a secret in git. */
-const RULES: readonly Rule[] = [
-  { kind: "bearer_token", pattern: /bearer\s+[A-Za-z0-9._\-+/=]{16,}/gi, markers: ["bearer"] },
+/** What ends a value: a space, a quote, a bracket, or punctuation. */
+const GLUE = String.raw`(?:[^\s"'\x60,;:.!?)}\]>*|<\\]|(?:[:.!?\\]|[,;|*](?![\w-]{1,40}["']?\s{0,3}[:=]))(?=[^\s"'\x60,;:.!?)}\]>*|<\\]))`;
+/** A key's body, when a letter comes right before its prefix: 16 characters in a row, one a digit. */
+const KEYISH = String.raw`[A-Za-z0-9_-]{0,60}?(?=[A-Za-z]{0,15}\d)[A-Za-z0-9]{16}`;
+/** Not inside a word, unless what follows is key-shaped: "task-…" ends in "sk-". */
+const keyStart = (prefix: string) =>
+  String.raw`(?:(?<![A-Za-z])|(?<=%[0-9A-Fa-f]{2}|\\[nrt])|(?=${prefix}${KEYISH}))`;
+/** Their own shape says what they are. */
+const KEY_RULES: readonly Rule[] = [
+  // Up to the key's end; without one, cut or pasted in part, the rest of the text goes.
+  {
+    kind: "private_key",
+    pattern:
+      /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----|$)/g,
+    markers: ["private key"],
+  },
+  // A key's body pasted without its header: DER keys start "MII" in base64, OpenSSH ones
+  // "openssh-key-v1". The lines it wraps onto go with it, each one all base64, up to 100: a
+  // session page shows 2,000 characters of a message (#326), most of a key.
+  {
+    kind: "private_key",
+    pattern:
+      /MII[A-Za-z0-9+/]{60,}={0,2}(?:[ \t]*\r?\n[ \t]*[A-Za-z0-9+/]{4,}={0,2}(?=[ \t]*(?:\r?\n|$))){0,100}/g,
+    markers: ["mii"],
+  },
+  {
+    kind: "private_key",
+    pattern:
+      /b3BlbnNzaC1rZXktdjE[A-Za-z0-9+/]{20,}={0,2}(?:[ \t]*\r?\n[ \t]*[A-Za-z0-9+/]{4,}={0,2}(?=[ \t]*(?:\r?\n|$))){0,100}/g,
+    markers: ["b3blbnnzac1rzxktdje"],
+  },
+];
+
+/**
+ * Credentials known by their shape, matched on one snapshot. A new rule brings its line to the
+ * table of attached text in `test/sanitize.test.ts`.
+ */
+const SHAPED_RULES: readonly Rule[] = [
+  {
+    kind: "bearer_token",
+    pattern: new RegExp(
+      `bearer\\s+[A-Za-z0-9._~+/=-]{16,}(?:(?!\\\\[nrt])${GLUE}\\S{0,400})?`,
+      "gi",
+    ),
+    markers: ["bearer"],
+  },
   {
     kind: "stripe_key",
-    pattern: /(?:sk|rk)_(?:live|test)_[A-Za-z0-9_-]{16,}/g,
+    pattern: new RegExp(
+      `${keyStart("(?:sk|rk)_(?:live|test)_")}(?:sk|rk)_(?:live|test)_[A-Za-z0-9_-]{16,}`,
+      "g",
+    ),
     markers: ["_live_", "_test_"],
   },
-  { kind: "api_key", pattern: /sk-[A-Za-z0-9_-]{16,}/g, markers: ["sk-"] },
+  {
+    kind: "api_key",
+    pattern: new RegExp(`${keyStart("sk-")}sk-[A-Za-z0-9_-]{16,}`, "g"),
+    markers: ["sk-"],
+  },
   { kind: "github_token", pattern: /gh[pousr]_[A-Za-z0-9]{20,}/g, markers: ["gh"] },
   { kind: "github_token", pattern: /github_pat_[A-Za-z0-9_]{20,}/g, markers: ["github_pat_"] },
   {
     kind: "gitlab_token",
-    pattern: /gl(?:pat|dt|rt|cbt|ptt|ft|imt|agent)-[A-Za-z0-9_-]{20,}/g,
+    pattern: new RegExp(
+      `gl(?:(?:pat|dt|rtr?|cbt|ptt|ft|agent|wt|oas|soat|ffct)-|imt-(?=${KEYISH}))[A-Za-z0-9_-]{20,}(?:\\.[A-Za-z0-9_-]+)*`,
+      "g",
+    ),
     markers: ["gl"],
   },
   // Exactly the published length: "ASIA" is also a word, and redaction can't be undone.
-  { kind: "aws_key", pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, markers: ["akia", "asia"] },
+  {
+    kind: "aws_key",
+    pattern: /(?:\b|(?<=%[0-9A-Fa-f]{2}|\\[nrt]))(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
+    markers: ["akia", "asia"],
+  },
   { kind: "google_api_key", pattern: /AIza[A-Za-z0-9_-]{30,}/g, markers: ["aiza"] },
   { kind: "google_api_key", pattern: /AQ\.Ab[A-Za-z0-9_-]{30,}/g, markers: ["aq.ab"] },
   { kind: "google_oauth", pattern: /1\/\/[0-9A-Za-z_-]{20,}/g, markers: ["1//"] },
@@ -104,7 +161,7 @@ const RULES: readonly Rule[] = [
   { kind: "webhook_secret", pattern: /whsec_[A-Za-z0-9+/=]{20,}/g, markers: ["whsec_"] },
   { kind: "api_key", pattern: /do[por]_v1_[a-f0-9]{64}/g, markers: ["_v1_"] },
   { kind: "api_key", pattern: /shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}/g, markers: ["shp"] },
-  { kind: "api_key", pattern: /pypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}/g, markers: ["pypi-"] },
+  { kind: "api_key", pattern: /pypi-AgE[A-Za-z0-9_-]{50,}/g, markers: ["pypi-"] },
   { kind: "api_key", pattern: /sb_secret_[A-Za-z0-9_-]{20,}/g, markers: ["sb_secret_"] },
   { kind: "api_key", pattern: /lin_api_[A-Za-z0-9]{40}/g, markers: ["lin_api_"] },
   { kind: "api_key", pattern: /ntn_[A-Za-z0-9]{40,}/g, markers: ["ntn_"] },
@@ -143,40 +200,14 @@ const RULES: readonly Rule[] = [
   { kind: "slack_token", pattern: /xapp-[A-Za-z0-9-]{10,}/g, markers: ["xapp-"] },
   {
     kind: "jwt",
-    pattern: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g,
+    pattern:
+      /(?:(?<![A-Za-z0-9_-])|(?<=\\[nrt]))eyJ[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g,
     markers: ["eyj"],
   },
   {
     kind: "base64_json_token",
-    pattern: /(?<![A-Za-z0-9_\-+/])eyJ[A-Za-z0-9_\-+/]{40,}={0,2}/g,
+    pattern: /(?:(?<![A-Za-z0-9_\-+/])|(?<=\\[nrt]))eyJ[A-Za-z0-9_\-+/]{40,}={0,2}/g,
     markers: ["eyj"],
-  },
-  {
-    kind: "private_key",
-    pattern:
-      /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----/g,
-    markers: ["private key"],
-  },
-  // An unterminated key, cut or pasted in part: the rest of the text goes.
-  {
-    kind: "private_key",
-    pattern: /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]*$/g,
-    markers: ["private key"],
-  },
-  // A key's body pasted without its header: DER keys start "MII" in base64, OpenSSH ones
-  // "openssh-key-v1". The lines it wraps onto go with it, each one all base64, up to 100: a
-  // session page shows 2,000 characters of a message (#326), most of a key.
-  {
-    kind: "private_key",
-    pattern:
-      /MII[A-Za-z0-9+/]{60,}={0,2}(?:[ \t]*\r?\n[ \t]*[A-Za-z0-9+/]{4,}={0,2}(?=[ \t]*(?:\r?\n|$))){0,100}/g,
-    markers: ["mii"],
-  },
-  {
-    kind: "private_key",
-    pattern:
-      /b3BlbnNzaC1rZXktdjE[A-Za-z0-9+/]{20,}={0,2}(?:[ \t]*\r?\n[ \t]*[A-Za-z0-9+/]{4,}={0,2}(?=[ \t]*(?:\r?\n|$))){0,100}/g,
-    markers: ["b3blbnnzac1rzxktdje"],
   },
   {
     kind: "url_credentials",
@@ -189,6 +220,15 @@ const RULES: readonly Rule[] = [
     pattern: /[a-zA-Z][a-zA-Z0-9+\-.]{0,31}:\/\/[A-Za-z0-9_-]{20,200}@[^\s]+/g,
     markers: ["://"],
   },
+  // ai-memory's own keys.
+  {
+    kind: "ai_memory_key",
+    pattern: /(?:aim|ams|amk)_[A-Za-z0-9_-]{40,}/g,
+    markers: ["aim_", "ams_", "amk_"],
+  },
+];
+
+const NAMED_RULES: readonly Rule[] = [
   {
     kind: "cookie",
     pattern: /\b(?:set-)?cookie\s*:\s*[^\s=;]{1,100}=[^\n]+/gi,
@@ -296,11 +336,78 @@ const RULES: readonly Rule[] = [
   },
 ];
 
+interface Span {
+  start: number;
+  end: number;
+  kind: string;
+  rank: number;
+}
+
 export interface Sanitized {
   text: string;
   /** How many secrets were replaced. */
   redactions: number;
 }
+
+const applies = (rule: Rule, lower: string) =>
+  rule.markers.some((keyword) => lower.includes(keyword));
+
+/** Replaces, in one pass, what the rules match in the same text; spans that overlap become one. */
+function joinRules(text: string, rules: readonly Rule[]): Sanitized {
+  const lower = text.toLowerCase();
+  const spans: Span[] = [];
+  rules.forEach((rule, rank) => {
+    if (!applies(rule, lower)) return;
+    for (const match of text.matchAll(rule.pattern)) {
+      spans.push({ start: match.index, end: match.index + match[0].length, kind: rule.kind, rank });
+    }
+  });
+  spans.sort((a, b) => a.start - b.start || a.rank - b.rank);
+  const merged: Span[] = [];
+  for (const span of spans) {
+    const last = merged.at(-1);
+    if (last === undefined || span.start >= last.end) {
+      merged.push({ ...span });
+      continue;
+    }
+    last.end = Math.max(last.end, span.end);
+    if (span.rank < last.rank) {
+      last.rank = span.rank;
+      last.kind = span.kind;
+    }
+  }
+  let out = "";
+  let from = 0;
+  for (const { start, end, kind } of merged) {
+    out += `${text.slice(from, start)}[REDACTED:${kind}]`;
+    from = end;
+  }
+  return { text: out + text.slice(from), redactions: merged.length };
+}
+
+/** One pass: the keys in turn, the shaped credentials at once, the named values in turn. */
+function pass(input: string): Sanitized {
+  let text = input;
+  let redactions = 0;
+  const inTurn = (rules: readonly Rule[]) => {
+    for (const rule of rules) {
+      if (!applies(rule, text.toLowerCase())) continue;
+      text = text.replace(rule.pattern, () => {
+        redactions += 1;
+        return `[REDACTED:${rule.kind}]`;
+      });
+    }
+  };
+  inTurn(KEY_RULES);
+  const merged = joinRules(text, SHAPED_RULES);
+  text = merged.text;
+  redactions += merged.redactions;
+  inTurn(NAMED_RULES);
+  return { text, redactions };
+}
+
+/** A redaction can uncover the edge of another secret, so a pass that changed something repeats. */
+const MAX_PASSES = 5;
 
 /**
  * Replaces secrets and credentials with `[REDACTED:<kind>]`. Run it before any cut, so a secret
@@ -309,13 +416,11 @@ export interface Sanitized {
 export function sanitizeSecrets(input: string): Sanitized {
   let text = visibleText(input);
   let redactions = 0;
-  for (const rule of RULES) {
-    const lower = text.toLowerCase();
-    if (!rule.markers.some((marker) => lower.includes(marker))) continue;
-    text = text.replace(rule.pattern, () => {
-      redactions += 1;
-      return `[REDACTED:${rule.kind}]`;
-    });
+  for (let n = 0; n < MAX_PASSES; n++) {
+    const done = pass(text);
+    if (done.redactions === 0) break;
+    text = done.text;
+    redactions += done.redactions;
   }
   return { text, redactions };
 }

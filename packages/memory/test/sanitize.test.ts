@@ -284,3 +284,501 @@ describe("sanitizeSecrets", () => {
     );
   });
 });
+
+// Story 2.1 (#46): the formats, quoting and escapes that ai-memory added up to 6510ede35, and the
+// ordinary text that must stay whole. Loops collect their failures, so a failure names its input.
+
+/** True when the text still holds a fragment of the secret, or has no marker. */
+const leaks = (input: string, secrets: readonly string[]) => {
+  const { text } = sanitizeSecrets(input);
+  return !text.includes("[REDACTED:") || secrets.some((secret) => text.includes(secret));
+};
+
+const FAKE_KEY_LINE = join("b3BlbnNzaC1", "rZXktdjE", "AAAAA");
+const SK_KEY = join("sk", "-", "abcdefghijklmnopqrstuvwxyz");
+const STRIPE_TAIL = "FAKEfakeFAKE1234";
+const GL_TAIL = "FAKEfake0123456789ab";
+const GL_ROUTE = ".01.1a2b3c4d5";
+const glpat = join("gl", "pat-", GL_TAIL);
+const NPM_TAIL = "FAKEfake0123456789abcdefghijklmnopqr";
+const PYPI_TAIL = "FAKEfake0123456789FAKEfake0123456789";
+const AIM_TAIL = "FAKEfake0123-_xy".repeat(3);
+const AWS_TAIL = "FAKEFAKEFAKEFAKE";
+const Z19 = "Z".repeat(19);
+const Z42 = "Z".repeat(42);
+const A20 = "A".repeat(20);
+
+/**
+ * ai-memory's tests at 6510ede35, by name: the input and the fragments of its secret. Our assertion
+ * is that the secret is gone and that a marker is there; the marker's kind may differ from theirs.
+ */
+const AI_MEMORY_REDACTED: (readonly [test: string, input: string, ...secrets: string[]])[] = [
+  ...[
+    join("key=", "sk", "-or-v1-deadbeefcafebabe1234567890abcdef"),
+    `{"stdout":"${join("sk", "-FAKEfake0123456789abcdef")}"}`,
+  ].map(
+    (input) =>
+      [
+        "redacts_a_vendor_key_in_a_delimited_context",
+        input,
+        "deadbeefcafe",
+        "FAKEfake0123",
+      ] as const,
+  ),
+  ...[
+    `${SK_KEY} at line start`,
+    `foo_${SK_KEY}`,
+    `\u65e5\u672c${SK_KEY}`,
+    `https://x.test/?api_key%3D${SK_KEY}`,
+    `Authorization:%20${SK_KEY}`,
+    `9${SK_KEY}`,
+    `key=x ${SK_KEY}`,
+    `?k%3D${SK_KEY}`,
+  ].map(
+    (input) => ["redacts_a_vendor_key_in_a_delimited_context", input, "abcdefghijklmnop"] as const,
+  ),
+  ...[
+    join("stripe=", "rk", "_live_", STRIPE_TAIL),
+    join("my_", "sk", "_live_", STRIPE_TAIL),
+    join("?k%3D", "sk", "_live_", STRIPE_TAIL),
+  ].map((input) => ["redacts_a_vendor_key_in_a_delimited_context", input, STRIPE_TAIL] as const),
+  ...[
+    "glpat",
+    "gldt",
+    "glrt",
+    "glrtr",
+    "glcbt",
+    "glptt",
+    "glft",
+    "glwt",
+    "gloas",
+    "glsoat",
+    "glagent",
+    "glffct",
+  ].flatMap((prefix) => [
+    ["scrubs_gitlab_npm_and_pypi_tokens", `--token ${prefix}-${GL_TAIL}`, GL_TAIL] as const,
+    [
+      "scrubs_gitlab_npm_and_pypi_tokens",
+      `--token ${prefix}-${GL_TAIL}${GL_ROUTE}`,
+      GL_TAIL,
+      "1a2b3c4d5",
+    ] as const,
+  ]),
+  ...[
+    `glab auth login --hostname gitlab.example.org --token ${glpat}`,
+    `glab auth login --hostname gitlab.example.org --token ${glpat}${GL_ROUTE}`,
+    `Private-Token: ${glpat}${GL_ROUTE}`,
+    `Used ${glpat} in CI.`,
+    `Used ${glpat}.`,
+    `Used ${glpat}${GL_ROUTE}.`,
+    `token: ${glpat}`,
+  ].map((input) => ["scrubs_gitlab_npm_and_pypi_tokens", input, GL_TAIL, "1a2b3c4d5"] as const),
+  ["scrubs_gitlab_npm_and_pypi_tokens", `npm token revoke ${join("np", "m_", NPM_TAIL)}`, NPM_TAIL],
+  [
+    "scrubs_gitlab_npm_and_pypi_tokens",
+    `uv publish --token ${join("py", "pi-", "AgEIcHlwaS5vcmc", PYPI_TAIL, "abcdefghij")}`,
+    PYPI_TAIL,
+  ],
+  [
+    "scrubs_gitlab_npm_and_pypi_tokens",
+    `poetry config pypi-token.testpypi ${join("py", "pi-", "AgENdGVzdC5weXBpLm9yZw", PYPI_TAIL)}`,
+    PYPI_TAIL,
+  ],
+  [
+    "pgp_private_key_block_is_redacted",
+    join(
+      "before\n-----BEGIN ",
+      "PGP PRIVATE KEY BLOCK-----\nVersion: 1\n\n",
+      FAKE_KEY_LINE,
+      "\n-----END ",
+      "PGP PRIVATE KEY BLOCK-----\nafter",
+    ),
+    FAKE_KEY_LINE,
+  ],
+  [
+    "key_rules_run_before_token_rules_can_split_a_key_body",
+    join(
+      "-----BEGIN ",
+      "PRIVATE KEY-----\nMIIE",
+      "ey",
+      "J",
+      "A".repeat(50),
+      "\n",
+      FAKE_KEY_LINE,
+      "\n",
+    ),
+    "eyJ",
+    "A".repeat(20),
+    FAKE_KEY_LINE,
+  ],
+  ...["aim_", "ams_", "amk_"].flatMap((prefix) => {
+    const key = join(prefix.slice(0, 2), prefix.slice(2), AIM_TAIL);
+    return [`title\u0007${key}`, `title\u001b[32m${key}`, `word%20${key}`, `prefixword${key}`].map(
+      (input) =>
+        [
+          "a_key_glued_onto_a_word_by_a_stripped_character_is_still_redacted",
+          input,
+          AIM_TAIL,
+        ] as const,
+    );
+  }),
+  ...[`url?k=%20${join("AK", "IA", AWS_TAIL)}`, `set ${join("AK", "IA", AWS_TAIL)} here`].map(
+    (input) =>
+      [
+        "a_key_glued_onto_a_word_by_a_stripped_character_is_still_redacted",
+        input,
+        "FAKEFAKE",
+      ] as const,
+  ),
+  // Its cases 1 to 3.
+  [
+    "overlapping_credential_rules_redact_the_entire_outer_credential",
+    join("word", "ai", "m_", Z19, "_s", "k-", A20),
+    Z19,
+    A20,
+    "aim_",
+  ],
+  [
+    "overlapping_credential_rules_redact_the_entire_outer_credential",
+    join("Authorization: Bearer ", "ai", "m_", Z42, "A.YYYYYYY"),
+    Z42,
+    "YYYYYYY",
+    "aim_",
+  ],
+  [
+    "overlapping_credential_rules_redact_the_entire_outer_credential",
+    join(
+      "ey",
+      "J",
+      "A".repeat(17),
+      "_s",
+      "k-",
+      "B".repeat(20),
+      ".",
+      "C".repeat(16),
+      ".",
+      "D".repeat(16),
+    ),
+    "eyJ",
+    "C".repeat(16),
+    "D".repeat(16),
+  ],
+  [
+    "overlapping_credential_rules_redact_the_entire_outer_credential",
+    join("ey", "J", "A".repeat(20), "_s", "k-", "B".repeat(20), "C".repeat(10), "="),
+    "eyJ",
+    "C".repeat(10),
+  ],
+];
+
+/** Cut or pasted in part, a private key takes the rest of the text with it (theirs stops at the line). */
+const UNTERMINATED_KEYS = [
+  join(
+    "$ head -3 key.pem\n-----BEGIN ",
+    "PRIVATE KEY-----\n",
+    FAKE_KEY_LINE,
+    "\n",
+    FAKE_KEY_LINE,
+    "\n$ ls",
+  ),
+  join("-----BEGIN ", "RSA PRIVATE KEY-----\r\n", FAKE_KEY_LINE, "\r\n", FAKE_KEY_LINE, "\r\n"),
+  join(
+    '{"stdout":"-----BEGIN ',
+    "OPENSSH PRIVATE KEY-----\\n",
+    FAKE_KEY_LINE,
+    "\\n",
+    FAKE_KEY_LINE,
+    '"}',
+  ),
+  join(
+    "  -----BEGIN ",
+    "EC PRIVATE KEY-----\n  ",
+    FAKE_KEY_LINE,
+    "\n  ",
+    FAKE_KEY_LINE.slice(0, 20),
+  ),
+  join(
+    "-----BEGIN ",
+    "RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF\n\n",
+    FAKE_KEY_LINE,
+    "\n",
+  ),
+];
+
+/** ai-memory's tests at 6510ede35 whose text must come out unchanged. */
+const AI_MEMORY_KEPT: (readonly [test: string, input: string])[] = [
+  ...[
+    "procedures/triage-llama-server-connection-canceled-log-pair-task-release-lines-and-correlate-client-clock.md",
+    "branch bible-qa-web@task-19-query-expansion",
+    "_rules/organize-dotfiles-docs-by-task-and-strip-trivial-prose.md",
+    "background-task-indexing-after-return",
+    "storage-on-disk-reclaimable-pct",
+    "task_live_progress_tracking_handler",
+    "network_live_streaming_dashboard",
+  ].map((input) => ["keeps_identifiers_that_merely_contain_a_sk_fragment", input] as const),
+  ...[
+    join("replace ", "gl", "pat-xxxx with your token"),
+    join("https://example.com/sport/bodo-", "gl", "imt-wins-the-champions-league-final"),
+    "npm_config_cache=/home/user/.npm npm_lifecycle_event=build",
+    "uses: pypa/gh-action-pypi-publish@release/v1",
+    "docs/pypi-trusted-publishing-with-github-actions-and-oidc-tokens.md",
+  ].map((input) => ["leaves_gitlab_npm_and_pypi_lookalikes_alone", input] as const),
+];
+
+describe("sanitizeSecrets, ai-memory's cases at 6510ede35 (#46)", () => {
+  it("redacts each secret and leaves a marker", () => {
+    const failures = AI_MEMORY_REDACTED.filter(([, input, ...secrets]) => leaks(input, secrets));
+    expect(failures.map(([test, input]) => `${test}: ${input}`)).toEqual([]);
+  });
+
+  it("redacts a private key with no end line up to the end of the text", () => {
+    const failures = UNTERMINATED_KEYS.filter((input) => {
+      const { text } = sanitizeSecrets(input);
+      return !text.trimStart().endsWith("[REDACTED:private_key]") || text.includes(FAKE_KEY_LINE);
+    });
+    expect(failures).toEqual([]);
+  });
+
+  it("leaves their ordinary text alone", () => {
+    const failures = AI_MEMORY_KEPT.filter(([, input]) => {
+      const { text, redactions } = sanitizeSecrets(input);
+      return text !== input || redactions !== 0;
+    });
+    expect(failures.map(([test, input]) => `${test}: ${input}`)).toEqual([]);
+  });
+
+  it("strips the characters that hide text (characters_that_hide_text_are_stripped)", () => {
+    const hidden = [..."hidden note"]
+      .map((c) => String.fromCodePoint(0xe0000 + (c.codePointAt(0) ?? 0)))
+      .join("");
+    expect(sanitizeSecrets(`visible${hidden} text`).text).toBe("visible text");
+    expect(sanitizeSecrets("a\u2062b\ufeffc").text).toBe("abc");
+    expect(sanitizeSecrets("\u{1f3f4}\u{e0067}\u{e0062} x").text).toBe("\u{1f3f4} x");
+  });
+});
+
+const BODY = "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv1Wx2Yz3";
+const HEX = "0123456789abcdef";
+/**
+ * One credential for each shaped rule of `sanitize.ts`, except `bearer_token` and the URL rules. A
+ * new shaped rule brings its line here.
+ */
+const SK_BODY = join("sk", "-", BODY);
+const GITHUB_TOKEN = join("gh", "p_", BODY);
+const AWS_BODY = BODY.toUpperCase().slice(0, 16);
+const AWS_KEY = join("AK", "IA", AWS_BODY);
+const SHAPED: readonly string[] = [
+  join("sk", "_live_", BODY),
+  SK_BODY,
+  GITHUB_TOKEN,
+  join("github", "_pat_", BODY),
+  join("gl", "pat-", BODY),
+  AWS_KEY,
+  join("AI", "za", BODY),
+  join("AQ", ".Ab", BODY),
+  join("1/", "/", BODY),
+  join("ya", "29.", BODY),
+  join("EA", "A", BODY),
+  join("npm", "_", BODY),
+  join("hf", "_", BODY),
+  join("S", "G.", BODY, ".", BODY),
+  join("wh", "sec_", BODY),
+  join("do", "p_v1_", HEX.repeat(4)),
+  join("shp", "at_", HEX.repeat(2)),
+  join("py", "pi-AgE", BODY, BODY),
+  join("sb", "_secret_", BODY),
+  join("lin", "_api_", BODY, "a"),
+  join("nt", "n_", BODY, "ab"),
+  join("PM", "AK-", HEX, HEX.slice(0, 8), "-", HEX, HEX, "01"),
+  join("GOC", "SPX-", BODY.slice(0, 28)),
+  join("S", "K", HEX.repeat(2)),
+  join("gs", "k_", BODY),
+  join("12345678", ":", "AA", BODY),
+  join("pit", "-01234567-0123-0123-0123-0123456789ab"),
+  join("xo", "xb-", BODY),
+  join("xa", "pp-", BODY),
+  join("ey", "J", BODY, ".", BODY, ".", BODY),
+  join("ey", "J", BODY, BODY),
+  join("ai", "m_", BODY, BODY),
+];
+/** What a credential can have glued to its end. `&` and `#` start another part of a URL. */
+const GLUED = [..."~.+/=-_!$%:@^,;|"];
+/** The contexts of the attached text: the scheme's characters do not include `:`. */
+const attached = (context: string) =>
+  SHAPED.filter((credential) => context !== "Bearer " || !credential.includes(":")).flatMap(
+    (credential) => GLUED.map((glue) => `${context}${credential}${glue}restoXyz`),
+  );
+
+describe("sanitizeSecrets, text attached to a credential (#46)", () => {
+  it.each(["Bearer "])("redacts the attached text after %j", (context) => {
+    const failures = attached(context).filter((input) =>
+      sanitizeSecrets(input).text.includes("restoXyz"),
+    );
+    expect(failures).toEqual([]);
+  });
+});
+
+describe("sanitizeSecrets, what stays (#46)", () => {
+  it.each(["branch task-19-query-expansion", "task-query-expansion-for-notes"])(
+    "leaves %j alone",
+    (ordinary) => {
+      expect(sanitizeSecrets(ordinary)).toEqual({ text: ordinary, redactions: 0 });
+    },
+  );
+});
+
+describe("sanitizeSecrets, counting (#46)", () => {
+  it("counts two credentials that overlap as one, and two apart as two", () => {
+    expect(sanitizeSecrets(join("ai", "m_", Z19, "_s", "k-", A20)).redactions).toBe(1);
+    expect(sanitizeSecrets(`${SK_BODY} e ${GITHUB_TOKEN}`).redactions).toBe(2);
+  });
+});
+
+/** The texts of group 8: mulberry32 from the seed 46, each joining 3 to 11 fragments. */
+const generated = () => {
+  let seed = 46;
+  const random = (n: number) => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) % n;
+  };
+  const T = "Ab1".repeat(14).slice(0, 40);
+  const FRAGMENTS = [
+    "senha",
+    "password",
+    "token",
+    "api key",
+    "X-Api-Key",
+    "DB_PASSWORD",
+    "db_token",
+    "Authorization",
+    "Basic ",
+    "Bearer ",
+    "a senha \u00e9 ",
+    "the token is ",
+    "aws ",
+    "cloudflare ",
+    T,
+    "a".repeat(40),
+    `${"a1b2c3d".repeat(5)}ab`,
+    join("gh", "p_", "a1".repeat(12)),
+    join("sk", "-", "a1".repeat(12)),
+    join("AK", "IA", "Q".repeat(16)),
+    ": ",
+    ":",
+    "=",
+    " = ",
+    " => ",
+    "=>",
+    " ",
+    " ",
+    "\n",
+    '"',
+    "'",
+    "`",
+    "**",
+    '\\"',
+    "\\n",
+    "ver",
+    "no",
+    "12",
+    "caracteres",
+    "abacaxi",
+    "a1b2c3d4",
+    "x!y@z",
+    ",",
+    ";",
+    ".",
+    "|",
+    "&",
+    "[",
+    "]",
+    "{",
+    "}",
+    "op://",
+    "1Password",
+    "--token ",
+    "secret_key_base",
+    "4.000",
+    "tokens",
+    "do wifi",
+    "\u00e9 ",
+    join("-----BEGIN ", "PRIVATE KEY-----"),
+    join("-----END ", "PRIVATE KEY-----"),
+    "https://u:",
+    "@h",
+    "[REDACTED:x]",
+    "cookie: a=",
+    "-u a:",
+  ];
+  const texts: string[] = [];
+  for (let i = 0; i < 20_000; i++) {
+    let text = "";
+    const parts = 3 + random(9);
+    for (let j = 0; j < parts; j++) text += FRAGMENTS[random(FRAGMENTS.length)];
+    texts.push(text);
+  }
+  return texts;
+};
+
+/** True when filtering the text a second time changes it, or counts a redaction. */
+const unsettled = (input: string) => {
+  const once = sanitizeSecrets(input);
+  const twice = sanitizeSecrets(once.text);
+  return twice.text !== once.text || twice.redactions !== 0;
+};
+
+describe("sanitizeSecrets, idempotency (#46)", () => {
+  it("changes nothing the second time, on the inputs of the other groups", () => {
+    const inputs = [
+      ...AI_MEMORY_REDACTED.map(([, input]) => input),
+      ...UNTERMINATED_KEYS,
+      ...attached("Bearer "),
+    ];
+    expect(inputs.filter(unsettled)).toEqual([]);
+  });
+
+  it("redacts an AWS key right before a GitHub token, which takes a second pass", () => {
+    const input = `${AWS_KEY}${GITHUB_TOKEN}`;
+    expect(leaks(input, [AWS_BODY, BODY])).toBe(false);
+    expect(unsettled(input)).toBe(false);
+  });
+
+  it("changes nothing the second time, on 20,000 random texts", () => {
+    expect(generated().filter(unsettled)).toEqual([]);
+  });
+});
+
+/** The size of a text built to slow the filter down: one with a quadratic time takes tens of seconds. */
+const SLOW_SIZE = 262_144;
+const repeated = (piece: string) =>
+  piece.repeat(Math.ceil(SLOW_SIZE / piece.length)).slice(0, SLOW_SIZE);
+const after = (start: string, piece: string) => (start + repeated(piece)).slice(0, SLOW_SIZE);
+
+describe("sanitizeSecrets, slow texts (#46)", () => {
+  it.each([
+    ...[
+      join("ey", "J"),
+      join("xs", "k-a"),
+      join("gl", "imt-aaaaaaaa"),
+      join("ai", "m_"),
+      join("-----BEGIN ", "PRIVATE KEY-----"),
+      "https://a:b",
+      join("Bearer ", "a".repeat(16), "~"),
+    ].map((piece) => [`${JSON.stringify(piece)} repeated`, repeated(piece)] as const),
+    ...(
+      [
+        [join("sk", "-"), "a"],
+        [join("gl", "pat-", "a".repeat(20)), ".a"],
+      ] as const
+    ).map(
+      ([start, piece]) => [`${JSON.stringify(piece)} after ${start}`, after(start, piece)] as const,
+    ),
+    ["the text of two passes", repeated(`${AWS_KEY}${GITHUB_TOKEN} `)] as const,
+  ])("filters %s in under five seconds", (_label, text) => {
+    const started = performance.now();
+    sanitizeSecrets(text);
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+});
