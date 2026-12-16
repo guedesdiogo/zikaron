@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { Client } from "../src/identity.ts";
 import { decideWrite, mayForget, type Previous } from "../src/rules.ts";
 
-const NOAH: Client = { name: "noah", exposed: true, privileged: false, ownerClaims: true };
-const ALAN: Client = { name: "alan", exposed: false, privileged: true, ownerClaims: false };
+const READER: Client = { name: "reader", exposed: true, privileged: false, ownerClaims: true };
+const BUILDER: Client = { name: "builder", exposed: false, privileged: true, ownerClaims: false };
 
 const PLAIN: Previous = {
   ownerGrade: false,
@@ -12,18 +12,22 @@ const PLAIN: Previous = {
   archived: false,
   inCore: false,
   pending: false,
-  client: "alan",
+  client: "builder",
 };
 
 describe("decideWrite", () => {
   it("the owner said it, through the provider: goes straight in, explicit, with the evidence", () => {
     expect(
-      decideWrite(NOAH, { channel: "provider", source: "owner", evidence: "telegram:msg/1" }, null),
+      decideWrite(
+        READER,
+        { channel: "provider", source: "owner", evidence: "telegram:msg/1" },
+        null,
+      ),
     ).toEqual({
       ok: true,
       level: "explicit",
       origin: {
-        client: "noah",
+        client: "reader",
         channel: "provider",
         source: "owner",
         evidence: "telegram:msg/1",
@@ -35,7 +39,7 @@ describe("decideWrite", () => {
 
   it("a channel that isn't the provider never says the owner said it", () => {
     const decision = decideWrite(
-      NOAH,
+      READER,
       { channel: "mcp" as unknown as "tool", source: "owner" },
       null,
     );
@@ -44,12 +48,12 @@ describe("decideWrite", () => {
 
   it("for a privileged client, the tainted note doesn't exist", () => {
     expect(
-      decideWrite(ALAN, { channel: "tool", source: "agent" }, { ...PLAIN, tainted: true }),
+      decideWrite(BUILDER, { channel: "tool", source: "agent" }, { ...PLAIN, tainted: true }),
     ).toEqual({ ok: false, reason: "not_found" });
   });
 
   it('an "owner said" from a client without ownerClaims stays pending and inferred', () => {
-    expect(decideWrite(ALAN, { channel: "provider", source: "owner" }, null)).toMatchObject({
+    expect(decideWrite(BUILDER, { channel: "provider", source: "owner" }, null)).toMatchObject({
       ok: true,
       level: "inferred",
       origin: { source: "owner", review: "pending" },
@@ -57,7 +61,7 @@ describe("decideWrite", () => {
   });
 
   it("through the tool channel, nothing is the owner's or explicit", () => {
-    const decision = decideWrite(ALAN, { channel: "tool", source: "owner" }, null);
+    const decision = decideWrite(BUILDER, { channel: "tool", source: "owner" }, null);
     expect(decision).toMatchObject({
       ok: true,
       level: "inferred",
@@ -66,7 +70,7 @@ describe("decideWrite", () => {
   });
 
   it.each(["agent", "external"] as const)("%s goes in pending and inferred", (source) => {
-    expect(decideWrite(NOAH, { channel: "provider", source }, null)).toMatchObject({
+    expect(decideWrite(READER, { channel: "provider", source }, null)).toMatchObject({
       ok: true,
       level: "inferred",
       origin: { source, review: "pending" },
@@ -75,26 +79,26 @@ describe("decideWrite", () => {
 
   it("a scheduled routine doesn't write", () => {
     expect(
-      decideWrite(NOAH, { channel: "provider", source: "owner", context: "cron" }, null),
+      decideWrite(READER, { channel: "provider", source: "owner", context: "cron" }, null),
     ).toEqual({ ok: false, reason: "cron" });
   });
 
   it("no agent pins a note", () => {
-    expect(decideWrite(NOAH, { channel: "provider", source: "owner", pinned: true }, null)).toEqual(
-      {
-        ok: false,
-        reason: "pinned",
-      },
-    );
+    expect(
+      decideWrite(READER, { channel: "provider", source: "owner", pinned: true }, null),
+    ).toEqual({
+      ok: false,
+      reason: "pinned",
+    });
   });
 
   it("doesn't replace an archived or core note, not even on the owner's word", () => {
     const owner = { channel: "provider", source: "owner" } as const;
-    expect(decideWrite(NOAH, owner, { ...PLAIN, archived: true })).toEqual({
+    expect(decideWrite(READER, owner, { ...PLAIN, archived: true })).toEqual({
       ok: false,
       reason: "archived",
     });
-    expect(decideWrite(NOAH, owner, { ...PLAIN, inCore: true })).toEqual({
+    expect(decideWrite(READER, owner, { ...PLAIN, inCore: true })).toEqual({
       ok: false,
       reason: "core_note",
     });
@@ -102,38 +106,40 @@ describe("decideWrite", () => {
 
   it("an owner's note only changes on the owner's word, from a client with ownerClaims", () => {
     const ownersNote = { ...PLAIN, ownerGrade: true, client: null };
-    expect(decideWrite(NOAH, { channel: "provider", source: "owner" }, ownersNote)).toMatchObject({
-      ok: true,
-    });
-    expect(decideWrite(NOAH, { channel: "provider", source: "agent" }, ownersNote)).toEqual({
+    expect(decideWrite(READER, { channel: "provider", source: "owner" }, ownersNote)).toMatchObject(
+      {
+        ok: true,
+      },
+    );
+    expect(decideWrite(READER, { channel: "provider", source: "agent" }, ownersNote)).toEqual({
       ok: false,
       reason: "owners_note",
     });
-    expect(decideWrite(NOAH, { channel: "tool", source: "owner" }, ownersNote)).toEqual({
+    expect(decideWrite(READER, { channel: "tool", source: "owner" }, ownersNote)).toEqual({
       ok: false,
       reason: "owners_note",
     });
-    expect(decideWrite(ALAN, { channel: "provider", source: "owner" }, ownersNote)).toEqual({
+    expect(decideWrite(BUILDER, { channel: "provider", source: "owner" }, ownersNote)).toEqual({
       ok: false,
       reason: "owners_note",
     });
   });
 
   it("over a tainted version, the new one inherits the mark", () => {
-    const KELPIE: Client = {
-      name: "kelpie",
+    const OTHER: Client = {
+      name: "other",
       exposed: false,
       privileged: false,
       ownerClaims: false,
     };
     expect(
       decideWrite(
-        KELPIE,
+        OTHER,
         { channel: "tool", source: "agent" },
-        { ...PLAIN, client: "kelpie", tainted: true },
+        { ...PLAIN, client: "other", tainted: true },
       ),
     ).toMatchObject({ ok: true, origin: { taint: "inherited" } });
-    expect(decideWrite(ALAN, { channel: "tool", source: "agent" }, PLAIN)).toMatchObject({
+    expect(decideWrite(BUILDER, { channel: "tool", source: "agent" }, PLAIN)).toMatchObject({
       ok: true,
       origin: { taint: null },
     });
@@ -142,28 +148,28 @@ describe("decideWrite", () => {
   it("another client's note only changes on the owner's word", () => {
     const pending = { ...PLAIN, pending: true };
     const refused = { ok: false, reason: "not_own" };
-    expect(decideWrite(NOAH, { channel: "tool", source: "agent" }, pending)).toEqual(refused);
-    expect(decideWrite(NOAH, { channel: "provider", source: "external" }, pending)).toEqual(
+    expect(decideWrite(READER, { channel: "tool", source: "agent" }, pending)).toEqual(refused);
+    expect(decideWrite(READER, { channel: "provider", source: "external" }, pending)).toEqual(
       refused,
     );
     // Over the tool channel, "the owner said" is a conclusion.
-    expect(decideWrite(NOAH, { channel: "tool", source: "owner" }, pending)).toEqual(refused);
+    expect(decideWrite(READER, { channel: "tool", source: "owner" }, pending)).toEqual(refused);
     // A version that doesn't say who wrote it belongs to no client.
     expect(
-      decideWrite(NOAH, { channel: "tool", source: "agent" }, { ...PLAIN, client: null }),
+      decideWrite(READER, { channel: "tool", source: "agent" }, { ...PLAIN, client: null }),
     ).toEqual(refused);
-    expect(decideWrite(NOAH, { channel: "provider", source: "owner" }, pending)).toMatchObject({
+    expect(decideWrite(READER, { channel: "provider", source: "owner" }, pending)).toMatchObject({
       ok: true,
       level: "explicit",
     });
-    expect(decideWrite(ALAN, { channel: "tool", source: "agent" }, pending)).toMatchObject({
+    expect(decideWrite(BUILDER, { channel: "tool", source: "agent" }, pending)).toMatchObject({
       ok: true,
     });
   });
 
   it("the evidence becomes one line, without control characters, of up to 300 characters", () => {
     const decision = decideWrite(
-      NOAH,
+      READER,
       { channel: "provider", source: "owner", evidence: `a\nb\u202Ec ${"x".repeat(400)}` },
       null,
     );
@@ -171,20 +177,20 @@ describe("decideWrite", () => {
     expect(evidence?.startsWith("a b c ")).toBe(true);
     expect(evidence?.length).toBeLessThanOrEqual(300);
     expect(
-      decideWrite(NOAH, { channel: "provider", source: "owner", evidence: "\n\t" }, null),
+      decideWrite(READER, { channel: "provider", source: "owner", evidence: "\n\t" }, null),
     ).toMatchObject({ ok: true, origin: { evidence: null } });
   });
 });
 
 describe("mayForget", () => {
   it("an agent forgets its own notes and the pending ones", () => {
-    expect(mayForget(ALAN, PLAIN)).toBe(true);
-    expect(mayForget(NOAH, { ...PLAIN, pending: true })).toBe(true);
-    expect(mayForget(NOAH, PLAIN)).toBe(false);
+    expect(mayForget(BUILDER, PLAIN)).toBe(true);
+    expect(mayForget(READER, { ...PLAIN, pending: true })).toBe(true);
+    expect(mayForget(READER, PLAIN)).toBe(false);
   });
 
   it("never an owner's note or a core note", () => {
-    expect(mayForget(ALAN, { ...PLAIN, ownerGrade: true })).toBe(false);
-    expect(mayForget(ALAN, { ...PLAIN, inCore: true })).toBe(false);
+    expect(mayForget(BUILDER, { ...PLAIN, ownerGrade: true })).toBe(false);
+    expect(mayForget(BUILDER, { ...PLAIN, inCore: true })).toBe(false);
   });
 });

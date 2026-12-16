@@ -18,8 +18,8 @@ import { FakeVault } from "./vault.ts";
 
 const AT = "2026-10-24T12:00:00Z";
 
-const NOAH: Origin = {
-  client: "noah",
+const READER: Origin = {
+  client: "reader",
   channel: "provider",
   source: "owner",
   evidence: "telegram:msg/123",
@@ -35,7 +35,7 @@ const CAFE: MemoryInput = {
   level: "explicit",
   confidence: 0.9,
   entities: ["Café"],
-  origin: NOAH,
+  origin: READER,
 };
 
 async function withIndex(name: string, run: (index: MemoryIndex) => Promise<void>) {
@@ -47,35 +47,35 @@ async function withIndex(name: string, run: (index: MemoryIndex) => Promise<void
 describe("the origin block", () => {
   it("is written by the writer and read back whole", async () => {
     const { text } = await writeMemory(
-      { ...CAFE, origin: { ...NOAH, review: "pending", taint: "inherited" } },
+      { ...CAFE, origin: { ...READER, review: "pending", taint: "inherited" } },
       { at: AT },
     );
     expect(text).toContain(
-      "origin:\n  client: noah\n  channel: provider\n  source: owner\n  evidence: telegram:msg/123\n  taint: inherited\n  review: pending\nupdated:",
+      "origin:\n  client: reader\n  channel: provider\n  source: owner\n  evidence: telegram:msg/123\n  taint: inherited\n  review: pending\nupdated:",
     );
     const note = readNote(memoryPath("global", "preference", CAFE.title), text);
-    expect(note?.origin).toEqual({ ...NOAH, review: "pending", taint: "inherited" });
+    expect(note?.origin).toEqual({ ...READER, review: "pending", taint: "inherited" });
     expect(note?.warnings).toEqual([]);
   });
 
   it("omits the empty keys", async () => {
     const { text } = await writeMemory(
-      { ...CAFE, origin: { ...NOAH, evidence: null } },
+      { ...CAFE, origin: { ...READER, evidence: null } },
       { at: AT },
     );
     expect(text).toContain(
-      "origin:\n  client: noah\n  channel: provider\n  source: owner\nupdated:",
+      "origin:\n  client: reader\n  channel: provider\n  source: owner\nupdated:",
     );
   });
 
   it("a pending version ends with `review: pending` and `updated`, wherever the previous had them", async () => {
     const pending: MemoryInput = {
       ...CAFE,
-      origin: { ...NOAH, review: "pending", taint: "inherited" },
+      origin: { ...READER, review: "pending", taint: "inherited" },
     };
     // `updated` away from `origin`, with the owner's key and comment between them.
     const existing =
-      "---\nupdated: 2026-10-01T12:00:00Z\norigin:\n  client: noah\n  channel: tool\n  source: agent\n  review: pending\naliases: [Cafezinho] # the owner's\n---\n\n# Café\n\nx\n";
+      "---\nupdated: 2026-10-01T12:00:00Z\norigin:\n  client: reader\n  channel: tool\n  source: agent\n  review: pending\naliases: [Cafezinho] # the owner's\n---\n\n# Café\n\nx\n";
     const { text } = await writeMemory(pending, { at: AT, existing });
     expect(text).toContain(`\n  review: pending\nupdated: ${AT}\n---\n`);
     expect(text).toContain("aliases: [Cafezinho] # the owner's\n");
@@ -88,15 +88,15 @@ describe("the origin block", () => {
   });
 
   it.each([
-    ["an unknown key", { ...NOAH, trusted: true }],
-    ["a client outside the pattern", { ...NOAH, client: "Noah Bot" }],
-    ["an unknown channel", { ...NOAH, channel: "git" }],
-    ["an unknown source", { ...NOAH, source: "diogo" }],
-    ["a review that isn't pending", { ...NOAH, review: "approved" }],
-    ["a taint that isn't inherited", { ...NOAH, taint: "yes" }],
-    ["evidence on two lines", { ...NOAH, evidence: "a\nb" }],
-    ["evidence that is too long", { ...NOAH, evidence: "x".repeat(301) }],
-    ["a list", [NOAH]],
+    ["an unknown key", { ...READER, trusted: true }],
+    ["a client outside the pattern", { ...READER, client: "Reader Bot" }],
+    ["an unknown channel", { ...READER, channel: "git" }],
+    ["an unknown source", { ...READER, source: "tiago" }],
+    ["a review that isn't pending", { ...READER, review: "approved" }],
+    ["a taint that isn't inherited", { ...READER, taint: "yes" }],
+    ["evidence on two lines", { ...READER, evidence: "a\nb" }],
+    ["evidence that is too long", { ...READER, evidence: "x".repeat(301) }],
+    ["a list", [READER]],
   ])("is ignored whole with %s, and the note stays indexable", (_label, origin) => {
     expect(parseOrigin(origin)).toBeNull();
     const note = readNote(
@@ -109,7 +109,7 @@ describe("the origin block", () => {
 
   it("the writer refuses an invalid origin", async () => {
     await expect(
-      writeMemory({ ...CAFE, origin: { ...NOAH, client: "" } }, { at: AT }),
+      writeMemory({ ...CAFE, origin: { ...READER, client: "" } }, { at: AT }),
     ).rejects.toThrow(MemoryFormatError);
   });
 });
@@ -119,8 +119,8 @@ describe("the new kinds", () => {
     expect(memoryPath("global", "task", "Renovar o passaporte")).toBe(
       "memory/tasks/renovar-o-passaporte.md",
     );
-    expect(memoryPath("agent/noah", "delegation", "Revisar o PR")).toBe(
-      "agents/noah/memory/delegations/revisar-o-pr.md",
+    expect(memoryPath("agent/reader", "delegation", "Revisar o PR")).toBe(
+      "agents/reader/memory/delegations/revisar-o-pr.md",
     );
     expect(memoryPath("global", "document", "Contrato")).toBe("memory/documents/contrato.md");
     const task = readNote("memory/tasks/x.md", "# X\n\ny");
@@ -249,7 +249,7 @@ describe("the archive", () => {
       expect(
         index.search("café leite", { includeArchived: true }).map((hit) => hit.path),
       ).toContain(ARCHIVED_PATH);
-      expect(index.current(ARCHIVED_PATH)).toMatchObject({ archived: true, origin: NOAH });
+      expect(index.current(ARCHIVED_PATH)).toMatchObject({ archived: true, origin: READER });
       const link = index.links(LINKING_PATH).find((each) => each.kind === "link");
       expect(link?.path).toBe(ARCHIVED_PATH);
       expect(index.resolve(LINKING_PATH, "name", link?.target ?? "")).toBe(ARCHIVED_PATH);
@@ -260,7 +260,11 @@ describe("the archive", () => {
     await withIndex("arquivo-nucleo", async (index) => {
       await seed(index);
       expect(index.lifecycleNotes().map((note) => note.path)).not.toContain(ARCHIVED_PATH);
-      const core = coreBlock(index, { agentId: "noah", budgetTokens: 1_000, now: Date.parse(AT) });
+      const core = coreBlock(index, {
+        agentId: "reader",
+        budgetTokens: 1_000,
+        now: Date.parse(AT),
+      });
       expect(core.paths).not.toContain(ARCHIVED_PATH);
       expect(index.embeddingTexts("m").map((item) => item.text)).not.toContainEqual(
         expect.stringContaining("café com leite"),
@@ -312,7 +316,7 @@ describe("the archive", () => {
       const before = index.dump();
       await index.rebuild(vault.history);
       expect(index.dump()).toEqual(before);
-      expect(before.versions[0]).toMatchObject({ archived: true, origin: NOAH, status: null });
+      expect(before.versions[0]).toMatchObject({ archived: true, origin: READER, status: null });
     });
   });
 });
@@ -326,7 +330,7 @@ describe("Zikaron's lifecycle (#17)", () => {
     level: "inferred",
     confidence: 0.8,
     status: "done",
-    origin: { ...NOAH, channel: "tool", source: "agent", evidence: null, review: "pending" },
+    origin: { ...READER, channel: "tool", source: "agent", evidence: null, review: "pending" },
   };
 
   it("lifecycle notes give the status, the origin's client and whether it's pending", async () => {
@@ -350,7 +354,7 @@ describe("Zikaron's lifecycle (#17)", () => {
         {
           path: "memory/tasks/renovar-o-passaporte.md",
           status: "done",
-          originClient: "noah",
+          originClient: "reader",
           pending: true,
         },
       ]);
@@ -362,20 +366,20 @@ describe("Zikaron's lifecycle (#17)", () => {
       const vault = new FakeVault();
       const said = (title: string, origin: Origin, at = AT) =>
         writeMemory({ ...CAFE, title, origin }, { at });
-      const first = await said("Café sem açúcar", NOAH);
-      const second = await said("Café sem açúcar, de novo", NOAH);
+      const first = await said("Café sem açúcar", READER);
+      const second = await said("Café sem açúcar, de novo", READER);
       // The routine's archive carries the `origin` forward: with `except`, it isn't a new write.
-      const archived = await said("Café sem açúcar, arquivada", NOAH);
+      const archived = await said("Café sem açúcar, arquivada", READER);
       // An `updated` from before the instant: a rebuilt index doesn't make it new.
-      const old = await said("Chá verde", NOAH, "2026-09-01T00:00:00Z");
-      const tool = await said("Pão integral", { ...NOAH, channel: "tool" });
-      const agent = await said("Bolo de fubá", { ...NOAH, source: "agent", review: "pending" });
-      const alan = await said("Água com gás", { ...NOAH, client: "alan", evidence: null });
+      const old = await said("Chá verde", READER, "2026-09-01T00:00:00Z");
+      const tool = await said("Pão integral", { ...READER, channel: "tool" });
+      const agent = await said("Bolo de fubá", { ...READER, source: "agent", review: "pending" });
+      const builder = await said("Água com gás", { ...READER, client: "builder", evidence: null });
       // The same block in an owner's blob: the owner wrote it, not the provider.
-      const owners = await said("Suco de laranja", NOAH);
+      const owners = await said("Suco de laranja", READER);
       index.markAuthored(
         await Promise.all(
-          [first, second, archived, old, tool, agent, alan].map((note) => gitBlobSha(note.text)),
+          [first, second, archived, old, tool, agent, builder].map((note) => gitBlobSha(note.text)),
         ),
       );
       // 2026-10-01T01:00: before the instant.
@@ -387,7 +391,7 @@ describe("Zikaron's lifecycle (#17)", () => {
           "memory/preferences/cha.md": old.text,
           "memory/preferences/pao.md": tool.text,
           "memory/preferences/bolo.md": agent.text,
-          "memory/preferences/agua.md": alan.text,
+          "memory/preferences/agua.md": builder.text,
           "memory/preferences/suco.md": owners.text,
         }),
       );
@@ -400,7 +404,7 @@ describe("Zikaron's lifecycle (#17)", () => {
       const agua = {
         path: "memory/preferences/agua.md",
         title: "Água com gás",
-        client: "alan",
+        client: "builder",
         at,
       };
       expect(index.ownerClaimsSince(since).sort(byPath)).toEqual([
@@ -408,7 +412,7 @@ describe("Zikaron's lifecycle (#17)", () => {
         {
           path: "memory/preferences/cafe.md",
           title: "Café sem açúcar, arquivada",
-          client: "noah",
+          client: "reader",
           at: last,
         },
       ]);
@@ -418,7 +422,7 @@ describe("Zikaron's lifecycle (#17)", () => {
           {
             path: "memory/preferences/cafe.md",
             title: "Café sem açúcar, de novo",
-            client: "noah",
+            client: "reader",
             at,
           },
         ],

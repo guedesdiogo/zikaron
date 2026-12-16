@@ -30,29 +30,35 @@ function note(title: string, origin: Origin | null): string {
 const NOTES: Record<string, { origin: Origin | null; authored: boolean }> = {
   dono: { origin: null, authored: false },
   "dono-pendente": {
-    origin: { client: "noah", channel: "tool", source: "external", review: "pending" },
+    origin: { client: "reader", channel: "tool", source: "external", review: "pending" },
     authored: false,
   },
-  confirmada: { origin: { client: "noah", channel: "tool", source: "external" }, authored: false },
-  "noah-externa": {
-    origin: { client: "noah", channel: "tool", source: "external", review: "pending" },
+  confirmada: {
+    origin: { client: "reader", channel: "tool", source: "external" },
+    authored: false,
+  },
+  "reader-externa": {
+    origin: { client: "reader", channel: "tool", source: "external", review: "pending" },
     authored: true,
   },
-  "noah-dono": { origin: { client: "noah", channel: "provider", source: "owner" }, authored: true },
-  "noah-dono-ferramenta": {
-    origin: { client: "noah", channel: "tool", source: "owner" },
+  "reader-dono": {
+    origin: { client: "reader", channel: "provider", source: "owner" },
     authored: true,
   },
-  "alan-concluiu": {
-    origin: { client: "alan", channel: "tool", source: "agent", review: "pending" },
+  "reader-dono-ferramenta": {
+    origin: { client: "reader", channel: "tool", source: "owner" },
     authored: true,
   },
-  "alan-externa": {
-    origin: { client: "alan", channel: "tool", source: "external", review: "pending" },
+  "builder-concluiu": {
+    origin: { client: "builder", channel: "tool", source: "agent", review: "pending" },
     authored: true,
   },
-  "alan-herdada": {
-    origin: { client: "alan", channel: "tool", source: "agent", taint: "inherited" },
+  "builder-externa": {
+    origin: { client: "builder", channel: "tool", source: "external", review: "pending" },
+    authored: true,
+  },
+  "builder-herdada": {
+    origin: { client: "builder", channel: "tool", source: "agent", taint: "inherited" },
     authored: true,
   },
   "sem-origem": { origin: null, authored: true },
@@ -63,36 +69,57 @@ const NOTES: Record<string, { origin: Origin | null; authored: boolean }> = {
   },
   // The owner edited a pending outside note and left the `origin` broken: that isn't a "yes".
   "dono-quebrou-origin": {
-    origin: { client: "noah", channel: "tool", source: "external", extra: "x" },
+    origin: { client: "reader", channel: "tool", source: "external", extra: "x" },
     authored: false,
   },
 };
 const pathOf = (name: string) => `memory/notes/${name}.md`;
 /** The notes waiting for the owner's "yes". */
-const PENDING = ["alan-concluiu", "alan-externa", "dono-pendente", "noah-externa", "zeca-concluiu"];
+const PENDING = [
+  "builder-concluiu",
+  "builder-externa",
+  "dono-pendente",
+  "reader-externa",
+  "zeca-concluiu",
+];
 const HUB = pathOf("hub");
 const ALL = Object.keys(NOTES).sort();
 
 const policy = (
   client: string,
   mode: ReaderPolicy["mode"],
-  ownerClaims: string[] = ["noah"],
-): ReaderPolicy => ({ client, mode, trusted: ["alan", "kelpie"], ownerClaims });
+  ownerClaims: string[] = ["reader"],
+): ReaderPolicy => ({ client, mode, trusted: ["builder", "other"], ownerClaims });
 
-const NOAH = policy("noah", "exposed");
-const ALAN = policy("alan", "privileged");
-const ALAN_SEM_CLAIMS = policy("alan", "privileged", []);
-const KELPIE = policy("kelpie", "plain");
+const READER = policy("reader", "exposed");
+const BUILDER = policy("builder", "privileged");
+const BUILDER_SEM_CLAIMS = policy("builder", "privileged", []);
+const OTHER = policy("other", "plain");
 
 /** What each reader should see. */
 const EXPECTED: [string, ReaderPolicy, string[]][] = [
-  ["exposed (noah)", NOAH, ALL],
-  ["privileged (alan)", ALAN, ["alan-concluiu", "confirmada", "dono", "noah-dono"].sort()],
-  ["privileged (no ownerClaims)", ALAN_SEM_CLAIMS, ["alan-concluiu", "confirmada", "dono"].sort()],
+  ["exposed (reader)", READER, ALL],
   [
-    "plain (kelpie)",
-    KELPIE,
-    ["alan-concluiu", "alan-externa", "alan-herdada", "confirmada", "dono", "noah-dono"].sort(),
+    "privileged (builder)",
+    BUILDER,
+    ["builder-concluiu", "confirmada", "dono", "reader-dono"].sort(),
+  ],
+  [
+    "privileged (no ownerClaims)",
+    BUILDER_SEM_CLAIMS,
+    ["builder-concluiu", "confirmada", "dono"].sort(),
+  ],
+  [
+    "plain (other)",
+    OTHER,
+    [
+      "builder-concluiu",
+      "builder-externa",
+      "builder-herdada",
+      "confirmada",
+      "dono",
+      "reader-dono",
+    ].sort(),
   ],
 ];
 
@@ -187,17 +214,17 @@ function provenanceLines(text: string): Record<string, string> {
   return found;
 }
 
-/** The origin each note gives Noah, who sees everything, with his `ownerClaims`. */
+/** The origin each note gives `reader`, which sees everything, with its `ownerClaims`. */
 const ORIGINS: Record<string, string> = {
   confirmada: "origin: owner",
   dono: "origin: owner",
-  "dono-pendente": "origin: noah, from outside, pending",
-  "noah-externa": "origin: noah, from outside, pending",
-  "noah-dono": "origin: owner",
-  "noah-dono-ferramenta": "origin: noah, claims to be the owner's",
-  "alan-concluiu": "origin: alan, conclusion, pending",
-  "alan-externa": "origin: alan, from outside, pending",
-  "alan-herdada": "origin: alan, conclusion, inherited taint",
+  "dono-pendente": "origin: reader, from outside, pending",
+  "reader-externa": "origin: reader, from outside, pending",
+  "reader-dono": "origin: owner",
+  "reader-dono-ferramenta": "origin: reader, claims to be the owner's",
+  "builder-concluiu": "origin: builder, conclusion, pending",
+  "builder-externa": "origin: builder, from outside, pending",
+  "builder-herdada": "origin: builder, conclusion, inherited taint",
   "sem-origem": "origin: unknown",
   "zeca-concluiu": "origin: zeca, conclusion, pending",
   "dono-quebrou-origin": "origin: unknown",
@@ -206,20 +233,20 @@ const ORIGINS: Record<string, string> = {
 describe("provenance in recall and in the core (ADR-0001 §6)", () => {
   it("each note gives its origin and whether it is pending, right below the heading", async () => {
     await withVault("proveniencia", async (index) => {
-      const hits = retrieve(index, "Projeto Xis comum", { reader: NOAH, limit: 100 });
-      const packed = pack(index, hits, { budgetTokens: 20_000, reader: NOAH });
+      const hits = retrieve(index, "Projeto Xis comum", { reader: READER, limit: 100 });
+      const packed = pack(index, hits, { budgetTokens: 20_000, reader: READER });
       // The hub, an owner's note without a pin, comes in through the graph.
       expect(provenanceLines(packed.text)).toEqual({ ...ORIGINS, hub: "origin: owner" });
       const core = coreBlock(index, {
-        agentId: "noah",
+        agentId: "reader",
         budgetTokens: 20_000,
         now: Date.parse("2026-10-24T00:00:00Z"),
-        reader: NOAH,
+        reader: READER,
       });
       expect(provenanceLines(core.text)).toEqual(ORIGINS);
       // Without a reader, no server version counts as the owner's.
       const skeptical = provenanceLines(pack(index, hits, { budgetTokens: 20_000 }).text);
-      expect(skeptical["noah-dono"]).toBe("origin: noah, claims to be the owner's");
+      expect(skeptical["reader-dono"]).toBe("origin: reader, claims to be the owner's");
       expect(skeptical.dono).toBe("origin: owner");
     });
   });
@@ -242,15 +269,18 @@ describe("a note's trust", () => {
   it("says if it is owner-grade and if it is tainted, under the current settings", async () => {
     await withVault("confianca", async (index) => {
       const trust = (name: string, reader: ReaderPolicy) => index.trust(pathOf(name), reader);
-      expect(trust("dono", ALAN)).toEqual({ ownerGrade: true, tainted: false });
-      expect(trust("confirmada", ALAN)).toEqual({ ownerGrade: true, tainted: false });
-      expect(trust("noah-dono", ALAN)).toEqual({ ownerGrade: true, tainted: false });
-      expect(trust("noah-dono", ALAN_SEM_CLAIMS)).toEqual({ ownerGrade: false, tainted: true });
-      expect(trust("noah-externa", ALAN)).toEqual({ ownerGrade: false, tainted: true });
-      expect(trust("alan-concluiu", ALAN)).toEqual({ ownerGrade: false, tainted: false });
-      expect(trust("alan-herdada", ALAN)).toEqual({ ownerGrade: false, tainted: true });
-      expect(trust("sem-origem", ALAN)).toEqual({ ownerGrade: false, tainted: true });
-      expect(index.trust("memory/notes/nada.md", ALAN)).toBeNull();
+      expect(trust("dono", BUILDER)).toEqual({ ownerGrade: true, tainted: false });
+      expect(trust("confirmada", BUILDER)).toEqual({ ownerGrade: true, tainted: false });
+      expect(trust("reader-dono", BUILDER)).toEqual({ ownerGrade: true, tainted: false });
+      expect(trust("reader-dono", BUILDER_SEM_CLAIMS)).toEqual({
+        ownerGrade: false,
+        tainted: true,
+      });
+      expect(trust("reader-externa", BUILDER)).toEqual({ ownerGrade: false, tainted: true });
+      expect(trust("builder-concluiu", BUILDER)).toEqual({ ownerGrade: false, tainted: false });
+      expect(trust("builder-herdada", BUILDER)).toEqual({ ownerGrade: false, tainted: true });
+      expect(trust("sem-origem", BUILDER)).toEqual({ ownerGrade: false, tainted: true });
+      expect(index.trust("memory/notes/nada.md", BUILDER)).toBeNull();
     });
   });
 
@@ -258,32 +288,36 @@ describe("a note's trust", () => {
     await withVault("confianca-commit", async (index) => {
       const path = pathOf("dono");
       const before = index.current(path)?.commit ?? "";
-      // Noah writes over it, from outside: the current version is tainted, the earlier one isn't.
-      const text = note("dono", { client: "noah", channel: "tool", source: "external" });
+      // `reader` writes over it, from outside: the current version is tainted, the earlier one
+      // isn't.
+      const text = note("dono", { client: "reader", channel: "tool", source: "external" });
       index.markAuthored([await gitBlobSha(text)]);
       const vault = new FakeVault();
       vault.commit({});
       await index.applyCommit(vault.commit({ [path]: text }));
-      expect(index.trust(path, ALAN)).toEqual({ ownerGrade: false, tainted: true });
-      expect(index.trust(path, ALAN, { commit: before })).toEqual({
+      expect(index.trust(path, BUILDER)).toEqual({ ownerGrade: false, tainted: true });
+      expect(index.trust(path, BUILDER, { commit: before })).toEqual({
         ownerGrade: true,
         tainted: false,
       });
-      expect(index.trust(path, ALAN, { commit: "nenhum" })).toBeNull();
+      expect(index.trust(path, BUILDER, { commit: "nenhum" })).toBeNull();
     });
   });
 
   it("the record of what the server wrote survives a rebuild", async () => {
     await withVault("confianca-rebuild", async (index) => {
       await index.rebuild([]);
-      expect(index.trust(pathOf("noah-externa"), ALAN)).toBeNull();
+      expect(index.trust(pathOf("reader-externa"), BUILDER)).toBeNull();
       const vault = new FakeVault();
       await index.applyCommit(
         vault.commit({
-          [pathOf("noah-externa")]: note("noah-externa", NOTES["noah-externa"]?.origin ?? null),
+          [pathOf("reader-externa")]: note(
+            "reader-externa",
+            NOTES["reader-externa"]?.origin ?? null,
+          ),
         }),
       );
-      expect(index.trust(pathOf("noah-externa"), ALAN)).toEqual({
+      expect(index.trust(pathOf("reader-externa"), BUILDER)).toEqual({
         ownerGrade: false,
         tainted: true,
       });
@@ -298,23 +332,23 @@ describe("the flaws the review of PR #11 found", () => {
       async (_i, state) => {
         const index = new MemoryIndex(state.storage);
         const comOrigin =
-          "---\norigin:\n  client: noah\n  source: external\ntags: [a\n---\n\n# A\n\nx\n";
+          "---\norigin:\n  client: reader\n  source: external\ntags: [a\n---\n\n# A\n\nx\n";
         const semOrigin = "---\ntags: [a\n---\n\n# B\n\nx\n";
         await index.applyCommit(
           new FakeVault().commit({ [pathOf("a")]: comOrigin, [pathOf("b")]: semOrigin }),
         );
-        expect(index.current(pathOf("a"), { reader: ALAN })).toBeNull();
-        expect(index.trust(pathOf("a"), ALAN)).toEqual({ ownerGrade: false, tainted: true });
-        expect(index.current(pathOf("b"), { reader: ALAN })).not.toBeNull();
-        expect(index.trust(pathOf("b"), ALAN)).toEqual({ ownerGrade: true, tainted: false });
+        expect(index.current(pathOf("a"), { reader: BUILDER })).toBeNull();
+        expect(index.trust(pathOf("a"), BUILDER)).toEqual({ ownerGrade: false, tainted: true });
+        expect(index.current(pathOf("b"), { reader: BUILDER })).not.toBeNull();
+        expect(index.trust(pathOf("b"), BUILDER)).toEqual({ ownerGrade: true, tainted: false });
       },
     );
   });
 
   it("the links of a note the reader doesn't see don't show up", async () => {
     await withVault("links-invisiveis", async (index) => {
-      expect(index.links(pathOf("noah-externa"), { reader: ALAN })).toEqual([]);
-      expect(index.links(pathOf("noah-externa"), { reader: NOAH })).not.toEqual([]);
+      expect(index.links(pathOf("reader-externa"), { reader: BUILDER })).toEqual([]);
+      expect(index.links(pathOf("reader-externa"), { reader: READER })).not.toEqual([]);
     });
   });
 });
@@ -327,7 +361,7 @@ describe("the core of a reader who doesn't see everything", () => {
       (pad) => `# A\n\nUma nota curta do perfil.${pad}\n`,
     );
     const hidden = note("x", {
-      client: "noah",
+      client: "reader",
       channel: "tool",
       source: "external",
       review: "pending",
@@ -344,7 +378,8 @@ describe("the core of a reader who doesn't see everything", () => {
         const now = Date.parse("2026-10-24T00:00:00Z");
         return Array.from({ length: 120 }, (_, i) => 40 + i).map(
           (budgetTokens) =>
-            coreBlock(index, { agentId: "alan", budgetTokens, now, reader: ALAN }).paths.length,
+            coreBlock(index, { agentId: "builder", budgetTokens, now, reader: BUILDER }).paths
+              .length,
         );
       });
     for (const [i, visible] of visibles.entries()) {

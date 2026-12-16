@@ -13,7 +13,7 @@ The channel is a ceiling, not a proof: the same credential reaches both doors. E
 
 ## Authentication
 
-Each client (Noah, Alan, the Mac, later Kelpie) has its own **service token** in Access.
+Each client (an agent on Hermes, Claude Code, any other MCP client) has its own **service token** in Access.
 
 1. **The client sends the token's two credentials on every request:**
 
@@ -46,7 +46,7 @@ Each client in `ZIKARON_CLIENTS` has four fields, and no others:
 
 ```json
 {
-  "<Client ID>": { "name": "noah", "exposed": true, "privileged": false, "ownerClaims": true }
+  "<Client ID>": { "name": "reader", "exposed": true, "privileged": false, "ownerClaims": true }
 }
 ```
 
@@ -243,7 +243,7 @@ An archived note is read by its path. A note that does not exist, or that the re
   "evidence": "telegram:msg/123",
   "context": "chat",
   "title": "Coffee without sugar",
-  "body": "Diogo takes coffee without sugar.",
+  "body": "Tiago takes coffee without sugar.",
   "kind": "preference",
   "scope": "global",
   "confidence": 0.9,
@@ -276,13 +276,13 @@ An archived note is read by its path. A note that does not exist, or that the re
 ### `/v1/forget`
 
 ```json
-{ "path": "memory/notes/from-alan.md", "context": "chat" }
+{ "path": "memory/notes/from-builder.md", "context": "chat" }
 ```
 
 Forgetting is a commit: with `context: "cron"`, the request is refused (`cron`), like a write.
 
 ```json
-{ "ok": true, "path": "memory/notes/from-alan.md" }
+{ "ok": true, "path": "memory/notes/from-builder.md" }
 ```
 
 ### `/v1/archive`
@@ -308,7 +308,7 @@ The response is that of `/v1/write`.
 {
   "ok": true,
   "text": "<memory-…>…</memory-…>",
-  "notes": [{ "path": "memory/notes/…", "title": "…", "client": "noah", "source": "external" }]
+  "notes": [{ "path": "memory/notes/…", "title": "…", "client": "reader", "source": "external" }]
 }
 ```
 

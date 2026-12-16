@@ -85,7 +85,7 @@ describe("mergeOwnerWins", () => {
     'a "yes" overlaps with the next pending version of the note, with the taint %s',
     async (taint) => {
       const origin: Origin = {
-        client: "noah",
+        client: "reader",
         channel: "tool",
         source: "external",
         evidence: "gmail:msg/abc",

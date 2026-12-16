@@ -12,7 +12,8 @@ export const KINDS = [
   "procedure",
   "note",
   "session",
-  // Zikaron (#6): a to-do without a time, a document kept by name and link, and what is with Alan.
+  // Zikaron (#6): a to-do without a time, a document kept by name and link, and what is with
+  // another agent.
   "task",
   "document",
   "delegation",

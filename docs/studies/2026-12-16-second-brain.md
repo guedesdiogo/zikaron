@@ -1,6 +1,6 @@
 # What the second-brain literature says about Zikaron
 
-Study of 2026-12-16. It compares Zikaron with the ideas about second brains in Diogo's study notes. It decides nothing: decisions are in [`docs/adr/`](../adr/) and in the epics.
+Study of 2026-12-16. It compares Zikaron with the ideas about second brains in a set of study notes. It decides nothing: decisions are in [`docs/adr/`](../adr/) and in the epics.
 
 ## Summary
 
@@ -30,13 +30,13 @@ Study of 2026-12-16. It compares Zikaron with the ideas about second brains in D
 | Search instead of folders, and PARA | Find by searching; folders only for the system | Folders already come from the scope and the kind | **Leave PARA out** |
 | Maps of content | One note that leads to the others | No generated map | **Adapt later:** a map per scope, written by the daily routine |
 | RAG and chunks | Small pieces lose context; with little volume, the whole text wins | The unit is the note, with no vectors | **Keep as it is** |
-| Retention | The owner sets the time limits; archive instead of deleting | `archived`, and Diogo's answer Q5 | **Already here** |
+| Retention | The owner sets the time limits; archive instead of deleting | `archived`, and the answer Q5 of #1 | **Already here** |
 | Restore test | A backup that was never restored is not proven | The index rebuild has tests. The study found no test of restoring the vault | **Bring,** in the cutover |
 | The index only reads | Adding and removing happen at the source. A revocation is proven by the refusal | The vault is the truth, and the index derives from it | **Bring** the revocation test; the rest is already here |
 | One repository per audience | Each role has a person responsible, and the audience a note is for determines where it goes | One vault, one owner | **Leave for the multiplayer** |
 | Levels of context | About the person, the agent's work and the company. The agent says the kind and the destination before writing | `kind` and `scope` | **Adapt:** the tool's description asks for the right scope |
 | Context files for the AI | A file that guides the agent | Persona and rules belong to the client | **Leave out** |
-| The line between person and AI | Say, at each step, where the person decides | The channels, and Diogo's answer Q3 | **Already here** |
+| The line between person and AI | Say, at each step, where the person decides | The channels, and the answer Q3 of #1 | **Already here** |
 | Privacy | Keys stay out of the conversation; sensitive text stays out of untrusted tools | Secrets filtered, logs without text | **Already here** |
 | Note-taking habits | Fast capture, timed reviews, motivation, the visual graph | Agents do the capturing | **Leave out** |
 | Automatic capture of conversations | Keep the raw text and let a routine digest it | v1 captures nothing, and a routine writes no conclusions | **Leave out of v1.** [Epic 4](https://github.com/guedesdiogo/zikaron/issues/43) took it up later |
