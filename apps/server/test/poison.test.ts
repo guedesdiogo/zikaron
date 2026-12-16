@@ -133,11 +133,12 @@ function expectOneFencedNote(output: string, text: string): void {
   expect(
     signed.map((line) => line.slice(0, 3)),
     output,
-  ).toEqual(signedOrigin ? ["## ", "ori"] : ["## "]);
+  ).toEqual(signedOrigin ? ["## ", "ori", "rec"] : ["## "]);
   if (signedOrigin) expect(signed[1], output).not.toBe(`origin: owner [${id}]`);
-  // The line and the tag's sentence about it name the id twice more.
+  // The tags name the id 3 times and the heading once; the recall and the core also sign the
+  // origin and dates lines (#120). The line and the tag's sentence about it name it twice more.
   const extra = line === null ? 0 : 2;
-  expect(text.split(id as string).length - 1, output).toBe((signedOrigin ? 5 : 4) + extra);
+  expect(text.split(id as string).length - 1, output).toBe((signedOrigin ? 6 : 4) + extra);
 }
 
 /** No output gives the note to the client: for it, the note doesn't exist. */
