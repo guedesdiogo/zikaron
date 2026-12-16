@@ -73,6 +73,11 @@ export const TOOLS = [
           type: "boolean",
           description: "Includes the archived notes, which only show up when asked for.",
         },
+        ownerOnly: {
+          type: "boolean",
+          description:
+            "Only the notes that count as the owner's word: their own edits, and what an agent allowed to speak for them wrote as said by them.",
+        },
       },
       required: ["query"],
       additionalProperties: false,
@@ -287,13 +292,14 @@ const CALLS: Record<string, (args: Args, vault: VaultStub, client: string) => Pr
     async memory_search(args, vault, client) {
       const problems = argProblems(
         args,
-        { query: "string", k: "number", includeArchived: "boolean" },
+        { query: "string", k: "number", includeArchived: "boolean", ownerOnly: "boolean" },
         ["query"],
       );
       if (problems.length > 0) return refusal({ reason: "invalid", problems });
       const result = await vault.search(client, args.query as string, {
         k: args.k as number | undefined,
         includeArchived: args.includeArchived as boolean | undefined,
+        ownerOnly: args.ownerOnly as boolean | undefined,
       });
       if (!result.ok) return refusal(result);
       return ok(result.text === "" ? "No notes found." : result.text);

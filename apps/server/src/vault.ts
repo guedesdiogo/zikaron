@@ -1280,6 +1280,7 @@ export class Vault extends DurableObject<VaultEnv> {
       budgetTokens?: number | null | undefined;
       includeArchived?: boolean | null | undefined;
       exclude?: readonly string[] | undefined;
+      ownerOnly?: boolean | null | undefined;
     } = {},
   ): Promise<RecallResult | Rebuilding> {
     const empty = (status: MemoryStatus): RecallResult => ({
@@ -1305,6 +1306,7 @@ export class Vault extends DurableObject<VaultEnv> {
         notExpiredAt: Date.now(),
         reader: who.policy,
         includeArchived: options?.includeArchived === true,
+        ownerOnly: options?.ownerOnly === true,
       });
       const unseen = hits.filter(
         (hit) =>
@@ -1329,7 +1331,11 @@ export class Vault extends DurableObject<VaultEnv> {
   async search(
     name: string,
     query: string,
-    options: { k?: number | null | undefined; includeArchived?: boolean | null | undefined } = {},
+    options: {
+      k?: number | null | undefined;
+      includeArchived?: boolean | null | undefined;
+      ownerOnly?: boolean | null | undefined;
+    } = {},
   ): Promise<SearchResult> {
     const who = this.#who(name);
     if (who === null) return { ok: false, reason: "unauthorized" };
@@ -1349,6 +1355,7 @@ export class Vault extends DurableObject<VaultEnv> {
               notExpiredAt: Date.now(),
               reader: who.policy,
               includeArchived: options?.includeArchived === true,
+              ownerOnly: options?.ownerOnly === true,
             }).slice(0, k);
       return { ok: true, ...this.#hitsOf(hits, who.policy) };
     } catch (error) {
