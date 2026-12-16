@@ -161,5 +161,3 @@ export class FakeVaultBackend implements VaultBackend {
     return { number, url: pull.url };
   }
 }
-
-export const ratchetProof = {} as any;

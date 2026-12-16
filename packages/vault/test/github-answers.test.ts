@@ -46,7 +46,7 @@ async function failure(promise: Promise<unknown>): Promise<GitHubError> {
 }
 
 describe("GitHubVaultBackend, on unexpected answers", () => {
-  it.skip("fails when GitHub refuses the installation token", async () => {
+  it("fails when GitHub refuses the installation token", async () => {
     const vault = vaultAnswering({
       "POST /app/installations/7/access_tokens": json(403, { message: "Forbidden" }),
     });
