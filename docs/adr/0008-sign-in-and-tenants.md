@@ -1,9 +1,10 @@
 # ADR-0008: Zikaron signs people in itself, and one server holds many isolated vaults
 
-- Status: Proposed. It waits for Diogo's acceptance
+- Status: Accepted
 - Date: 2026-12-16
 - Issue: [#42](https://github.com/guedesdiogo/zikaron/issues/42)
-- Amends, once accepted: [ADR-0001](0001-identidade-e-confianca.md) §1, where it puts Cloudflare Access and the deploy configuration behind the identity. ADR-0001 §2 to §6 stay as they are, now per tenant. The header of ADR-0001 changes in the PR that marks this one as accepted.
+- Amends: [ADR-0001](0001-identidade-e-confianca.md) §1, where it puts Cloudflare Access and the deploy configuration behind the identity. ADR-0001 §2 to §6 stay as they are, now per tenant. Until Story 3.7 of #42, Access and the deploy configuration go on working for Diogo's vault (§8)
+- Accepted by Diogo in the conversation of 2026-12-16 («Sim, aprovo», "Yes, I approve"; the record is in #42)
 
 The numbers 0004 and 0005 are reserved ([#35](https://github.com/guedesdiogo/zikaron/issues/35), and the interface and the approval of notes, in Epic 5), 0006 belongs to [#37](https://github.com/guedesdiogo/zikaron/issues/37), and 0007 to [#32](https://github.com/guedesdiogo/zikaron/issues/32).
 
