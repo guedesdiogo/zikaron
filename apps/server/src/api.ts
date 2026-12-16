@@ -138,6 +138,10 @@ const ROUTES: Record<string, (body: Body, vault: VaultStub, client: string) => P
     async pending(_body, vault, client) {
       return answer(await vault.pending(client));
     },
+    // 200 during a rebuild and with the index behind too: the body says so (#115).
+    async status(_body, vault, client) {
+      return answer(await vault.status(client));
+    },
   };
 
 /** A `/v1/<name>` route: POST only, with a JSON object in the body. */

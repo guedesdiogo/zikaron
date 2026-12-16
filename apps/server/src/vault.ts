@@ -14,6 +14,7 @@ import {
   type NoteRef,
   needsMemory,
   noteVersionSync,
+  ownTextUntainted,
   pack,
   readNote as parseNote,
   placeOf,
@@ -72,8 +73,10 @@ import {
   type RecallResult,
   SEARCH_K,
   type SearchResult,
+  type StatusResult,
   sameVersion,
   saysTheSame,
+  type VaultStatus,
   type WriteNoteResult,
   writeClaim,
 } from "./notes.ts";
@@ -125,6 +128,8 @@ const FLUSH_DELAY_MS = 5_000;
 const SYNC_DELAY_MS = 1_000;
 /** How often the vault checks for pushes a webhook didn't announce: GitHub doesn't redeliver. */
 const RECONCILE_MS = 15 * 60_000;
+/** No good sync for this long counts as a stopped sync (#115): two reconciles missed. */
+const STALE_SYNC_MS = 2 * RECONCILE_MS;
 /** A failed GitHub call is retried after a minute, then twice as long each time, up to an hour. */
 const RETRY_MS = 60_000;
 const MAX_RETRY_MS = 3_600_000;
@@ -197,7 +202,8 @@ CREATE TABLE IF NOT EXISTS conflicts (
   path TEXT NOT NULL,
   content TEXT,
   reason TEXT NOT NULL CHECK (reason IN ('owner_won', 'refused')),
-  at INTEGER NOT NULL
+  at INTEGER NOT NULL,
+  untainted INTEGER
 );
 CREATE TABLE IF NOT EXISTS held (
   path TEXT PRIMARY KEY NOT NULL,
@@ -224,7 +230,31 @@ CREATE TABLE IF NOT EXISTS archived_tasks (
   blob_sha TEXT NOT NULL,
   at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sync_stops (
+  id INTEGER PRIMARY KEY,
+  started_at INTEGER NOT NULL,
+  ended_at INTEGER,
+  rounds INTEGER NOT NULL
+);
 `;
+
+/**
+ * The column a lost write carries since #115, on a vault of an older shape too, and the index the
+ * status and the report read instead of the rows, so they never read `content`. Safe to run twice.
+ * The index is made here, not in `SCHEMA`: on an older vault, `SCHEMA` runs before the column exists.
+ */
+export function addUntainted(sql: SqlStorage): void {
+  const has =
+    sql.exec("SELECT 1 FROM pragma_table_info('conflicts') WHERE name = 'untainted'").toArray()
+      .length > 0;
+  if (!has) sql.exec("ALTER TABLE conflicts ADD COLUMN untainted INTEGER");
+  sql.exec(
+    "CREATE INDEX IF NOT EXISTS conflicts_listing ON conflicts (client, reason, untainted, at, path)",
+  );
+}
+
+/** The codes of `state.last_error` (#115): which catch saw the last error, never what it said. */
+type ErrorCode = "sync" | "index" | "rebuild" | "routine";
 
 const encoder = new TextEncoder();
 const bytes = (text: string | null) => (text === null ? 0 : encoder.encode(text).byteLength);
@@ -308,6 +338,7 @@ export class Vault extends DurableObject<VaultEnv> {
   constructor(ctx: DurableObjectState, env: VaultEnv) {
     super(ctx, env);
     ctx.storage.sql.exec(SCHEMA);
+    addUntainted(ctx.storage.sql);
     this.#memory = new MemoryIndex(ctx.storage);
   }
 
@@ -619,18 +650,19 @@ export class Vault extends DurableObject<VaultEnv> {
     try {
       await this.#serialize(() => this.#catchUp());
     } catch (error) {
+      this.#failed("index");
       console.error("Vault: the index couldn't catch up", errorName(error));
     }
     try {
       await this.#serialize(() => this.#flush());
       await this.#serialize(() => this.#sync());
-      this.#set("failures", "0");
-      this.#set("retry_at", "0");
+      this.#goodRound();
     } catch (error) {
       const failures = Number(this.#get("failures") ?? "0") + 1;
       const retryAt = Date.now() + Math.min(RETRY_MS * 2 ** (failures - 1), MAX_RETRY_MS);
       this.#set("failures", `${failures}`);
       this.#set("retry_at", `${retryAt}`);
+      this.#failedRound(failures);
       // The writes that wait for GitHub, a held file's left out: how many, and the oldest's age.
       const waiting = this.#exec<{ n: number; oldest: number | null }>(
         `SELECT count(*) AS n, min(queued_at) AS oldest FROM queue WHERE path NOT IN (${HELD})`,
@@ -768,6 +800,7 @@ export class Vault extends DurableObject<VaultEnv> {
     } catch (error) {
       const failures = Number(this.#get("rebuild_failures") ?? "0") + 1;
       this.#set("rebuild_failures", `${failures}`);
+      this.#failed("rebuild");
       console.error("Vault: a step of the index's rebuild failed; retrying", {
         failures,
         error: errorName(error),
@@ -1447,6 +1480,104 @@ export class Vault extends DurableObject<VaultEnv> {
     }
   }
 
+  /**
+   * What waits for the owner, and whether the memory works (#115), for the asking client: counts
+   * and codes only. It never waits for the index or GitHub, and starts nothing: it reads, with no
+   * step of the index in between, and gives no count from an index that isn't at the head.
+   */
+  async status(name: string): Promise<StatusResult> {
+    const who = this.#who(name);
+    if (who === null) return { ok: false, reason: "unauthorized" };
+    if (this.#backend() === null) return { ok: false, reason: "vault_off" };
+    try {
+      const index = this.#indexState();
+      const waiting = index === "ready" ? this.#waiting(who.policy) : null;
+      return {
+        ok: true,
+        sync: this.#syncFacts(Date.now()),
+        index,
+        pending: waiting?.pending ?? null,
+        held: waiting?.held ?? null,
+        queued: waiting?.queued ?? null,
+        lost: this.#lost(who.client),
+      };
+    } catch (error) {
+      console.error("Vault: the status failed", errorName(error));
+      return { ok: false, reason: "unavailable" };
+    }
+  }
+
+  /** Where the index is, without moving it. */
+  #indexState(): "ready" | "rebuilding" | "behind" {
+    if (this.#memory.rebuilding()) return "rebuilding";
+    return this.#indexedAt(this.#get("head")) ? "ready" : "behind";
+  }
+
+  /**
+   * What waits, of what the client may see: the pending notes, and its own held files and queued
+   * writes, each with its read policy inside the one query. A held path waits for the owner, so a
+   * write over it counts in `held` only.
+   */
+  #waiting(policy: ReaderPolicy): { pending: number; held: number; queued: number } {
+    const held = this.#exec<{ path: string }>(
+      "SELECT h.path FROM held h JOIN files f ON f.path = h.path AND f.content = h.content",
+    ).map((row) => row.path);
+    const queued = this.#exec<{ path: string }>(
+      `SELECT DISTINCT path FROM queue WHERE path NOT IN (${HELD})`,
+    ).map((row) => row.path);
+    return {
+      pending: this.#memory.pendingCount({ reader: policy }),
+      held: this.#memory.ownCount(held, { reader: policy }),
+      queued: this.#memory.ownCount(queued, { reader: policy }),
+    };
+  }
+
+  /**
+   * Whether the sync stopped: two rounds in a row failed, or no good sync for 30 minutes. A vault
+   * with no good sync recorded, such as one deployed before #115, doesn't count as stopped.
+   */
+  #stopped(now: number): boolean {
+    const last = this.#get("synced_at");
+    return (
+      Number(this.#get("failures") ?? "0") >= 2 ||
+      (last !== null && now - Number(last) > STALE_SYNC_MS)
+    );
+  }
+
+  /** The sync's facts, the vault's for every client. */
+  #syncFacts(now: number): VaultStatus["sync"] {
+    const last = this.#get("synced_at");
+    const error = this.#get("last_error");
+    const parsed = error === null ? null : (JSON.parse(error) as { code: ErrorCode; at: number });
+    return {
+      stopped: this.#stopped(now),
+      lastSyncAt: last === null ? null : new Date(Number(last)).toISOString(),
+      failures: Number(this.#get("failures") ?? "0"),
+      lastError:
+        parsed === null ? null : { code: parsed.code, at: new Date(parsed.at).toISOString() },
+    };
+  }
+
+  /**
+   * The client's own lost writes, by reason. A `privileged` client counts only the rows whose text
+   * wasn't tainted for it, so it learns nothing of a tainted note; the server's rows count for none.
+   */
+  #lost(client: Client): VaultStatus["lost"] {
+    const row = this.#exec<{ won: number; refused: number; last: number | null }>(
+      `SELECT count(CASE WHEN reason = 'owner_won' THEN 1 END) AS won,
+              count(CASE WHEN reason = 'refused' THEN 1 END) AS refused, max(at) AS last
+         FROM conflicts
+        WHERE client = ? AND client != ?${client.privileged ? " AND untainted IS 1" : ""}`,
+      client.name,
+      SERVER_CLIENT,
+    )[0];
+    return {
+      ownerWon: row?.won ?? 0,
+      refused: row?.refused ?? 0,
+      lastAt: row?.last == null ? null : new Date(row.last).toISOString(),
+    };
+  }
+
   /** The notes that wait for the owner's "yes" and that the client can see, most recent first. */
   async pending(name: string): Promise<PendingResult> {
     const who = this.#who(name);
@@ -1587,6 +1718,7 @@ export class Vault extends DurableObject<VaultEnv> {
     try {
       await this.#catchUp();
     } catch (error) {
+      this.#failed("routine");
       console.error("Vault: the daily routine waits for the index", errorName(error));
       return;
     }
@@ -1603,6 +1735,7 @@ export class Vault extends DurableObject<VaultEnv> {
           : await this.#archiveTasks(configured, now);
       this.#report(now, tasks.owners, tasks.archived > 0);
     } catch (error) {
+      this.#failed("routine");
       console.error("Vault: the daily routine failed", errorName(error));
     }
   }
@@ -1834,7 +1967,56 @@ export class Vault extends DurableObject<VaultEnv> {
         this.#indexStep(previous, remote, [...changed.keys()]),
       );
     }
+    this.#synced(Date.now());
     await this.#alarmBy(Date.now() + RECONCILE_MS);
+  }
+
+  /**
+   * A sync returned (#115). A gap of more than 30 minutes since the last one, with no failed round
+   * open, was a stop all the same, such as a lost alarm: it goes into the record with no round.
+   */
+  #synced(now: number): void {
+    const last = this.#get("synced_at");
+    if (last !== null && now - Number(last) > STALE_SYNC_MS && this.#openStop() === null) {
+      this.#exec(
+        "INSERT INTO sync_stops (started_at, ended_at, rounds) VALUES (?, ?, 0)",
+        Number(last),
+        now,
+      );
+    }
+    this.#set("synced_at", `${now}`);
+  }
+
+  /** The stop still open: the failed rounds that no good one has followed yet. */
+  #openStop(): number | null {
+    return (
+      this.#exec<{ id: number }>("SELECT id FROM sync_stops WHERE ended_at IS NULL")[0]?.id ?? null
+    );
+  }
+
+  /** A round's GitHub work failed: the stop opens, or counts one more round. */
+  #failedRound(failures: number): void {
+    this.#failed("sync");
+    const open = this.#openStop();
+    if (open === null) {
+      this.#exec(
+        "INSERT INTO sync_stops (started_at, ended_at, rounds) VALUES (?, NULL, ?)",
+        Date.now(),
+        failures,
+      );
+    } else this.#exec("UPDATE sync_stops SET rounds = ? WHERE id = ?", failures, open);
+  }
+
+  /** A round's GitHub work went through: the retry clock and the open stop end. */
+  #goodRound(): void {
+    this.#set("failures", "0");
+    this.#set("retry_at", "0");
+    this.#exec("UPDATE sync_stops SET ended_at = ? WHERE ended_at IS NULL", Date.now());
+  }
+
+  /** The last error's code and time; it stays after the recovery. */
+  #failed(code: ErrorCode): void {
+    this.#set("last_error", JSON.stringify({ code, at: Date.now() }));
   }
 
   /** Applies a diff to the files; returns each changed path with its new content. */
@@ -2007,11 +2189,12 @@ export class Vault extends DurableObject<VaultEnv> {
     if (merged !== null && !merged.overlapped) return;
     for (const { client, content } of queued) {
       this.#exec(
-        "INSERT INTO conflicts (client, path, content, reason, at) VALUES (?, ?, ?, 'owner_won', ?)",
+        "INSERT INTO conflicts (client, path, content, reason, at, untainted) VALUES (?, ?, ?, 'owner_won', ?, ?)",
         client,
         path,
         content,
         Date.now(),
+        ownTextUntainted(client, path, content) ? 1 : 0,
       );
     }
     // The path may name a person, so the log holds only how many writes yielded.
@@ -2201,11 +2384,12 @@ export class Vault extends DurableObject<VaultEnv> {
   #setAside(row: QueuedRow): void {
     this.ctx.storage.transactionSync(() => {
       this.#exec(
-        "INSERT INTO conflicts (client, path, content, reason, at) VALUES (?, ?, ?, 'refused', ?)",
+        "INSERT INTO conflicts (client, path, content, reason, at, untainted) VALUES (?, ?, ?, 'refused', ?, ?)",
         row.client,
         row.path,
         row.content,
         Date.now(),
+        ownTextUntainted(row.client, row.path, row.content) ? 1 : 0,
       );
       this.#exec("DELETE FROM queue WHERE id = ?", row.id);
       // Readers see the version from before the write, from now on.

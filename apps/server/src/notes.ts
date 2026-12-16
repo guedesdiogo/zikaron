@@ -113,6 +113,34 @@ export type ReadResult =
 
 export type PendingResult = { ok: true; text: string; notes: PendingNote[] } | Failure;
 
+/** What waits for the owner, and whether the memory works (#115): counts and codes, never a note. */
+export interface VaultStatus {
+  ok: true;
+  sync: {
+    stopped: boolean;
+    /** ISO 8601 in UTC with milliseconds (`toISOString()`), or null before the first good sync. */
+    lastSyncAt: string | null;
+    /** The failed rounds since the last good one: `state.failures`. */
+    failures: number;
+    /** `at` is ISO 8601, as `lastSyncAt`. */
+    lastError: { code: "sync" | "index" | "rebuild" | "routine"; at: string } | null;
+  };
+  index: "ready" | "rebuilding" | "behind";
+  /** The pending notes the asking client may see; null unless the index is ready. */
+  pending: number | null;
+  /** The asking client's own held files; null unless the index is ready. */
+  held: number | null;
+  /** The asking client's own writes still in the queue; null unless the index is ready. */
+  queued: number | null;
+  /** The asking client's own lost writes; `lastAt`, the newest one's ISO 8601 time, or null. */
+  lost: { ownerWon: number; refused: number; lastAt: string | null };
+}
+
+/** The status never answers `rebuilding`: its body says so (#115). */
+export type StatusResult =
+  | VaultStatus
+  | { ok: false; reason: "unauthorized" | "vault_off" | "unavailable" };
+
 /** What a write or an archive answers. */
 export type WriteNoteResult =
   | { ok: true; action: "written" | "unchanged"; path: string; version: string }
