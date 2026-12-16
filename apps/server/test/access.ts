@@ -146,7 +146,7 @@ export function vaultWith(files: Record<string, string> = {}): FakeVaultBackend 
   return backend;
 }
 
-/** Commits what is in the queue and syncs: the index then sees the writes. */
+/** Commits what is in the queue and syncs; reads already saw the writes (#84). */
 export async function flush(): Promise<void> {
   await runDurableObjectAlarm(env.VAULT.getByName(VAULT_NAME));
 }

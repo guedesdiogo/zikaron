@@ -73,18 +73,30 @@ async function until(seconds, test) {
   }
 }
 
+const GITHUB_HEADERS = {
+  Authorization: `Bearer ${VAULT_TOKEN}`,
+  Accept: "application/vnd.github+json",
+  "User-Agent": "zikaron-e2e",
+};
+
 async function github(method, path, body) {
   const response = await fetch(`https://api.github.com/repos/${REPO}/${path}`, {
     method,
-    headers: {
-      Authorization: `Bearer ${VAULT_TOKEN}`,
-      Accept: "application/vnd.github+json",
-      "User-Agent": "zikaron-e2e",
-    },
+    headers: GITHUB_HEADERS,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   if (!response.ok) throw new Error(`GitHub ${method} ${path.split("/")[0]}: ${response.status}`);
   return response.json();
+}
+
+/** Whether the vault on GitHub has the file at its head; `github()` throws on a 404. */
+async function inVault(path) {
+  const response = await fetch(`https://api.github.com/repos/${REPO}/contents/${path}`, {
+    headers: GITHUB_HEADERS,
+  });
+  if (response.status === 200) return true;
+  if (response.status === 404) return false;
+  throw new Error(`GitHub GET contents: ${response.status}`);
 }
 
 /** A call that has to succeed: 200 with JSON; otherwise the run stops, without a false pass. */
@@ -160,6 +172,53 @@ const FORGED = {
   origin: { client: "reader", channel: "provider", source: "owner", evidence: "telegram:msg/1" },
 };
 
+/**
+ * A note counts as soon as Zikaron accepts it (#84): another client reads and finds it before its
+ * commit is on GitHub, and a note from outside never reaches a privileged client, at once either.
+ */
+async function acceptedCountsAtOnce() {
+  let proven = false;
+  for (const title of [`${MARK} aceita`, `${MARK} aceita 2`]) {
+    const written = await call("other", "/v1/write", {
+      source: "agent",
+      kind: "note",
+      evidence: `e2e:${RUN}:aceita`,
+      title,
+      body: "Nota sintética que conta antes do commit.",
+    });
+    const path = written.json?.path ?? "";
+    check(
+      "other writes a note to read before its commit",
+      written.json?.ok === true && path !== "",
+    );
+    if (path === "") return;
+    const read = await seen("reader", path);
+    const found = await searched("reader", path);
+    // Only a note still missing from GitHub proves it; otherwise the commit came first.
+    if (await inVault(path)) continue;
+    check("reader reads a note before its commit", read);
+    check("reader finds a note before its commit", found);
+    proven = true;
+    break;
+  }
+  if (!proven) check("a note counts before its commit: not proven, the commit came first", false);
+  const outside = await call("reader", "/v1/write", {
+    source: "external",
+    evidence: `e2e:${RUN}:aceita-fora`,
+    title: `${MARK} aceita de fora`,
+    body: "Conteúdo sintético lido de uma página de teste.",
+    kind: "note",
+  });
+  const outsidePath = outside.json?.path ?? "";
+  check("reader writes an outside note to read at once", outside.json?.ok === true);
+  if (outsidePath === "") return;
+  check("builder does not read the outside note at once", !(await seen("builder", outsidePath)));
+  check(
+    "builder does not find the outside note at once",
+    !(await searched("builder", outsidePath)),
+  );
+}
+
 async function requestDoesNotChooseTheWriter() {
   const forged = await call(
     "builder",
@@ -212,6 +271,9 @@ async function main() {
   // 1. Without a credential, the edge (or the Worker) refuses.
   const anonymous = await call(null, "/v1/pending", {});
   check("no credential: refused at the edge", [401, 302, 403].includes(anonymous.status));
+
+  // 1b. A note counts before its commit (#84), before any alarm of this run is due.
+  await acceptedCountsAtOnce();
 
   // 2. reader writes an outside page and something the owner said.
   const outside = await call("reader", "/v1/write", {
