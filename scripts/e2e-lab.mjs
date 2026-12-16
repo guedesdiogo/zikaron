@@ -498,6 +498,7 @@ async function lostShows() {
 
 /** A new note's answer: whether it went in, and the paths and the text of its similar notes. */
 const similarOf = (answer) => ({
+  path: answer.path ?? "",
   written: answer.ok === true && answer.action === "written",
   paths: answer.similar?.paths ?? [],
   text: answer.similar?.text ?? "",
@@ -513,6 +514,15 @@ function listsInOneBlock(text, path) {
     after.includes(path)
   );
 }
+
+/**
+ * Whether every one of these notes reached the vault on GitHub. The server commits the queue on its
+ * own, and a later step that commits on GitHub at the same time would get a 409.
+ */
+const allInVault = async (paths) => {
+  for (const path of paths) if (path === "" || !(await inVault(path))) return false;
+  return true;
+};
 
 /**
  * #114: a new note's answer lists the similar notes its writer sees, inside the fence, and never
@@ -573,6 +583,9 @@ async function similarNotesCheck() {
       listsInOneBlock(text, builderPath) &&
       !text.includes(outsidePath),
   );
+  const otherPath = /^Written: (\S+),/.exec(text)?.[1] ?? "";
+  const paths = [outsidePath, control.path, builderPath, otherPath];
+  check("the similar notes' writes reach the vault", await until(120, () => allInVault(paths)));
 }
 
 async function rebuilt() {
