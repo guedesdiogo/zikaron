@@ -496,6 +496,24 @@ async function lostShows() {
   check("a lost write shows up in the status: not proven, the commit came first", false);
 }
 
+/** A new note's answer: whether it went in, and the paths and the text of its similar notes. */
+const similarOf = (answer) => ({
+  written: answer.ok === true && answer.action === "written",
+  paths: answer.similar?.paths ?? [],
+  text: answer.similar?.text ?? "",
+});
+
+/** memory_write's text: a `Written:` line, then the similar notes in one block that names `path`. */
+function listsInOneBlock(text, path) {
+  const after = text.split("Similar notes you can see.")[1] ?? "";
+  return (
+    text.split("\n")[0].startsWith("Written: ") &&
+    (after.match(/<memory-[0-9a-f]{16} /g) ?? []).length === 1 &&
+    path !== "" &&
+    after.includes(path)
+  );
+}
+
 /**
  * #114: a new note's answer lists the similar notes its writer sees, inside the fence, and never
  * one it can't see. Its outside note is confirmed by no step, so builder and other never see it.
@@ -514,18 +532,18 @@ async function similarNotesCheck() {
     check("reader writes and finds an outside note to be similar", false);
     return;
   }
-  const control = await answered("reader", "/v1/write", {
-    source: "agent",
-    kind: "note",
-    title: `${MARK} parecida R`,
-    body: "Nota sintética do reader.",
-    entities,
-  });
+  const control = similarOf(
+    await answered("reader", "/v1/write", {
+      source: "agent",
+      kind: "note",
+      title: `${MARK} parecida R`,
+      body: "Nota sintética do reader.",
+      entities,
+    }),
+  );
   check(
     "reader's similar notes name the outside note",
-    control.ok === true &&
-      control.action === "written" &&
-      (control.similar?.paths ?? []).includes(outsidePath),
+    control.written && control.paths.includes(outsidePath),
   );
   const built = await answered("builder", "/v1/write", {
     source: "agent",
@@ -535,12 +553,12 @@ async function similarNotesCheck() {
     entities,
   });
   const builderPath = built.path ?? "";
+  const builders = similarOf(built);
   check(
     "builder's similar notes never name the outside note",
-    built.ok === true &&
-      built.action === "written" &&
-      !(built.similar?.paths ?? []).includes(outsidePath) &&
-      !(built.similar?.text ?? "").includes(outsidePath),
+    builders.written &&
+      !builders.paths.includes(outsidePath) &&
+      !builders.text.includes(outsidePath),
   );
   const text = await mcpWriteText("other", {
     source: "agent",
@@ -549,14 +567,10 @@ async function similarNotesCheck() {
     body: "Nota sintética do other.",
     entities,
   });
-  const after = text.split("Similar notes you can see.")[1] ?? "";
   check(
     "other's similar notes name builder's note inside the fence, and not the outside note",
-    text.split("\n")[0].startsWith("Written: ") &&
-      text.includes("Similar notes you can see.") &&
-      (after.match(/<memory-[0-9a-f]{16} /g) ?? []).length === 1 &&
-      builderPath !== "" &&
-      after.includes(builderPath) &&
+    text.includes("Similar notes you can see.") &&
+      listsInOneBlock(text, builderPath) &&
       !text.includes(outsidePath),
   );
 }
