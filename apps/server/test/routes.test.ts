@@ -164,15 +164,18 @@ describe("the status of the core and the recall (#119)", () => {
       throw new Error("falha de teste");
     };
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
-    expect(await v1("builder", "core")).toEqual({
-      status: 200,
-      body: { ...EMPTY, status: "unavailable" },
-    });
-    expect(await v1("builder", "recall", QUESTION)).toEqual({
-      status: 200,
-      body: { ...EMPTY, status: "unavailable" },
-    });
-    quiet.mockRestore();
+    try {
+      expect(await v1("builder", "core")).toEqual({
+        status: 200,
+        body: { ...EMPTY, status: "unavailable" },
+      });
+      expect(await v1("builder", "recall", QUESTION)).toEqual({
+        status: 200,
+        body: { ...EMPTY, status: "unavailable" },
+      });
+    } finally {
+      quiet.mockRestore();
+    }
   });
 
   it("answers ok to a note found, to nothing found and to the core", async () => {
