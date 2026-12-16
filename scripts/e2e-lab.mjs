@@ -91,7 +91,10 @@ async function github(method, path, body) {
   return response.json();
 }
 
-/** Whether the vault on GitHub has the file at its head; `github()` throws on a 404. */
+/**
+ * Whether the vault on GitHub has the file at its head; `github()` throws on a 404. The server
+ * answers with a note before its commit lands, so a read from the vault waits for this first.
+ */
 async function inVault(path) {
   const response = await fetch(`https://api.github.com/repos/${REPO}/contents/${path}`, {
     headers: GITHUB_HEADERS,
@@ -328,7 +331,11 @@ async function requestDoesNotChooseTheWriter() {
       "reader sees both forged writes after the commit",
       await until(
         90,
-        async () => (await seen("reader", forgedBuilder)) && (await seen("reader", forgedOther)),
+        async () =>
+          (await seen("reader", forgedBuilder)) &&
+          (await seen("reader", forgedOther)) &&
+          (await inVault(forgedBuilder)) &&
+          (await inVault(forgedOther)),
       ),
     );
     const committed = async (path) =>
@@ -433,7 +440,11 @@ async function main() {
     "reader sees both after the commit",
     await until(
       90,
-      async () => (await seen("reader", outsidePath)) && (await seen("reader", saidPath)),
+      async () =>
+        (await seen("reader", outsidePath)) &&
+        (await seen("reader", saidPath)) &&
+        (await inVault(outsidePath)) &&
+        (await inVault(saidPath)),
     ),
   );
 
@@ -531,7 +542,13 @@ async function main() {
   });
   check("reader writes a note with synthetic secrets", secrets.json?.ok === true);
   const secretsPath = secrets.json?.path ?? "";
-  if (secretsPath && (await until(90, () => seen("reader", secretsPath)))) {
+  if (
+    secretsPath &&
+    (await until(
+      90,
+      async () => (await seen("reader", secretsPath)) && (await inVault(secretsPath)),
+    ))
+  ) {
     const written = Buffer.from(
       (await github("GET", `contents/${secretsPath}`)).content,
       "base64",
