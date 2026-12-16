@@ -24,7 +24,7 @@ Two facts of the code stand in the way:
 
 - **The owner:** the person a vault belongs to. Each vault has one, with one sign-in (ADR-0008).
 - **Agent:** what ADR-0001 calls a client.
-- **Tainted note:** as in ADR-0001 §5.
+- **Tainted note:** as in ADR-0001 §5, with one clarification. What the owner said through an agent with `ownerClaims` isn't tainted while it waits, even when that agent is `exposed`, unless it is written over a tainted note.
 - **An edit outside Zikaron:** a file changed on GitHub or in Obsidian.
 - **Waiting, unconfirmed, confirmed:** the three states of a note, in §3.
 
@@ -34,7 +34,7 @@ Two facts of the code stand in the way:
 
 - **The screens live under `/app`,** in the same Worker. The first ones show what waits, what went in unconfirmed and what failed, and set the level.
 - **One function says who the person is.** It accepts only the owner's sign-in: through Access at first, and through Zikaron's own sign-in when ADR-0008 arrives. An agent's credential never counts as the person, and the person's never works on `/v1` or `/mcp`.
-- **No route or tool of an agent** confirms a note, answers one that waits or changes a setting. The owner's methods are a separate type, which the agents' routes don't receive, and a test goes through every route and tool with every kind of agent.
+- **No route or tool of an agent** writes a record of confirmation (§5), answers a note that waits or changes a setting. The owner's word through an agent with `ownerClaims` (§3) is the only way for a note to go in confirmed without the screens. The owner's methods are a separate type, which the agents' routes don't receive, and a test goes through every route and tool with every kind of agent.
 - **What the owner decides counts at once** for the agents, without waiting for the commit. When a note starts to count is the decision of [#84](https://github.com/guedesdiogo/zikaron/issues/84), and this ADR depends on it.
 
 ### 2. The checks come first, and the level decides the rest
@@ -50,12 +50,12 @@ Every write through the API, the tools or the server's own routines goes through
 - **A vault starts at level 1,** which is also the level when the settings are missing or can't be read. Losing them never lets more in.
 - **What an agent without `ownerClaims` writes as said by the owner** is a conclusion, as in ADR-0001 §4.
 - **What is written over a tainted note is tainted,** even when it is the owner's word. The last row applies.
-- **The types that wait at level 3** start as `person`, `preference` and `decision`. The owner changes the list.
+- **The types that wait at level 3** start as `person`, `preference` and `decision`. The owner changes the list, and it applies to the notes that the server generates from a session too (ADR-0009 §5).
 - **Level 3 believes what an agent says about its own note:** its type, and whether it came from outside. It doesn't believe an `exposed` agent. The screen says so.
-- **A new version and an archive follow the level.** The server's own archive of finished tasks and its report don't.
+- **A new version and an archive follow the level.** The server's report and its own archives don't: the one of finished tasks and the one of ADR-0009 §5. An agent that removes its own note doesn't wait either, because nothing goes in.
 - **A change of level applies to what arrives next.** It moves no note.
 
-**Two limits hold at every level.** At most 50 notes of one agent go in on their own in 24 hours, and the next ones wait. At most 200 notes of one agent wait, and the next one is refused with a code. The numbers are starting guesses, and changing them doesn't take a new ADR.
+**Two limits hold at every level.** At most 50 notes of one agent go in on their own in 24 hours, the owner's word included, and the next ones wait. At most 200 notes of one agent wait. The next one is refused with a code, and the agent can still replace or withdraw one of its own. The numbers are starting guesses, and changing them doesn't take a new ADR.
 
 ### 3. Going in is not counting as the owner's word
 
@@ -65,37 +65,38 @@ Only the owner confirms a note: on a screen or, from level 2 on, by their own wo
 |---|---|---|---|
 | Where the text is | On the server | In the vault, with `review: pending` | In the vault, without that line |
 | Search, recall and core | No | Yes, saying that nobody confirmed it | Yes, as the owner's |
-| An agent that isn't `privileged` | Only its own, in its waiting list | By ADR-0001 §5 and ADR-0009 §7 | Yes |
+| An agent that isn't `privileged` | Only its own, in its waiting list | By ADR-0001 §5 and ADR-0009 §7 | Yes, except what ADR-0009 §7 keeps from an `exposed` agent |
 | A `privileged` agent | Only its own, and only if not tainted | Only if not tainted | Yes |
 | Who changes or removes it | Its author, and the owner | Its author, and the owner | The owner |
 
-- **The taint wins over authorship.** The waiting list of a `privileged` agent shows only that its tainted note exists.
+- **The taint wins over authorship.** The waiting list of a `privileged` agent shows only that its tainted note exists. The agent can withdraw that note, and can't replace it.
 - **The format doesn't change.** An unconfirmed note is the pending note of ADR-0001.
+- **The state comes from the trust, and not only from the line.** A note without the `review` line that doesn't count as the owner's is unconfirmed, and the screen lists it. An example is one written as the owner's word by an agent whose `ownerClaims` was turned off later.
 
 ### 4. A note waits on the server, outside the vault
 
-- **The waiting list is in the vault's Durable Object,** outside git and outside the index. The agent is told that its note waits, and can replace or withdraw it.
-- **The "yes" is for the version on the screen.** If that version is no longer the current one, nothing goes in. The owner may edit before confirming. Several notes can be confirmed together, but never a tainted one or one that the list didn't show whole.
+- **The waiting list is in the vault's Durable Object,** outside git and outside the index. The agent is told that its note waits, and can replace or withdraw it. What replaces a tainted note that waits is tainted too.
+- **The "yes" is for the version on the screen.** Nothing goes in if the agent replaced the waiting text, if the note it changes was changed, or if another note took its place in the vault. The owner may edit before confirming. Several notes can be confirmed together, but never a tainted one or one that the list didn't show whole.
 - **The "no" takes the note off the list.** The owner can bring it back for 30 days, or delete the text at once. After 30 days it is deleted.
-- **Later, a refused fact that comes back waits apart.** The server keeps a fingerprint of the refused text for one year, made with a key that never leaves the Durable Object. The agent is told only that the note waits.
+- **Later, a refused fact that comes back waits apart,** at any level, and counts for the two limits. The server keeps a fingerprint of the refused text for one year, made with a key that never leaves the Durable Object. The agent is told only that the note waits.
 - **No note leaves the list by age.** The one exception is a session summary that nobody answered in 90 days (ADR-0009 §5).
 
 ### 5. A confirmation is a record
 
-- **The server records each confirmation** in the Durable Object: the note's path, the hash of the exact text the owner saw, when, and by which act. Only the owner's actions write it.
+- **The server records each confirmation** in the Durable Object: the note's path, the hash of the version that goes in, when, and by which act. That version is the text the owner saw or edited, without the `review` line. Only the owner's actions write it.
 - **It is a third case of ADR-0001 §3:** a version also counts as the owner's when that record exists. The two cases of today don't change, so no note gains or loses trust.
-- **The "yes" also takes the `review` line out of the file.** The note keeps its `origin`. If the record is lost with the Durable Object, the file still counts as the owner's, and an unconfirmed one still doesn't.
-- **The record is for one text.** If an edit outside Zikaron changes the note before the commit, the "yes" doesn't apply to the result, and the owner sees it among what failed.
+- **The "yes" also takes the `review` line out of the file.** The note keeps its `origin`. If the record is lost with the Durable Object, the file still counts as the owner's, and one with the `review` line still doesn't.
+- **The record is for one text.** If an edit outside Zikaron changes the note before the commit, the "yes" doesn't apply to the result, and the owner sees it among what failed. A note that was in the vault stays unconfirmed, with its `review` line, unless that edit took the line out (§7). One that was waiting stays out.
 
 ### 6. The settings live with the vault
 
 - **They are in the Durable Object, changed only on the screens,** never in a file of the vault, which an agent with access to the files could edit. The daily report lists each change.
-- **`ownerClaims` starts off for a new agent.** An agent that already has it keeps it.
+- **What an agent is stays where it is:** in the deploy's configuration, until the directory of ADR-0008 §4. `ownerClaims` starts off for a new agent, and one that already has it keeps it.
 - **Later, each agent has a rule for writing:** on its own, only when asked, or off. The server can't prove that a write was asked for. The rule limits an agent that writes too much, and not one that lies.
 
 ### 7. An edit outside Zikaron still counts as the owner's
 
-It goes through no check and no level, and counts as the owner's word, as today, unless the note still has the `review` line. The screen lists what changed outside, after the fact. Nothing waits and nothing is blocked. What Zikaron guarantees about it is in ADR-0004.
+It goes through no check and no level, and counts as the owner's word, as today, unless the note still has the `review` line or its `origin` can't be read. The screen lists what changed outside, after the fact. Nothing waits and nothing is blocked. What Zikaron guarantees about it is in ADR-0004.
 
 ### What changes in the earlier decisions
 
@@ -105,7 +106,7 @@ It goes through no check and no level, and counts as the owner's word, as today,
 | §2 | The owner's channel is any commit the server didn't make | It is the interface, and any commit the server didn't make |
 | §3 | Two cases count as the owner's | A third: there is a record that the owner confirmed it |
 | §4 | A conclusion goes in as pending, and the "yes" is an edit in the vault. An agent removes any pending note. `pinned` only comes from the vault | The level decides, and the "yes" is on the screen. An agent removes only its own notes. `pinned` comes from the owner, on the screen or in the vault |
-| §5 | Only a commit of the owner's removes the taint | The "yes" on the screen removes it too, one note at a time |
+| §5 | Only a commit of the owner's removes the taint | The "yes" on the screen removes it too, one note at a time. A `privileged` agent learns that its own tainted note waits, and not what it says |
 | §7 | The ADR names the agents and what each one is | The configuration says it, for any owner's agents |
 | ADR-0003 | The owner's word through an agent goes in at once | It waits at level 1. Over a tainted note, it waits at levels 1 to 3, and goes in unconfirmed at level 4 |
 | ADR-0003 | No write replaces a core note or an archived one | It still holds for every agent. The owner does it on the screen |
@@ -119,6 +120,7 @@ ADR-0006 §1 stays: the order of the lines in the file still makes a "yes" given
 - **At level 4, the `privileged` agents still miss what came from an email,** until the owner confirms it. This keeps the content of an email from reaching, as an order, an agent that runs commands.
 - **Whoever can push to the repository speaks as the owner,** to every agent. What protects it is who has access to the repository.
 - **An agent that isn't `exposed` and was deceived** can say that its note didn't come from outside. At levels 3 and 4 the note goes in, unconfirmed, and the other agents receive it.
+- **A deceived agent with `ownerClaims` goes further,** from level 2 on: what it writes as the owner's word counts as confirmed, and can replace a confirmed note. It is the risk that ADR-0001 and ADR-0003 already accept, now off by default. At level 1 it waits.
 - **What waits is only on the server.** If the Durable Object is lost, so are the waiting notes, the refused ones and the settings, beyond Cloudflare's recovery copies of the last 30 days. Those copies also keep a deleted text for up to 30 days more.
 - **Whoever takes the owner's sign-in does what the owner does.**
 - **Approving without reading is possible.** The screens make it harder, and don't prevent it.
