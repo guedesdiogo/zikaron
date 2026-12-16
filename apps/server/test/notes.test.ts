@@ -37,8 +37,8 @@ describe("a new version", () => {
         "",
       ].join("\n"),
     });
-    const version = (await v1("noah", "read", { path })).body.version as string;
-    const written = await v1("noah", "write", {
+    const version = (await v1("reader", "read", { path })).body.version as string;
+    const written = await v1("reader", "write", {
       source: "owner",
       evidence: "telegram:msg/77",
       path,
@@ -68,9 +68,9 @@ describe("a new version", () => {
       expect(file, kept).toContain(kept);
     }
     // A task's page states its status, and the origin.
-    const page = (await v1("alan", "read", { path })).body;
+    const page = (await v1("builder", "read", { path })).body;
     expect(page.text).toContain(" · pinned · status open · origin: owner · ");
-    const done = await v1("noah", "write", {
+    const done = await v1("reader", "write", {
       source: "owner",
       path,
       version: page.version,
@@ -93,7 +93,7 @@ describe("a new version", () => {
 
   it("archives a document with its link, which the page shows", async () => {
     const backend = vaultWith();
-    const written = await tool("alan", "memory_write", {
+    const written = await tool("builder", "memory_write", {
       source: "agent",
       title: "Contrato do apartamento",
       body: "O contrato de aluguel do apartamento.",
@@ -103,15 +103,15 @@ describe("a new version", () => {
     expect(written.isError).toBe(false);
     const path = "memory/documents/contrato-do-apartamento.md";
     await flush();
-    const version = (await v1("alan", "read", { path })).body.version as string;
-    expect((await v1("alan", "archive", { path, version })).body).toMatchObject({
+    const version = (await v1("builder", "read", { path })).body.version as string;
+    expect((await v1("builder", "archive", { path, version })).body).toMatchObject({
       ok: true,
       action: "written",
     });
     await flush();
     expect(backend.files()[path]).toContain("archived: true");
     expect(backend.files()[path]).toContain("link: https://example.com/contrato");
-    const page = (await v1("alan", "read", { path })).body.text as string;
+    const page = (await v1("builder", "read", { path })).body.text as string;
     expect(page).toContain("\nlink https://example.com/contrato\n");
     expect(page).toContain(" · archived · ");
   });
@@ -133,43 +133,45 @@ describe("what arrives over RPC", () => {
       ],
       [{ channel: "tool", source: "agent", context: "x".repeat(101) }, "`context` must be text"],
     ] as const) {
-      const answer = await stub.writeNote("alan", claim as never, memory);
+      const answer = await stub.writeNote("builder", claim as never, memory);
       expect(answer).toEqual({
         ok: false,
         reason: "invalid",
         problems: [expect.stringContaining(problem)],
       });
-      expect(await stub.archiveNote("alan", claim as never, "memory/notes/a.md", "0")).toEqual(
+      expect(await stub.archiveNote("builder", claim as never, "memory/notes/a.md", "0")).toEqual(
         answer,
       );
     }
     const claim = { channel: "tool", source: "agent" } as const;
-    expect(await stub.writeNote("alan", claim, null as never)).toEqual({
+    expect(await stub.writeNote("builder", claim, null as never)).toEqual({
       ok: false,
       reason: "invalid",
       problems: ["the memory isn't valid"],
     });
     const long = `memory/notes/${"x".repeat(300)}.md`;
-    expect(await stub.writeNote("alan", claim, { ...memory, path: long })).toEqual({
+    expect(await stub.writeNote("builder", claim, { ...memory, path: long })).toEqual({
       ok: false,
       reason: "not_found",
     });
-    expect(await stub.readNote("alan", long)).toEqual({ ok: false, reason: "not_found" });
-    expect(await stub.forgetNote("alan", long)).toEqual({ ok: false, reason: "not_found" });
-    expect(await stub.archiveNote("alan", claim, long, "0123456789ab")).toEqual({
+    expect(await stub.readNote("builder", long)).toEqual({ ok: false, reason: "not_found" });
+    expect(await stub.forgetNote("builder", long)).toEqual({ ok: false, reason: "not_found" });
+    expect(await stub.archiveNote("builder", claim, long, "0123456789ab")).toEqual({
       ok: false,
       reason: "not_found",
     });
-    expect((await stub.writeNote("alan", claim, { ...memory, title: 7 as never })).ok).toBe(false);
+    expect((await stub.writeNote("builder", claim, { ...memory, title: 7 as never })).ok).toBe(
+      false,
+    );
     await flush();
     expect(backend.commitRequests).toHaveLength(0);
   });
 
   it("a null budget is the default, and a path the scope doesn't accept is refused", async () => {
     vaultWith();
-    expect((await v1("alan", "core", { budgetTokens: null })).status).toBe(200);
+    expect((await v1("builder", "core", { budgetTokens: null })).status).toBe(200);
     expect(
-      (await v1("alan", "write", { source: "agent", ...memory, scope: "area/a:b" })).body,
+      (await v1("builder", "write", { source: "agent", ...memory, scope: "area/a:b" })).body,
     ).toEqual({ ok: false, reason: "invalid", problems: ["the note's path can't be written"] });
   });
 });

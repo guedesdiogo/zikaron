@@ -71,7 +71,7 @@ describe("the task archive", () => {
     const backend = vaultWith();
     const stub = vault("ciclo-arquiva");
     await dueIn(stub, true);
-    const done = await written(stub, "noah", TOOL_EXTERNAL, {
+    const done = await written(stub, "reader", TOOL_EXTERNAL, {
       title: "Pagar a conta de luz",
       body: "Pagar a conta de luz pelo app do banco.",
       kind: "task",
@@ -79,21 +79,21 @@ describe("the task archive", () => {
       entities: ["Conta de luz"],
       abstract: "A conta de luz de outubro.",
     });
-    const old = await written(stub, "kelpie", TOOL_AGENT, {
+    const old = await written(stub, "other", TOOL_AGENT, {
       title: "Trocar o filtro da água",
       body: "Pedir ao zelador que troque o filtro.",
       kind: "delegation",
       status: "open",
       validFrom: daysAgo(120),
     });
-    const fresh = await written(stub, "kelpie", TOOL_AGENT, {
+    const fresh = await written(stub, "other", TOOL_AGENT, {
       title: "Comprar pilhas",
       body: "Pilhas para o controle remoto.",
       kind: "task",
       status: "open",
       validFrom: daysAgo(10),
     });
-    const undated = await written(stub, "kelpie", TOOL_AGENT, {
+    const undated = await written(stub, "other", TOOL_AGENT, {
       title: "Ligar para o seguro",
       body: "Perguntar sobre a renovação.",
       kind: "task",
@@ -117,9 +117,9 @@ describe("the task archive", () => {
       expect(carried(after[path] ?? ""), path).toBe(carried(before[path] ?? ""));
     }
     expect(after[fresh]).toBe(before[fresh]);
-    // The origin is the note's: Noah's, from outside, pending; nothing was deleted.
+    // The origin is the note's: `reader`'s, from outside, pending; nothing was deleted.
     expect(after[done]).toContain(
-      "origin:\n  client: noah\n  channel: tool\n  source: external\n  evidence: gmail:msg/1\n  review: pending\n",
+      "origin:\n  client: reader\n  channel: tool\n  source: external\n  evidence: gmail:msg/1\n  review: pending\n",
     );
     expect(Object.keys(after).sort()).toEqual(
       [...Object.keys(before), LIFECYCLE_REPORT_PATH].sort(),
@@ -132,13 +132,13 @@ describe("the task archive", () => {
       [done, old, undated, LIFECYCLE_REPORT_PATH].sort(),
     );
 
-    // Trust doesn't change: Alan still can't see the outside note; Noah sees it as it was.
-    expect(await stub.readNote("alan", done)).toEqual({ ok: false, reason: "not_found" });
-    const page = await stub.readNote("noah", done);
-    expect(page.ok && page.text).toContain("origin: noah, from outside, pending");
+    // Trust doesn't change: `builder` still can't see the outside note; `reader` sees it as it was.
+    expect(await stub.readNote("builder", done)).toEqual({ ok: false, reason: "not_found" });
+    const page = await stub.readNote("reader", done);
+    expect(page.ok && page.text).toContain("origin: reader, from outside, pending");
     expect(page.ok && page.text).toContain(" · archived · ");
     // Out of search, readable by path.
-    const found = await stub.search("noah", "conta de luz", { k: 10 });
+    const found = await stub.search("reader", "conta de luz", { k: 10 });
     expect(found.ok && found.notes.map((note) => note.path)).not.toContain(done);
 
     const page2 = report(backend);
@@ -168,22 +168,22 @@ describe("the task archive", () => {
       [owners]: "---\nstatus: done\n---\n\n# Renovar o passaporte\n\nFeito em outubro.\n",
       // The owner edited a pending task and didn't remove the `review`: it's still the owner's.
       [edited]:
-        "---\nstatus: done\norigin:\n  client: noah\n  channel: tool\n  source: agent\n  review: pending\n---\n\n# Consertar a pia\n\nO encanador veio.\n",
+        "---\nstatus: done\norigin:\n  client: reader\n  channel: tool\n  source: agent\n  review: pending\n---\n\n# Consertar a pia\n\nO encanador veio.\n",
     });
     const stub = vault("ciclo-nao-arquiva");
     await dueIn(stub, true);
-    const claimed = await written(stub, "noah", PROVIDER_OWNER, {
+    const claimed = await written(stub, "reader", PROVIDER_OWNER, {
       title: "Marcar o dentista",
-      body: "O Diogo marcou o dentista para terça.",
+      body: "O Tiago marcou o dentista para terça.",
       kind: "task",
       status: "done",
     });
     const pending =
-      "origin:\n  client: noah\n  channel: tool\n  source: agent\n  review: pending\n";
-    const pinned = "agents/noah/memory/tasks/lembrete-fixo.md";
+      "origin:\n  client: reader\n  channel: tool\n  source: agent\n  review: pending\n";
+    const pinned = "agents/reader/memory/tasks/lembrete-fixo.md";
     const profile = "memory/profile/agenda-da-semana.md";
     await stub.write(
-      "noah",
+      "reader",
       [
         {
           path: pinned,
@@ -230,15 +230,15 @@ describe("the task archive", () => {
     const backend = vaultWith();
     const stub = vault("ciclo-arquivo-nao-e-claim");
     await dueIn(stub, true);
-    // Alan has no `ownerClaims`: the task isn't owner-grade, and the routine archives it.
-    const done = await written(stub, "alan", PROVIDER_OWNER, {
+    // `builder` has no `ownerClaims`: the task isn't owner-grade, and the routine archives it.
+    const done = await written(stub, "builder", PROVIDER_OWNER, {
       title: "Enviar o relatório do condomínio",
       body: "Enviar até sexta.",
       kind: "task",
       status: "done",
     });
     await runDurableObjectAlarm(stub);
-    // Alan's write is from more than a week ago.
+    // `builder`'s write is from more than a week ago.
     await rows(
       stub,
       "UPDATE versions SET recorded_at = ? WHERE path = ? AND is_current = 1",
@@ -249,7 +249,7 @@ describe("the task archive", () => {
     await twice(stub);
     expect(backend.files()[done]).toContain("archived: true");
     expect(backend.files()[done]).toContain(
-      "origin:\n  client: alan\n  channel: provider\n  source: owner\n",
+      "origin:\n  client: builder\n  channel: provider\n  source: owner\n",
     );
     // And the next day, with the archive already in the index, the report stays the same.
     const page = report(backend);
@@ -266,17 +266,17 @@ describe("the task archive", () => {
     await dueIn(stub, true);
     const empty = "memory/tasks/vazia.md";
     await stub.write(
-      "kelpie",
+      "other",
       [
         {
           path: empty,
           content:
-            "---\nkind: task\nstatus: done\norigin:\n  client: kelpie\n  channel: tool\n  source: agent\n  review: pending\n---\n\n# Vazia\n",
+            "---\nkind: task\nstatus: done\norigin:\n  client: other\n  channel: tool\n  source: agent\n  review: pending\n---\n\n# Vazia\n",
         },
       ],
       "x",
     );
-    const done = await written(stub, "kelpie", TOOL_AGENT, {
+    const done = await written(stub, "other", TOOL_AGENT, {
       title: "Devolver o livro",
       body: "Devolver o livro à biblioteca.",
       kind: "task",
@@ -300,7 +300,7 @@ describe("the task archive", () => {
     const backend = vaultWith();
     const stub = vault("ciclo-corrida");
     await dueIn(stub, true);
-    const done = await written(stub, "kelpie", TOOL_AGENT, {
+    const done = await written(stub, "other", TOOL_AGENT, {
       title: "Lavar o carro",
       body: "Lavar o carro no sábado.",
       kind: "task",
@@ -325,16 +325,16 @@ describe("the task archive: what the PR #18 review asked for", () => {
     const backend = vaultWith();
     const stub = vault("ciclo-merge-dono");
     await dueIn(stub, true);
-    const path = await written(stub, "kelpie", TOOL_AGENT, {
+    const path = await written(stub, "other", TOOL_AGENT, {
       title: "Trocar o filtro",
       body: "Trocar o filtro da água.\n\nComprar o filtro novo.",
       kind: "task",
       status: "open",
     });
     await runDurableObjectAlarm(stub);
-    const version = ((await stub.readNote("kelpie", path, {})) as { version: string }).version;
-    // Kelpie closes the task while the owner, in Obsidian, adds a line at the end.
-    const closed = await stub.writeNote("kelpie", TOOL_AGENT, {
+    const version = ((await stub.readNote("other", path, {})) as { version: string }).version;
+    // `other` closes the task while the owner, in Obsidian, adds a line at the end.
+    const closed = await stub.writeNote("other", TOOL_AGENT, {
       title: "Trocar o filtro",
       body: "Trocar o filtro da água.\n\nComprar o filtro novo.",
       kind: "task",
@@ -361,7 +361,7 @@ describe("the task archive: what the PR #18 review asked for", () => {
     const backend = vaultWith();
     const stub = vault("ciclo-level");
     await dueIn(stub, true);
-    const path = await written(stub, "noah", PROVIDER_OWNER, {
+    const path = await written(stub, "reader", PROVIDER_OWNER, {
       title: "Pagar a conta de luz",
       body: "Pagar a conta de luz.",
       kind: "task",
@@ -375,7 +375,7 @@ describe("the task archive: what the PR #18 review asked for", () => {
         Object.entries(JSON.parse(original) as Record<string, Record<string, unknown>>).map(
           ([id, client]) => [
             id,
-            client.name === "noah" ? { ...client, ownerClaims: false } : client,
+            client.name === "reader" ? { ...client, ownerClaims: false } : client,
           ],
         ),
       ),
@@ -416,39 +416,39 @@ describe("the report", () => {
     const stub = vault("ciclo-relatorio");
     await dueIn(stub, true);
     const logs = (["log", "warn", "error"] as const).map((level) => vi.spyOn(console, level));
-    await stub.write("kelpie", [{ path: proprio, content: "# Próprio\n\nUm.\n" }], "x");
+    await stub.write("other", [{ path: proprio, content: "# Próprio\n\nUm.\n" }], "x");
     await runDurableObjectAlarm(stub);
-    // The "fix it" through the conversation (ADR-0003): Noah replaces the owner's note.
-    const version = (await stub.readNote("noah", ana)) as { version: string };
-    await written(stub, "noah", PROVIDER_OWNER, {
+    // The "fix it" through the conversation (ADR-0003): `reader` replaces the owner's note.
+    const version = (await stub.readNote("reader", ana)) as { version: string };
+    await written(stub, "reader", PROVIDER_OWNER, {
       path: ana,
       version: version.version,
       title: "Ana",
       body: "Mora no Porto.",
       kind: "person",
     });
-    const cafe = await written(stub, "noah", PROVIDER_OWNER, {
+    const cafe = await written(stub, "reader", PROVIDER_OWNER, {
       title: "Café sem açúcar",
-      body: "O Diogo toma café sem açúcar.",
+      body: "O Tiago toma café sem açúcar.",
       kind: "preference",
     });
-    const recado = await written(stub, "noah", TOOL_EXTERNAL, {
+    const recado = await written(stub, "reader", TOOL_EXTERNAL, {
       title: "Recado [[da]] | Ana",
       body: "Um recado lido num e-mail.",
       kind: "note",
     });
-    const conclusao = await written(stub, "alan", TOOL_AGENT, {
+    const conclusao = await written(stub, "builder", TOOL_AGENT, {
       title: "A Ana prefere chá",
       body: "Ela pediu chá duas vezes.",
       kind: "preference",
     });
     // A removal of an owner's note, and a new version of a note by the server itself.
-    await stub.write("kelpie", [{ path: velho, content: null }], "x");
-    await stub.write("kelpie", [{ path: proprio, content: "# Próprio\n\nDois.\n" }], "x");
+    await stub.write("other", [{ path: velho, content: null }], "x");
+    await stub.write("other", [{ path: proprio, content: "# Próprio\n\nDois.\n" }], "x");
     // A change from more than a week ago leaves the report and the table.
     await rows(
       stub,
-      "INSERT INTO owner_changes (path, at, removed, client) VALUES ('memory/notes/antiga.md', 1, 0, 'noah')",
+      "INSERT INTO owner_changes (path, at, removed, client) VALUES ('memory/notes/antiga.md', 1, 0, 'reader')",
     );
     await dueIn(stub, false);
     await twice(stub);
@@ -459,18 +459,18 @@ describe("the report", () => {
     expect(page).toContain(
       `## The owner's notes a client changed\n\nNotes that counted as the owner's and that a client's write replaced or removed in the last week. Newest first, with the last day and who changed them. Git keeps every previous version.\n\n`,
     );
-    expect(page).toContain(`- [[memory/people/ana|Ana]]: changed by noah on ${today}`);
-    expect(page).toContain(`- \`${velho}\`: removed by kelpie on ${today}`);
+    expect(page).toContain(`- [[memory/people/ana|Ana]]: changed by reader on ${today}`);
+    expect(page).toContain(`- \`${velho}\`: removed by other on ${today}`);
     expect(page).not.toContain("notes/antiga");
     expect(page).not.toContain(proprio.slice(0, -3));
     expect(page).toContain(
-      `## Said by the owner, through the provider\n\nWhat each client wrote in the last week as said by the owner, through the provider, with the day. The evidence stays in the note. Turning off a client's \`ownerClaims\` takes effect at once.\n\n### noah\n\n- [[memory/people/ana|Ana]]: ${today}\n- [[${cafe.slice(0, -3)}|Café sem açúcar]]: ${today}`,
+      `## Said by the owner, through the provider\n\nWhat each client wrote in the last week as said by the owner, through the provider, with the day. The evidence stays in the note. Turning off a client's \`ownerClaims\` takes effect at once.\n\n### reader\n\n- [[memory/people/ana|Ana]]: ${today}\n- [[${cafe.slice(0, -3)}|Café sem açúcar]]: ${today}`,
     );
     // The evidence, free text, never goes in.
     expect(page).not.toContain("telegram:msg/7");
     expect(page).not.toContain("gmail:msg/1");
     expect(page).toContain(
-      `### alan\n\n- [[${conclusao.slice(0, -3)}|A Ana prefere chá]]\n\n### noah\n\n- [[${recado.slice(0, -3)}|Recado da Ana]]`,
+      `### builder\n\n- [[${conclusao.slice(0, -3)}|A Ana prefere chá]]\n\n### reader\n\n- [[${recado.slice(0, -3)}|Recado da Ana]]`,
     );
     expect(page).toContain(
       "## Cold notes\n\nEpisodic notes, such as sessions, events and tasks, that time has cooled. They stay where they are.\n\n- [[memory/sessions/2020/2020-01-05-conversa|Conversa antiga]]: written on 2020-01-05",
@@ -481,11 +481,11 @@ describe("the report", () => {
     expect(
       await rows(stub, "SELECT path, removed, client FROM owner_changes ORDER BY path"),
     ).toEqual([
-      { path: velho, removed: 1, client: "kelpie" },
-      { path: ana, removed: 0, client: "noah" },
+      { path: velho, removed: 1, client: "other" },
+      { path: ana, removed: 0, client: "reader" },
     ]);
     // The report isn't memory: no read reaches it.
-    expect(await stub.readNote("noah", LIFECYCLE_REPORT_PATH)).toEqual({
+    expect(await stub.readNote("reader", LIFECYCLE_REPORT_PATH)).toEqual({
       ok: false,
       reason: "not_found",
     });
@@ -541,7 +541,7 @@ describe("the report", () => {
       ).value,
     );
     expect(after).toBeGreaterThan(Date.now() + DAY - 60_000);
-    const done = await written(stub, "kelpie", TOOL_AGENT, {
+    const done = await written(stub, "other", TOOL_AGENT, {
       title: "Regar as plantas",
       body: "Regar as plantas da varanda.",
       kind: "task",
@@ -560,7 +560,7 @@ describe("the routine fails in isolation", () => {
     const backend = vaultWith();
     const stub = vault("ciclo-falha");
     await dueIn(stub, true);
-    const done = await written(stub, "kelpie", TOOL_AGENT, {
+    const done = await written(stub, "other", TOOL_AGENT, {
       title: "Pagar o condomínio",
       body: "Pagar o condomínio de outubro.",
       kind: "task",
@@ -570,7 +570,7 @@ describe("the routine fails in isolation", () => {
     // The report can't write down what it archived.
     await rows(stub, "DROP TABLE archived_tasks");
     const errors = vi.spyOn(console, "error");
-    const write = await written(stub, "alan", TOOL_AGENT, {
+    const write = await written(stub, "builder", TOOL_AGENT, {
       title: "Comprar café",
       body: "Café em grão.",
       kind: "task",
@@ -601,7 +601,7 @@ describe("the routine fails in isolation", () => {
     const backend = vaultWith();
     const stub = vault("ciclo-sem-configuracao");
     await dueIn(stub, true);
-    const done = await written(stub, "kelpie", TOOL_AGENT, {
+    const done = await written(stub, "other", TOOL_AGENT, {
       title: "Buscar a encomenda",
       body: "Buscar a encomenda na portaria.",
       kind: "task",
@@ -661,11 +661,11 @@ describe("the changes to the owner's notes", () => {
       }
       return outcome;
     };
-    await stub.write("kelpie", [{ path: pao, content: "# Pão\n\nIntegral.\n" }], "x");
+    await stub.write("other", [{ path: pao, content: "# Pão\n\nIntegral.\n" }], "x");
     await runDurableObjectAlarm(stub);
     lose = true;
     await stub.write(
-      "kelpie",
+      "other",
       [
         { path: cha, content: "# Chá\n\nPreto.\n" },
         { path: velho, content: null },
@@ -681,8 +681,8 @@ describe("the changes to the owner's notes", () => {
     expect(
       await rows(stub, "SELECT path, removed, client FROM owner_changes ORDER BY path"),
     ).toEqual([
-      { path: cha, removed: 0, client: "kelpie" },
-      { path: velho, removed: 1, client: "kelpie" },
+      { path: cha, removed: 0, client: "other" },
+      { path: velho, removed: 1, client: "other" },
     ]);
   });
 
@@ -703,7 +703,7 @@ describe("the changes to the owner's notes", () => {
     );
     await rows(
       stub,
-      "INSERT INTO owner_changes (path, at, removed, client) VALUES ('memory/notes/a.md', ?, 0, 'noah')",
+      "INSERT INTO owner_changes (path, at, removed, client) VALUES ('memory/notes/a.md', ?, 0, 'reader')",
       Date.now(),
     );
     backend.forcePush({ "README.md": "# Vault" });

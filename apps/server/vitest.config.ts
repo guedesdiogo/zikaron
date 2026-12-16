@@ -14,26 +14,26 @@ export default defineConfig({
           ACCESS_TEAM_DOMAIN: "https://time-teste.cloudflareaccess.com",
           ACCESS_AUD: "aud-teste",
           ZIKARON_CLIENTS: JSON.stringify({
-            "id-do-noah.access": {
-              name: "noah",
+            "id-do-reader.access": {
+              name: "reader",
               exposed: true,
               privileged: false,
               ownerClaims: true,
             },
-            "id-do-alan.access": {
-              name: "alan",
+            "id-do-builder.access": {
+              name: "builder",
               exposed: false,
               privileged: true,
               ownerClaims: false,
             },
-            "id-do-mac.access": {
-              name: "mac",
+            "id-do-claude-code.access": {
+              name: "claude-code",
               exposed: false,
               privileged: true,
               ownerClaims: false,
             },
-            "id-do-kelpie.access": {
-              name: "kelpie",
+            "id-do-other.access": {
+              name: "other",
               exposed: false,
               privileged: false,
               ownerClaims: false,

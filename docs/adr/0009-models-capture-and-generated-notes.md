@@ -10,7 +10,7 @@ The numbers 0004 and 0005 are reserved ([#47](https://github.com/guedesdiogo/zik
 
 ## Context
 
-Nothing in Zikaron calls a model. ADR-0002 brought Kelpie's code for vectors, judge and summaries switched off, and says that a model only comes back by Diogo's decision, as a paid option. ADR-0001 §4 says that the server's own routine writes no new content, after Diogo's answer Q3: what an agent deduced waits for his "yes", and scheduled routines never write.
+Nothing in Zikaron calls a model. ADR-0002 brought Kelpie's code for vectors, judge and summaries switched off, and says that a model only comes back by Diogo's decision, as a paid option. ADR-0001 §4 says that the server's own routine writes no new content, after Diogo's answer Q3: what an agent deduced waits for the owner's "yes", and scheduled routines never write.
 
 On 2026-12-16 he asked for five things in the v1: search by meaning, a judge that reorders the results, capture of sessions, session summaries and automatic improvement. He also asked to configure what spends money: the keys, their order and the limits. On whether the server may write, on its own, what a model concluded, he answered «Sim, como pendente» ("Yes, as pending").
 
@@ -63,7 +63,7 @@ This brings four new risks:
 - **The capture route only stores.** It writes no note and accepts no claim about who said what. The session belongs to the client of the credential.
 - **It receives** the prompts, the final answers and the names of the tools used, never what a tool read or returned.
 - **The raw text stays in the Durable Object, never in git,** for 7 days. The owner may choose from 0 to 30. With 0, it is deleted as soon as the session is summarized, and waits for the summary for one day at most. Cloudflare's recovery copy keeps it for up to 30 days more.
-- **It starts with one client,** Claude Code on Diogo's Mac. Any other client is refused until a decision of its own.
+- **It starts with one client,** a single Claude Code. Any other client, even another Claude Code, is refused until a decision of its own.
 
 ### 5. The server writes generated notes (amends ADR-0001 §4)
 
@@ -73,12 +73,12 @@ Q3 has two halves: what an agent deduced waits for the "yes", and routines never
 
 The rules:
 - **Clients are still refused** when they write from a scheduled routine, or when they write the kind `session`. Generated notes use a function that no route reaches.
-- **A generated note is a conclusion, not the owner's word.** Its `origin` has the session's client, `channel: tool` and `source: agent` or `external`. Until he confirms it, it does not count as Diogo's, not even from a client with `ownerClaims`. After that it does, as any note he confirmed (ADR-0001 §3).
+- **A generated note is a conclusion, not the owner's word.** Its `origin` has the session's client, `channel: tool` and `source: agent` or `external`. Until the owner confirms it, it does not count as the owner's, not even from a client with `ownerClaims`. After that it does, as any note the owner confirmed (ADR-0001 §3).
 - **It waits for the "yes", like any conclusion.** Epic 5 (#49) proposes levels of approval, in ADR-0005. When they exist, a generated note follows the level the owner chose for what agents conclude: at levels 1 and 2 it waits, at level 3 it goes in if it is not marked as outside, and at level 4 it goes in with its marks. Until the levels exist, it is always pending.
 - **Its `evidence` is `session:<id>`.** The server refuses that prefix from a client, also in another case, with spaces or with look-alike letters. It keeps its own list of the notes each session generated, so a rewrite by the client does not lose the trace.
 - **The model reads the raw text of one session and no note,** so a tainted note cannot come out clean through it.
-- **No routine changes** a note of Diogo's, a core note or an archived one, and a generated note never lowers another in the search.
-- **A summary nobody answered in 90 days,** counted from its last version, does not wait forever. One that is in the vault without his confirmation is archived. One that waits outside the vault, as Epic 5 proposes, never went in, and is erased from the server.
+- **No routine changes** a note of the owner's, a core note or an archived one, and a generated note never lowers another in the search.
+- **A summary nobody answered in 90 days,** counted from its last version, does not wait forever. One that is in the vault without the owner's confirmation is archived. One that waits outside the vault, as Epic 5 proposes, never went in, and is erased from the server.
 
 ### 6. Beyond local files, a session counts as outside
 
@@ -100,9 +100,9 @@ It is the owner's act, on a screen, and not a routine, so it does not go against
 |---|---|
 | The raw text | Erased at once |
 | A generated note that waits | Erased from the server, if it waits outside the vault, as Epic 5 proposes. Until then it is a file in the vault, and the next line applies |
-| One that went in and he did not confirm, rewritten by the client or not | Leaves the vault, with its earlier versions out of the index and of the vectors, also after a rebuild |
-| One that he confirmed or edited | Stays, because it is his. He may remove it too |
-| What was already committed to git | Stays in the history until he rewrites it |
+| One that went in and the owner did not confirm, rewritten by the client or not | Leaves the vault, with its earlier versions out of the index and of the vectors, also after a rebuild |
+| One that the owner confirmed or edited | Stays, because it is the owner's, who may remove it too |
+| What was already committed to git | Stays in the history until the owner rewrites it |
 
 ### 9. The search with models (amends ADR-0002)
 
@@ -116,7 +116,7 @@ It is the owner's act, on a screen, and not a routine, so it does not go against
 
 1. The identity comes from the credential.
 2. The taint follows the note, and only the owner removes it.
-3. What a model writes does not count as the owner's word until he confirms it.
+3. What a model writes does not count as the owner's word until the owner confirms it.
 4. No routine changes a note of the owner's, a core note or an archived one, and a generated note never lowers another in the search.
 5. The secret filter runs before Zikaron stores a text and before any model call, for every connection.
 6. A note of the vault is archived, never deleted by age. The raw text, and a summary that never went in, are not notes of the vault.
@@ -124,7 +124,7 @@ It is the owner's act, on a screen, and not a routine, so it does not go against
 
 ## Consequences
 
-- **Most summaries will wait for Diogo.** Almost every coding session runs a command, so by §6 its notes reach Claude Code only after his "yes", at any level. If that is too much to answer, §6 is the choice to review.
+- **Most summaries will wait for the owner.** Almost every coding session runs a command, so by §6 its notes reach Claude Code only after the owner's "yes", at any level. If that is too much to answer, §6 is the choice to review.
 - **The mark of outside content is not a proof.** The client reports its own tools, and a person can paste an outside text in a prompt. A client that lies gets nothing it cannot get today by writing a note directly.
 - **A session can be lost.** If its summary waits for a limit longer than its raw text lasts, there is nothing left to summarize. The status counts these.
 - **A text sent to a provider does not come back.** Its retention is the provider's.

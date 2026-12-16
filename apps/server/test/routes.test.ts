@@ -29,16 +29,19 @@ describe("identity", () => {
     }
     // A body that claims to be another client changes nothing: only the credential chooses.
     const spoofed = await send(null, "/v1/search", {
-      body: JSON.stringify({ query: "café", client: "alan" }),
-      headers: { "X-Client": "alan", "Cf-Access-Authenticated-User-Email": "alan@example.com" },
+      body: JSON.stringify({ query: "café", client: "builder" }),
+      headers: {
+        "X-Client": "builder",
+        "Cf-Access-Authenticated-User-Email": "builder@example.com",
+      },
     });
     expect(spoofed.status).toBe(401);
   });
 
   it("answers 500 with only a code when the client configuration isn't valid", async () => {
-    for (const broken of ["", "{", JSON.stringify({ x: { name: "Noah" } })]) {
+    for (const broken of ["", "{", JSON.stringify({ x: { name: "Reader" } })]) {
       const response = await send(
-        "noah",
+        "reader",
         "/v1/pending",
         { body: "{}" },
         {
@@ -55,7 +58,7 @@ describe("identity", () => {
     replaceKeyFetcherForTesting(async () => {
       throw new Error("Access certs: 502");
     });
-    const response = await send("noah", "/v1/pending", { body: "{}" });
+    const response = await send("reader", "/v1/pending", { body: "{}" });
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: "unavailable" });
   });
@@ -98,21 +101,21 @@ describe("identity", () => {
 
 describe("the /v1 API", () => {
   it("only accepts POST with a JSON object, on routes that exist", async () => {
-    expect((await send("alan", "/v1/nada", { body: "{}" })).status).toBe(404);
-    expect((await send("alan", "/", { method: "GET" })).status).toBe(404);
-    const get = await send("alan", "/v1/search", { method: "GET" });
+    expect((await send("builder", "/v1/nada", { body: "{}" })).status).toBe(404);
+    expect((await send("builder", "/", { method: "GET" })).status).toBe(404);
+    const get = await send("builder", "/v1/search", { method: "GET" });
     expect(get.status).toBe(405);
     expect(get.headers.get("Allow")).toBe("POST");
-    const broken = await send("alan", "/v1/search", { body: "{" });
+    const broken = await send("builder", "/v1/search", { body: "{" });
     expect(broken.status).toBe(400);
     expect(await broken.json()).toEqual({ ok: false, reason: "invalid_json" });
-    const list = await send("alan", "/v1/search", { body: "[]" });
+    const list = await send("builder", "/v1/search", { body: "[]" });
     expect(list.status).toBe(400);
-    const huge = await send("alan", "/v1/write", {
+    const huge = await send("builder", "/v1/write", {
       body: JSON.stringify({ body: "x".repeat(MAX_REQUEST_BYTES) }),
     });
     expect(huge.status).toBe(413);
-    const declared = await send("alan", "/v1/write", {
+    const declared = await send("builder", "/v1/write", {
       body: "{}",
       headers: { "Content-Length": String(MAX_REQUEST_BYTES + 1) },
     });
@@ -131,7 +134,7 @@ describe("the /v1 API", () => {
     ["forget", {}, "`path` is required"],
     ["archive", { path: "memory/notes/a.md" }, "`version` is required"],
   ])("refuses, with 400, a %s with %j", async (route, body, problem) => {
-    const { status, body: answer } = await v1("alan", route, body);
+    const { status, body: answer } = await v1("builder", route, body);
     expect(status).toBe(400);
     expect(answer.reason).toBe("invalid");
     expect((answer.problems as string[]).join("; ")).toContain(problem);
@@ -139,22 +142,29 @@ describe("the /v1 API", () => {
 
   it("answers 503 with the memory off, and an empty block for the core and the recall", async () => {
     replaceBackendForTesting(null);
-    expect(await v1("alan", "search", { query: "café" })).toEqual({
+    expect(await v1("builder", "search", { query: "café" })).toEqual({
       status: 503,
       body: { ok: false, reason: "vault_off" },
     });
     for (const route of ["read", "forget"]) {
-      expect((await v1("alan", route, { path: "memory/notes/a.md" })).status).toBe(503);
+      expect((await v1("builder", route, { path: "memory/notes/a.md" })).status).toBe(503);
     }
     expect(
-      (await v1("alan", "write", { source: "agent", title: "A", body: "B", kind: "note" })).status,
+      (await v1("builder", "write", { source: "agent", title: "A", body: "B", kind: "note" }))
+        .status,
     ).toBe(503);
     expect(
-      (await v1("alan", "archive", { path: "memory/notes/a.md", version: "0123456789ab" })).status,
+      (await v1("builder", "archive", { path: "memory/notes/a.md", version: "0123456789ab" }))
+        .status,
     ).toBe(503);
-    expect((await v1("alan", "pending")).status).toBe(503);
-    expect((await v1("alan", "core")).body).toEqual({ text: "", tokens: 0, paths: [], omitted: 0 });
-    expect((await v1("alan", "recall", { question: "onde mora a Ana?" })).body).toEqual({
+    expect((await v1("builder", "pending")).status).toBe(503);
+    expect((await v1("builder", "core")).body).toEqual({
+      text: "",
+      tokens: 0,
+      paths: [],
+      omitted: 0,
+    });
+    expect((await v1("builder", "recall", { question: "onde mora a Ana?" })).body).toEqual({
       text: "",
       tokens: 0,
       paths: [],
@@ -164,7 +174,7 @@ describe("the /v1 API", () => {
 
 describe("MCP", () => {
   it("initializes without state, with the protocol version and the tools", async () => {
-    const init = await mcp("alan", {
+    const init = await mcp("builder", {
       id: 1,
       method: "initialize",
       params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t" } },
@@ -179,13 +189,13 @@ describe("MCP", () => {
         serverInfo: { name: "zikaron", version: expect.any(String) },
       },
     });
-    const initialized = await mcp("alan", { method: "notifications/initialized" });
+    const initialized = await mcp("builder", { method: "notifications/initialized" });
     expect(initialized).toEqual({ status: 202, body: null });
-    expect(await mcp("alan", { id: "p", method: "ping" })).toEqual({
+    expect(await mcp("builder", { id: "p", method: "ping" })).toEqual({
       status: 200,
       body: { jsonrpc: "2.0", id: "p", result: {} },
     });
-    const list = await mcp("alan", { id: 2, method: "tools/list" });
+    const list = await mcp("builder", { id: 2, method: "tools/list" });
     const tools = (list.body?.result as { tools: typeof TOOLS } | undefined)?.tools ?? [];
     expect(tools.map((each) => each.name)).toEqual([
       "memory_search",
@@ -207,7 +217,7 @@ describe("MCP", () => {
 
   it("answers the JSON-RPC errors", async () => {
     const raw = async (body: string) => {
-      const response = await send("alan", "/mcp", { body });
+      const response = await send("builder", "/mcp", { body });
       return {
         status: response.status,
         body: (await response.json()) as { error: { code: number } },
@@ -236,34 +246,34 @@ describe("MCP", () => {
         error: { code: -32600, message: expect.any(String) },
       });
     }
-    expect(await mcp("alan", { id: 3, method: "resources/list" })).toEqual({
+    expect(await mcp("builder", { id: 3, method: "resources/list" })).toEqual({
       status: 200,
       body: { jsonrpc: "2.0", id: 3, error: { code: -32601, message: "Method not found" } },
     });
-    const unknown = await mcp("alan", {
+    const unknown = await mcp("builder", {
       id: 4,
       method: "tools/call",
       params: { name: "shell", arguments: {} },
     });
     expect(unknown.body?.error).toEqual({ code: -32602, message: "Unknown tool" });
-    const prototype = await mcp("alan", {
+    const prototype = await mcp("builder", {
       id: 5,
       method: "tools/call",
       params: { name: "constructor" },
     });
     expect(prototype.body?.error).toEqual({ code: -32602, message: "Unknown tool" });
     // A client's response, and any notification, get no reply.
-    expect(await mcp("alan", { id: 9, result: {} })).toEqual({ status: 202, body: null });
-    expect(await mcp("alan", { method: "notifications/cancelled", params: {} })).toEqual({
+    expect(await mcp("builder", { id: 9, result: {} })).toEqual({ status: 202, body: null });
+    expect(await mcp("builder", { method: "notifications/cancelled", params: {} })).toEqual({
       status: 202,
       body: null,
     });
-    const huge = await send("alan", "/mcp", { body: "x".repeat(MAX_REQUEST_BYTES + 1) });
+    const huge = await send("builder", "/mcp", { body: "x".repeat(MAX_REQUEST_BYTES + 1) });
     expect(huge.status).toBe(413);
   });
 
   it("returns a tool's failure as isError, with a short text", async () => {
-    const notObject = await mcp("alan", {
+    const notObject = await mcp("builder", {
       id: 6,
       method: "tools/call",
       params: { name: "memory_search", arguments: "café" },
@@ -279,7 +289,7 @@ describe("MCP", () => {
       ["memory_forget", {}, "`path` is required"],
       ["memory_archive", { path: "memory/notes/a.md" }, "`version` is required"],
     ] as const) {
-      const result = await tool("alan", name, args);
+      const result = await tool("builder", name, args);
       expect(result.isError, name).toBe(true);
       expect(result.text).toContain(problem);
     }
@@ -292,7 +302,7 @@ describe("MCP", () => {
       ["memory_archive", { path: "memory/notes/a.md", version: "0123456789ab" }],
       ["memory_pending", {}],
     ] as const) {
-      expect(await tool("alan", name, args)).toEqual({
+      expect(await tool("builder", name, args)).toEqual({
         text: "Refused (vault_off): The memory is off.",
         isError: true,
       });

@@ -15,10 +15,10 @@ export const URL_BASE = "https://zikaron.test";
 
 /** The service token Client ID of each client in the test configuration. */
 export const IDS = {
-  noah: "id-do-noah.access",
-  alan: "id-do-alan.access",
-  mac: "id-do-mac.access",
-  kelpie: "id-do-kelpie.access",
+  reader: "id-do-reader.access",
+  builder: "id-do-builder.access",
+  "claude-code": "id-do-claude-code.access",
+  other: "id-do-other.access",
 } as const;
 export type ClientName = keyof typeof IDS;
 
