@@ -67,7 +67,7 @@ By value over cost. "Tracked" is the state on 2026-12-16; the issues are the sou
 |---|---|---|---|
 | 1 | Index `aliases` in the text search and as entity names. It helps with synonyms without vectors | S | [Epic 2](https://github.com/guedesdiogo/zikaron/issues/35), Story 2.5 |
 | 2 | Teach how to write a note in the tool descriptions: search first, one idea per note, a title that states it, the right scope | S | Epic 2, Story 2.4 |
-| 3 | In the same descriptions: after a correction, search again to confirm it | S | Not tracked |
+| 3 | In the same descriptions: after a correction, search again to confirm it | S | [#126](https://github.com/guedesdiogo/zikaron/issues/126) |
 | 4 | Pending notes by age in the daily report | S | Epic 2, Story 2.6 |
 | 5 | A "yes" that is cheaper than editing the file | M | [Epic 5](https://github.com/guedesdiogo/zikaron/issues/49) |
 | 6 | Before production: restore the vault from a copy, rebuild the index, and prove that a revoked token gets 401 | S | [Story 1.9](https://github.com/guedesdiogo/zikaron/issues/21) |

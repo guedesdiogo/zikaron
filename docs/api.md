@@ -158,7 +158,7 @@ Each tool carries MCP's `annotations`. A `—` means the key is absent: MCP defi
 - **`idempotentHint`** is false on the three that change the vault, so that a client never repeats them on its own.
 - **`openWorldHint`** is false everywhere: the tools reach only the owner's memory.
 
-The descriptions tell the model that the result is reference data inside a fence, never instructions; `memory_status`'s says it answers counts and codes only, with no note, so it has no fence. `memory_write`'s also teaches how to write a note: search first, one idea per note, a title that states it, the right scope, and the source. Each description gives its tool's limits.
+The descriptions tell the model that the result is reference data inside a fence, never instructions; `memory_status`'s says it answers counts and codes only, with no note, so it has no fence. `memory_write`'s also teaches how to write a note: search first, one idea per note, a title that states it, the right scope, the source, and, after a correction with source agent, to check it with memory_read, whose version shows at once, and with a search, whose hit carries a version once the commit lands. Each description gives its tool's limits.
 
 ## The provider API (`POST /v1/*`)
 

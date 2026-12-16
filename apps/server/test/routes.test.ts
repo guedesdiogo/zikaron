@@ -390,6 +390,10 @@ describe("MCP", () => {
       "a title that states it",
       "in the right scope",
       "Say in source",
+      "After you correct a note with source agent, check it",
+      "memory_read shows the version this tool returned at once",
+      "with its version once the commit lands",
+      "a correction from outside may not come back to you",
     ]) {
       expect(described("memory_write")).toContain(rule);
     }
