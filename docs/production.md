@@ -22,7 +22,7 @@ No value below goes into the repo or through a chat. The repo is public, and the
 | Secret | `CLOUDFLARE_ACCOUNT_ID` | Zikaron's account |
 | Secret | `ZIKARON_GITHUB_APP_ID`, `ZIKARON_GITHUB_INSTALLATION_ID` | The `zikaron` App and its installation on `kelpie-vault` |
 | Secret | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | The Access team and application of `zikaron` |
-| Secret | `ZIKARON_CLIENTS` | The JSON of the real clients, with the flags of [ADR-0001](adr/0001-identidade-e-confianca.md) §7 ([api.md](api.md#the-deploy-configuration)) |
+| Secret | `ZIKARON_CLIENTS` | The JSON of the real clients, with the flags of [ADR-0001](adr/0001-identidade-e-confianca.md) §7 ([api.md](api.md#the-deploy-configuration)). Before adding a client, check that its name is not on the vault's list of retired names ([clients.md](clients.md#a-clients-name-is-never-reused)). |
 | Secret | `WORKER_URL` | `https://zikaron.<subdomain>.workers.dev`, exactly as wrangler prints it, with no trailing slash (details below) |
 | Variable of the `prod` environment | `VAULT_REPOSITORY` | `guedesdiogo/kelpie-vault` |
 | Repo variables | `PRUMO_DONOS`, `PRUMO_MENTOR` | Who requests production and who gives the «Aceite». Both already exist |
@@ -62,6 +62,7 @@ No value below goes into the repo or through a chat. The repo is public, and the
    - create the application `zikaron`, for the Worker's `workers.dev` address, with a *Service Auth* policy that includes those tokens;
    - create the application `zikaron-open`, with a *bypass* for the paths `/health` and `/webhooks/github`. Without the one for `/health`, the deploy publishes, but its check fails and the run goes red;
    - write `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` and `ZIKARON_CLIENTS` as secrets (`prumo-secrets aplicar`);
+     - Before adding a client, check that its name is not on the vault's list of retired names ([clients.md](clients.md#a-clients-name-is-never-reused)).
    - hand each token's Client ID and Client Secret to its client, outside the repo and the chat.
 7. **Publish the same tag again.** The vars only go in with a deploy. So, on the operator's order: `gh workflow run producao.yml --ref main -f tag=v0.1.0`. The `critico` warning's range comes out empty, and nothing is warned.
 8. **Push webhook from `kelpie-vault` to `zikaron`.** The design is that of `scripts/webhook-lab.sh`: the secret is generated and written on both sides, without printing it. Today's script writes only to `lab-zikaron`; the production version is step 4 of Story 1.9 (#21).
