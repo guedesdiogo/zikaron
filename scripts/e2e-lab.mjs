@@ -75,7 +75,7 @@ async function call(client, route, body, headers = {}) {
   } catch {
     // The Access edge answers without JSON.
   }
-  return { status: response.status, json };
+  return { status: response.status, json, date: response.headers.get("date") };
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -692,6 +692,63 @@ async function feedbackCheck() {
   check("the note sent a signal on reaches the vault", await until(120, () => inVault(path)));
 }
 
+/**
+ * A question about the past (#110). The instants come from the server's clock, through the `date`
+ * header, which has whole seconds: the two waits of 3 s put the instant strictly between the two
+ * versions, with 2 s of margin for the header's rounding and the clocks' skew.
+ */
+async function pastCheck() {
+  const first = await answered("other", "/v1/write", {
+    source: "agent",
+    kind: "note",
+    evidence: `e2e:${RUN}:passado`,
+    title: `${MARK} passado`,
+    body: "A padaria sintética abre às seis.",
+  });
+  const path = first.path ?? "";
+  check("other writes a note to read in the past", first.ok === true && path !== "");
+  if (path === "") return;
+  await sleep(3_000);
+  const clock = await call("other", "/v1/status", {});
+  const at = Date.parse(clock.date ?? "");
+  check("the server's clock answers", Number.isFinite(at));
+  if (!Number.isFinite(at)) return;
+  await sleep(3_000);
+  const second = await answered("other", "/v1/write", {
+    source: "agent",
+    kind: "note",
+    evidence: `e2e:${RUN}:passado`,
+    title: `${MARK} passado`,
+    path,
+    version: first.version,
+    body: "A padaria sintética abre às sete.",
+  });
+  check("other writes a new version", second.ok === true);
+  const then = await answered("other", "/v1/read", { path, asOf: new Date(at).toISOString() });
+  check(
+    "the read of the past gives the version from before",
+    then.ok === true &&
+      then.version === null &&
+      typeof then.text === "string" &&
+      then.text.includes("abre às seis"),
+  );
+  const old = await answered("other", "/v1/read", {
+    path,
+    asOf: new Date(at - 8 * 86_400_000).toISOString(),
+  });
+  check("a read older than 7 days answers before_history", old.reason === "before_history");
+  const future = await call("other", "/v1/read", {
+    path,
+    asOf: new Date(at + 86_400_000).toISOString(),
+  });
+  check(
+    "a read in the future is invalid",
+    future.status === 400 && future.json?.reason === "invalid",
+  );
+  // The next steps commit on GitHub: a commit at the same time would get a 409.
+  check("the note of the past reaches the vault", await until(120, () => inVault(path)));
+}
+
 async function sectionEdit() {
   const written = await answered("other", "/v1/write", {
     source: "agent",
@@ -958,6 +1015,9 @@ async function main() {
 
   // 5a. The similar notes of a new note (#114).
   await similarNotesCheck();
+
+  // 5b. A question about the past (#110).
+  await pastCheck();
 
   // 5c. A section edit (#111).
   await sectionEdit();
