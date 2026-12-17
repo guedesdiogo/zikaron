@@ -66,8 +66,11 @@ export interface ReadPageOptions {
   byKelpie?: boolean;
   /** The note's provenance line (`provenance`), which replaces "written by Kelpie". */
   provenance?: string;
-  /** The note's version (`noteVersion`), which `memory_write` takes back to change it (#297). */
-  version: string;
+  /**
+   * The note's version (`noteVersion`), which `memory_write` takes back to change it (#297); null
+   * for a version a lookup of the past shows and a later one replaced (#110).
+   */
+  version: string | null;
   /** The note's links the reader may follow; shown on the first page only. */
   links: readonly PageLink[];
   /**
@@ -108,7 +111,7 @@ export function readPage(version: PageVersion, options: ReadPageOptions): Page {
       version.archived ? "archived" : null,
       version.status ? `status ${version.status}` : null,
       writer(options),
-      `version ${options.version}`,
+      options.version === null ? "replaced since" : `version ${options.version}`,
     ]
       .filter((part) => part)
       .join(" · "),

@@ -351,6 +351,11 @@ const MERGED_INTO = `FROM links m JOIN versions t
 /** A version that isn't a note merged into another (#112): what went into it is found there. */
 const NOT_MERGED = `NOT EXISTS (SELECT 1 ${MERGED_INTO})`;
 
+/** A version whose path was removed since, by a "forget" or by the owner (#110): out of the past too. */
+const NOT_REMOVED_SINCE = `NOT EXISTS (SELECT 1 FROM versions r WHERE r.path = v.path
+  AND r.commit_seq >= v.commit_seq AND r.replaced_by_commit IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM versions n WHERE n.path = r.path AND n.commit_sha = r.replaced_by_commit))`;
+
 /** A reader with no `ownerClaims`: under it, only the owner's own edits count as the owner's. */
 const NO_CLAIMS: ReaderPolicy = { client: "", mode: "exposed", trusted: [], ownerClaims: [] };
 
@@ -371,6 +376,7 @@ function versionFilter(options: SearchOptions, includeMerged = false): [string, 
   } else {
     filters.push("v.recorded_at <= ? AND (v.replaced_at IS NULL OR v.replaced_at > ?)");
     bindings.push(options.asOf, options.asOf);
+    filters.push(NOT_REMOVED_SINCE);
   }
   if (options.validAt !== undefined) {
     filters.push("(v.valid_from IS NULL OR v.valid_from <= ?)");
@@ -394,6 +400,13 @@ function versionFilter(options: SearchOptions, includeMerged = false): [string, 
     const [visible, visibleBindings] = visibleSql(options.reader);
     filters.push(visible);
     bindings.push(...visibleBindings);
+    // A path whose current version the reader doesn't see is out of the past too (#110).
+    if (options.asOf !== undefined) {
+      filters.push(
+        `v.path IN (SELECT v.path FROM versions v WHERE v.is_current = 1 AND ${visible})`,
+      );
+      bindings.push(...visibleBindings);
+    }
   }
   if (options.ownerOnly === true) {
     const [owner, ownerBindings] = ownerGradeSql(options.reader ?? NO_CLAIMS);
@@ -566,9 +579,35 @@ export class MemoryIndex {
     return this.#exec("SELECT 1 AS one FROM meta WHERE key = 'rebuild'").length > 0;
   }
 
-  /** Deletes the rebuild's mark, inside the caller's transaction if it holds one. */
+  /**
+   * Deletes the rebuild's mark, inside the caller's transaction if it holds one, and starts the
+   * history at the rebuild's end (#110). A rebuild of many commits in one millisecond bumps
+   * `recorded_at` past the clock.
+   */
   finishRebuild(): void {
     this.#exec("DELETE FROM meta WHERE key = 'rebuild'");
+    const at = this.#exec<{ at: number | null }>("SELECT MAX(recorded_at) AS at FROM commits")[0]
+      ?.at;
+    if (at === null || at === undefined) {
+      this.#exec("DELETE FROM meta WHERE key = 'history_from'");
+    } else {
+      this.#exec(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES ('history_from', ?)",
+        `${Math.min(at, Date.now())}`,
+      );
+    }
+  }
+
+  /**
+   * When the index's history starts (#110): the ingestion time of the first commit it applied, or the
+   * end of its last rebuild. Null before any commit. A rebuild applies the vault's commits again,
+   * stamped near its own time, so the index knows nothing of the time before its end.
+   */
+  historyFrom(): number | null {
+    const row = this.#exec<{ value: string }>(
+      "SELECT value FROM meta WHERE key = 'history_from'",
+    )[0];
+    return row === undefined ? null : Number(row.value);
   }
 
   #serialize<T>(task: () => Promise<T>): Promise<T> {
@@ -624,6 +663,11 @@ export class MemoryIndex {
       seq,
       commit.committedAt,
       recordedAt,
+    );
+    // The first commit the index applies starts its history (#110).
+    this.#exec(
+      "INSERT OR IGNORE INTO meta (key, value) VALUES ('history_from', ?)",
+      `${recordedAt}`,
     );
     for (const change of changes) {
       const current = this.#exec<{ rowid: number; blob_sha: string; commit_sha: string }>(
@@ -911,6 +955,27 @@ export class MemoryIndex {
       `SELECT ${VERSION_COLUMNS} FROM versions v WHERE v.path = ? ORDER BY v.commit_seq`,
       path,
     ).map(toVersion);
+  }
+
+  /**
+   * The version at a path that a lookup of the past at `at` sees (#110): held then, visible to the
+   * reader, archived or merged or not, and under the two rules of the past. Null otherwise.
+   */
+  heldAt(path: string, at: number, options: { reader?: ReaderPolicy } = {}): IndexedVersion | null {
+    const [filter, bindings] = versionFilter(
+      {
+        asOf: at,
+        includeArchived: true,
+        ...(options.reader === undefined ? {} : { reader: options.reader }),
+      },
+      true,
+    );
+    const row = this.#exec<VersionRow>(
+      `SELECT ${VERSION_COLUMNS} FROM versions v WHERE v.path = ? AND ${filter}`,
+      path,
+      ...bindings,
+    )[0];
+    return row === undefined ? null : toVersion(row);
   }
 
   /** The version the vault held at a path at an instant (ingestion time), if any. */

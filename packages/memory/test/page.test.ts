@@ -41,6 +41,13 @@ const memory = (title: string, body: string, extra: Partial<MemoryInput> = {}): 
 const idOf = (text: string) => /^<memory-([0-9a-f]{16}) /.exec(text)?.[1];
 
 describe("readPage", () => {
+  it("says a version replaced since, with `version: null`, so the page gives no version to pass to a write (#110)", async () => {
+    const version = await versionOf("page-replaced", memory("Bolo da Ana", "Três ovos."));
+    const page = readPage(version, { offset: 0, links: [], version: null });
+    expect(page.text).toContain(" · replaced since");
+    expect(page.text).not.toContain("version ");
+  });
+
   it("shows a short note whole, fenced, with what it is and its links", async () => {
     const version = await versionOf(
       "page-short",
