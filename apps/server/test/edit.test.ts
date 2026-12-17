@@ -77,6 +77,9 @@ describe("an edit of a note (#111)", () => {
     const addedVersion = /version ([0-9a-f]{12})\.$/.exec(added.text)?.[1];
     await flush();
     expect(backend.files()[path]).toContain("## Sábado\n\nAté as treze.");
+    const read = await v1("builder", "read", { path });
+    expect(read.body.text).toContain("## Sábado");
+    expect(read.body.text).toContain("Até as treze.");
 
     const replaced = await v1("builder", "edit", {
       path,
