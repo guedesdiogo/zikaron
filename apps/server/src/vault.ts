@@ -57,6 +57,7 @@ import {
 } from "./identity.ts";
 import { mergeOwnerWins } from "./merge.ts";
 import {
+  type AsOfNotAllowed,
   archivedInput,
   type BeforeHistory,
   budgetOf,
@@ -208,6 +209,7 @@ const REPORT_WINDOW_MS = 7 * 24 * 60 * 60_000;
 const AS_OF_FORMAT = "`asOf` must be a date (YYYY-MM-DD) or a date-time with its offset";
 const AS_OF_FUTURE = "`asOf` can't be in the future";
 const BEFORE_HISTORY: BeforeHistory = { ok: false, reason: "before_history" };
+const AS_OF_NOT_ALLOWED: AsOfNotAllowed = { ok: false, reason: "as_of_not_allowed" };
 /** A task ends when it is done, or 90 days after its date (the owner's Q5). */
 const TASK_DAYS_MS = 90 * 24 * 60 * 60_000;
 const TASK_KINDS: readonly string[] = ["task", "delegation"];
@@ -1208,6 +1210,15 @@ export class Vault extends DurableObject<VaultEnv> {
     return client === undefined ? null : { client, policy: readerPolicy(client, clients) };
   }
 
+  /**
+   * Whether a lookup of the past comes from a reader that isn't `exposed` (#165). Only an exposed
+   * reader sees every version, so only it asks about the past. Absent and `null` make a lookup of
+   * now, as for `#asOfInstant`.
+   */
+  #pastRefused(policy: ReaderPolicy, asOf: string | null | undefined): boolean {
+    return asOf !== undefined && asOf !== null && policy.mode !== "exposed";
+  }
+
   /** The instant `asOf` names, undefined without one, or why it isn't valid (#110). */
   #asOfInstant(asOf: string | null | undefined): number | undefined | Invalid {
     if (asOf === undefined || asOf === null) return undefined;
@@ -1407,6 +1418,7 @@ export class Vault extends DurableObject<VaultEnv> {
   ): Promise<SearchResult> {
     const who = this.#who(name);
     if (who === null) return { ok: false, reason: "unauthorized" };
+    if (this.#pastRefused(who.policy, options?.asOf)) return AS_OF_NOT_ALLOWED;
     if (this.#backend() === null) return { ok: false, reason: "vault_off" };
     const asOf = this.#asOfInstant(options?.asOf);
     if (typeof asOf === "object") return asOf;
@@ -1494,6 +1506,7 @@ export class Vault extends DurableObject<VaultEnv> {
     const notFound: ReadResult = { ok: false, reason: "not_found" };
     const who = this.#who(name);
     if (who === null) return { ok: false, reason: "unauthorized" };
+    if (this.#pastRefused(who.policy, options?.asOf)) return AS_OF_NOT_ALLOWED;
     if (typeof path !== "string" || path.length > MAX_PATH_CHARS) return notFound;
     if (this.#backend() === null) return { ok: false, reason: "vault_off" };
     const asOf = this.#asOfInstant(options?.asOf);

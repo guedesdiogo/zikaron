@@ -128,11 +128,15 @@ export type Invalid = { ok: false; reason: "invalid"; problems: string[] };
 /** An `asOf` outside the index's history (#110): at most the last 7 days, since its start. */
 export type BeforeHistory = { ok: false; reason: "before_history" };
 
+/** A lookup of the past from a reader that isn't `exposed` (#165): answered before anything else. */
+export type AsOfNotAllowed = { ok: false; reason: "as_of_not_allowed" };
+
 export type SearchResult =
   | { ok: true; text: string; notes: NoteHit[] }
   | Failure
   | Invalid
-  | BeforeHistory;
+  | BeforeHistory
+  | AsOfNotAllowed;
 
 export type ReadResult =
   | {
@@ -148,7 +152,8 @@ export type ReadResult =
   | { ok: false; reason: "not_found" }
   | Failure
   | Invalid
-  | BeforeHistory;
+  | BeforeHistory
+  | AsOfNotAllowed;
 
 export type PendingResult = { ok: true; text: string; notes: PendingNote[] } | Failure;
 

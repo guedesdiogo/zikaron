@@ -693,9 +693,10 @@ async function feedbackCheck() {
 }
 
 /**
- * A question about the past (#110). The instants come from the server's clock, through the `date`
- * header, which has whole seconds: the two waits of 3 s put the instant strictly between the two
- * versions, with 2 s of margin for the header's rounding and the clocks' skew.
+ * A question about the past (#110, #165), which only an exposed reader asks. The instants come
+ * from the server's clock, through the `date` header, which has whole seconds: the two waits of
+ * 3 s put the instant strictly between the two versions, with 2 s of margin for the header's
+ * rounding and the clocks' skew.
  */
 async function pastCheck() {
   const first = await answered("other", "/v1/write", {
@@ -724,7 +725,7 @@ async function pastCheck() {
     body: "A padaria sintética abre às sete.",
   });
   check("other writes a new version", second.ok === true);
-  const then = await answered("other", "/v1/read", { path, asOf: new Date(at).toISOString() });
+  const then = await answered("reader", "/v1/read", { path, asOf: new Date(at).toISOString() });
   check(
     "the read of the past gives the version from before",
     then.ok === true &&
@@ -732,12 +733,12 @@ async function pastCheck() {
       typeof then.text === "string" &&
       then.text.includes("abre às seis"),
   );
-  const old = await answered("other", "/v1/read", {
+  const old = await answered("reader", "/v1/read", {
     path,
     asOf: new Date(at - 8 * 86_400_000).toISOString(),
   });
   check("a read older than 7 days answers before_history", old.reason === "before_history");
-  const future = await call("other", "/v1/read", {
+  const future = await call("reader", "/v1/read", {
     path,
     asOf: new Date(at + 86_400_000).toISOString(),
   });
@@ -745,6 +746,23 @@ async function pastCheck() {
     "a read in the future is invalid",
     future.status === 400 && future.json?.reason === "invalid",
   );
+  const missing = `memory/notes/nao-existe-${RUN}.md`;
+  for (const client of ["builder", "other"]) {
+    const answers = [
+      await call(client, "/v1/read", { path, asOf: new Date(at).toISOString() }),
+      await call(client, "/v1/read", { path: missing, asOf: new Date(at).toISOString() }),
+      await call(client, "/v1/search", {
+        query: `${MARK} passado`,
+        asOf: new Date(at).toISOString(),
+      }),
+    ];
+    check(
+      `${client} is refused a question about the past`,
+      answers.every(
+        (answer) => answer.status === 200 && answer.json?.reason === "as_of_not_allowed",
+      ),
+    );
+  }
   // The next steps commit on GitHub: a commit at the same time would get a 409.
   check("the note of the past reaches the vault", await until(120, () => inVault(path)));
 }
