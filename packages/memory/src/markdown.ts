@@ -86,7 +86,7 @@ export interface NoteLink extends LinkTarget {
   kind: LinkKind;
 }
 
-interface Fence {
+export interface Fence {
   glyph: string;
   length: number;
 }
@@ -95,7 +95,7 @@ interface Fence {
 const CONTAINER_MARKERS = /^(?:[ \t]*(?:>[ \t]?|[-*+][ \t]+|\d{1,9}[.)][ \t]+))*/;
 
 /** Updates the code-fence state for a line; reports whether the line is code or a fence. */
-function stepFence(current: Fence | null, line: string): [Fence | null, boolean] {
+export function stepFence(current: Fence | null, line: string): [Fence | null, boolean] {
   const trimmed = line.replace(CONTAINER_MARKERS, "").trimStart();
   const glyph = trimmed[0];
   if (glyph !== "`" && glyph !== "~") return [current, current !== null];

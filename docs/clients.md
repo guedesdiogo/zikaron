@@ -59,7 +59,7 @@ An HTTP MCP server, with the two Access headers taken from the environment:
 }
 ```
 
-- **Tools:** `memory_search`, `memory_read`, `memory_write`, `memory_forget`, `memory_archive`, `memory_feedback` and `memory_pending` ([api.md](api.md#the-tools)).
+- **Tools:** `memory_search`, `memory_read`, `memory_write`, `memory_edit`, `memory_forget`, `memory_archive`, `memory_feedback` and `memory_pending` ([api.md](api.md#the-tools)).
 - **Over MCP, nothing counts as the owner's:** a write goes in as a pending conclusion, until the "yes" in the vault.
 - **Claude Code is `privileged`:** it never receives a tainted note, not even one it wrote itself from something read outside.
 

@@ -124,6 +124,34 @@ const ROUTES: Record<string, (body: Body, vault: VaultStub, client: string) => P
         }),
       );
     },
+    async edit(body, vault, client) {
+      const problems = fieldProblems(
+        body,
+        {
+          path: "string",
+          version: "string",
+          edit: "string",
+          heading: "string",
+          text: "string",
+          ...CLAIM_FIELDS,
+        },
+        ["path", "version", "edit", "text"],
+      );
+      if (problems.length > 0) return invalid(...problems);
+      return answer(
+        await vault.editNote(
+          client,
+          claimOf(body, "agent"),
+          body.path as string,
+          body.version as string,
+          {
+            edit: body.edit as string,
+            text: body.text as string,
+            heading: body.heading as string | null | undefined,
+          },
+        ),
+      );
+    },
     async write(body, vault, client) {
       const problems = fieldProblems(body, CLAIM_FIELDS, ["source"]);
       if (problems.length > 0) return invalid(...problems);

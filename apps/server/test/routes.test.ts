@@ -318,6 +318,16 @@ describe("the /v1 API", () => {
     ["archive", { path: "memory/notes/a.md" }, "`version` is required"],
     ["feedback", { path: "memory/notes/a.md" }, "`signal` is required"],
     [
+      "edit",
+      { path: "memory/notes/a.md", version: "0123456789ab", text: "a" },
+      "`edit` is required",
+    ],
+    [
+      "edit",
+      { path: "memory/notes/a.md", version: "0123456789ab", edit: "append", text: 1 },
+      "`text` must be a string",
+    ],
+    [
       "feedback",
       { path: "memory/notes/a.md", signal: "wrong", version: 1 },
       "`version` must be a string",
@@ -350,6 +360,17 @@ describe("the /v1 API", () => {
     expect(
       (await v1("builder", "feedback", { path: "memory/notes/a.md", signal: "wrong" })).status,
     ).toBe(503);
+    expect(
+      await v1("reader", "edit", {
+        path: "memory/notes/a.md",
+        version: "0123456789ab",
+        edit: "append",
+        text: "a",
+      }),
+    ).toEqual({
+      status: 503,
+      body: { ok: false, reason: "vault_off" },
+    });
     expect((await v1("builder", "core")).body).toEqual({
       text: "",
       tokens: 0,
@@ -455,6 +476,7 @@ describe("MCP", () => {
       "memory_search",
       "memory_read",
       "memory_write",
+      "memory_edit",
       "memory_forget",
       "memory_archive",
       "memory_feedback",
@@ -476,6 +498,7 @@ describe("MCP", () => {
       "- memory_status says what waits for the owner and whether the memory works.",
     );
     expect(INSTRUCTIONS).toContain("memory_feedback");
+    expect(INSTRUCTIONS).toContain("memory_edit");
     // The hints: only the reads change nothing, and only memory_forget destroys.
     const reads = (title: string) => ({ title, readOnlyHint: true, openWorldHint: false });
     const writes = (title: string, destructiveHint: boolean) => ({
@@ -491,6 +514,7 @@ describe("MCP", () => {
       memory_pending: reads("Notes waiting for the owner"),
       memory_status: reads("What waits for the owner"),
       memory_write: writes("Write a note", false),
+      memory_edit: writes("Edit part of a note", false),
       memory_archive: writes("Archive a note", false),
       memory_forget: writes("Forget a note", true),
       memory_feedback: {
@@ -607,6 +631,11 @@ describe("MCP", () => {
       ["memory_write", { title: "A", body: "B", kind: "note" }, "`source` is required"],
       ["memory_forget", {}, "`path` is required"],
       ["memory_archive", { path: "memory/notes/a.md" }, "`version` is required"],
+      [
+        "memory_edit",
+        { path: "memory/notes/a.md", version: "0123456789ab", edit: "append" },
+        "`text` is required",
+      ],
     ] as const) {
       const result = await tool("builder", name, args);
       expect(result.isError, name).toBe(true);
@@ -620,6 +649,10 @@ describe("MCP", () => {
       ["memory_forget", { path: "memory/notes/a.md" }],
       ["memory_archive", { path: "memory/notes/a.md", version: "0123456789ab" }],
       ["memory_feedback", { path: "memory/notes/a.md", signal: "wrong" }],
+      [
+        "memory_edit",
+        { path: "memory/notes/a.md", version: "0123456789ab", edit: "append", text: "a" },
+      ],
       ["memory_pending", {}],
       ["memory_status", {}],
     ] as const) {

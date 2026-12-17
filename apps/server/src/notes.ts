@@ -197,7 +197,8 @@ export type WriteNoteResult =
         | "owners_note"
         | "core_note"
         | "not_own"
-        | "archived";
+        | "archived"
+        | "whole_note";
     };
 
 /** What a client can say about a note (#112). */

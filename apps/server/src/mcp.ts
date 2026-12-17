@@ -3,7 +3,7 @@
 // (ADR-0001 §2), whose ceiling is `agent`: an `owner` from here is written as a pending conclusion.
 // It serves two eras of MCP on the same address (#147): the 2026-07-28 revision, where each request
 // carries its version, and the legacy revisions, which start with `initialize`.
-import { KINDS, oneLine, READ_PAGE_CHARS, STATUSES } from "@zikaron/memory";
+import { EDITS, KINDS, oneLine, READ_PAGE_CHARS, STATUSES } from "@zikaron/memory";
 import { isObject, json, readJson } from "./http.ts";
 import type { Client } from "./identity.ts";
 import {
@@ -65,6 +65,7 @@ export const INSTRUCTIONS = `Zikaron is the shared memory of the owner and of th
 - The conversation may already hold the core (the notes always loaded) and, next to a prompt, the recall (the notes that match it), in the same fence. Search when they do not answer.
 - Search before you answer about the owner, their people, projects, decisions or preferences, and before you write.
 - Write with memory_write, whose description says how to write a note. Nothing written here counts as the owner's word: every write waits for the owner's "yes".
+- To add to a note you wrote, or change one of its sections, memory_edit sends only that part.
 - Scheduled routines do not write.
 - memory_status says what waits for the owner and whether the memory works.
 - When a note from the memory helped, or proved stale or wrong, say so with memory_feedback: the owner reads it, and it changes nothing by itself.
@@ -165,6 +166,32 @@ export const TOOLS = [
         link: { type: "string", description: "The link of a document." },
       },
       required: ["title", "body", "kind", "source"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "memory_edit",
+    description: `Changes one part of a note you wrote, from the version memory_read or memory_search showed, and keeps the rest: append adds text at the end of the note or, with heading, at the end of that section; add_section adds a section at the end; replace_section replaces what is under a heading, its subsections included. Name a section by its heading line as the note shows it, like "## Hours"; case and spaces don't matter. Only # headings at the start of a line name a section. Headings in your text must be deeper than the section they go in, and your text can't hold an HTML or %% comment. If the note can't be edited by part (it has a comment, or a heading appears twice), write the whole note with memory_write. The reply only confirms the edit; ${DATA.toLowerCase()}`,
+    annotations: { title: "Edit part of a note", ...WRITES, destructiveHint: false },
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string" },
+        version: { type: "string" },
+        edit: { type: "string", enum: [...EDITS] },
+        heading: { type: "string", description: 'The section\'s heading line, like "## Hours".' },
+        text: {
+          type: "string",
+          description: "Markdown: the text to add, or the section's new text without its heading.",
+        },
+        source: { type: "string", enum: ["agent", "external"] },
+        evidence: {
+          type: "string",
+          description: "The source reference: the message id or the address.",
+        },
+        context: CONTEXT,
+      },
+      required: ["path", "version", "edit", "text"],
       additionalProperties: false,
     },
   },
@@ -284,6 +311,8 @@ const REASONS: Record<string, string> = {
     "The note counts as the owner's and does not change through this tool; write a new note.",
   core_note: "The note belongs to the core and only the owner changes it; write a new note.",
   archived: "The note is archived and does not change.",
+  whole_note:
+    "An edit in the owner's word needs a note that is already the owner's: send the whole note.",
   not_own:
     'The note is not yours: only the client that wrote it, or the owner, changes or archives it. To add something, write a new note that links to it. To forget it, it has to be waiting for the owner\'s "yes".',
   unauthorized: "Client not authorized.",
@@ -380,6 +409,39 @@ const CALLS: Record<string, (args: Args, vault: VaultStub, client: string) => Pr
         result.similar === undefined
           ? `Written: ${where}.`
           : `Written: ${where}.\n\n${SIMILAR}\n${result.similar.text}`,
+      );
+    },
+    async memory_edit(args, vault, client) {
+      const problems = argProblems(
+        args,
+        {
+          path: "string",
+          version: "string",
+          edit: "string",
+          heading: "string",
+          text: "string",
+          source: "string",
+          evidence: "string",
+          context: "string",
+        },
+        ["path", "version", "edit", "text"],
+      );
+      if (problems.length > 0) return refusal({ reason: "invalid", problems });
+      const result = await vault.editNote(
+        client,
+        claimOf(args),
+        args.path as string,
+        args.version as string,
+        {
+          edit: args.edit as string,
+          text: args.text as string,
+          heading: args.heading as string | null | undefined,
+        },
+      );
+      if (!result.ok) return refusal(result);
+      const where = `${pathText(result.path)}, version ${result.version}`;
+      return ok(
+        result.action === "unchanged" ? `Already in the memory: ${where}.` : `Edited: ${where}.`,
       );
     },
     async memory_forget(args, vault, client) {

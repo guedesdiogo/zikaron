@@ -77,6 +77,7 @@ export {
   LEVELS,
   type Level,
   MAX_ALIASES,
+  MAX_BODY_LENGTH,
   MAX_SOURCES,
   type Note,
   readNote,
@@ -129,6 +130,15 @@ export {
   type StreamName,
 } from "./retrieve.ts";
 export { type Sanitized, sanitizeSecrets } from "./sanitize.ts";
+export {
+  EDITS,
+  type EditKind,
+  editBody,
+  editProblems,
+  type Outline,
+  outline,
+  type SectionEdit,
+} from "./sections.ts";
 export {
   conversationScope,
   conversationSource,

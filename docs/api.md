@@ -86,7 +86,7 @@ The rules are those of [ADR-0001](adr/0001-identidade-e-confianca.md), with the 
   - `agent` and `external` go in with `review: pending` and `level: inferred`;
   - only `owner` through the provider goes in with `level: explicit`, without pending.
 - **Refusals:**
-  - a scheduled routine (`context: cron`) does not write, archive, forget or send a signal on a note;
+  - a scheduled routine (`context: cron`) does not write, edit, archive, forget or send a signal on a note;
   - no request carries `pinned` or `aliases`: a note's other names only come from the vault (#103);
   - no write changes a core note or an archived one;
   - a note that counts as the owner's only changes on the owner's word: `source: owner`, through the provider, from a client with `ownerClaims`;
@@ -95,13 +95,15 @@ The rules are those of [ADR-0001](adr/0001-identidade-e-confianca.md), with the 
 - **"Forget"** reaches only the client's own notes and the ones waiting for the "yes".
 - **Secrets** are removed from the title, the body, the abstract, the entities and the evidence before the write.
 - **The commit summary** never names the note.
+- **An edit** (`/v1/edit`, `memory_edit`) is a write of the whole edited note, under the same rule. In the owner's word, it needs a note whose current version is already the owner's; otherwise it answers `whole_note`.
 
 ### Versions
 
 Every note has a version: the first 12 hexadecimal digits of its blob's SHA in git. It is fixed when Zikaron accepts the write, and is the same after the commit. The read and the search show it, and every write returns the new version.
 
-- **To change or archive an existing note, the version is required.** `changed` means that the version given is no longer the current one, and nothing is written. A write that names the current version is accepted without waiting for the commit.
+- **To change, edit or archive an existing note, the version is required.** `changed` means that the version given is no longer the current one, and nothing is written. A write that names the current version is accepted without waiting for the commit.
 - **The same memory again answers `unchanged`,** without writing, whatever the version: a new version that only changes `updated`, or a new note equal to one the reader sees.
+- **An edit answers `changed`** for a version that isn't the current one, even when the edit would change nothing, since it applies to the version read.
 
 ## MCP (`POST /mcp`)
 
@@ -156,6 +158,7 @@ A tool that fails answers `isError: true` with a short text: the refusal's code 
 | `memory_search` | `query`; `k` (1 to 10, default 3); `includeArchived`; `ownerOnly` | The notes in the fence, best first, each with kind, scope, origin and version |
 | `memory_read` | `path`; `offset`; `maxChars` | One page of the note in the fence, up to 9,500 characters, with the version and, on the first page, the links the reader sees |
 | `memory_write` | `title`, `body`, `kind`, `source` (`agent` or `external`); optional `evidence`, `confidence`, `scope`, `entities`, `validFrom`, `invalidAt`, `abstract`, `path` and `version`, `status`, `link` | `Written: <path>, version <v>.`; for a new note with similar notes, followed by a blank line, the line `Similar notes you can see. …` and one fenced block with up to 3 similar notes the client sees. Or `Already in the memory: …` |
+| `memory_edit` | `path`, `version`, `edit` (`append`, `add_section` or `replace_section`), `text`; optional `heading`, `source` (`agent` or `external`), `evidence`, `context` | `Edited: <path>, version <v>.`, or `Already in the memory: …` |
 | `memory_forget` | `path` | `Removed: <path>.` |
 | `memory_archive` | `path`, `version`; optional `source`, `evidence` | `Archived: <path>, version <v>.` |
 | `memory_feedback` | `path`, `signal` (`helpful`, `stale` or `wrong`); optional `version`, `context` | `Recorded: <signal> for <path>, version <v>.` |
@@ -171,6 +174,7 @@ Each tool carries MCP's `annotations`. A `—` means the key is absent: MCP defi
 | `memory_pending` | Notes waiting for the owner | true | — | — | false |
 | `memory_status` | What waits for the owner | true | — | — | false |
 | `memory_write` | Write a note | false | false | false | false |
+| `memory_edit` | Edit part of a note | false | false | false | false |
 | `memory_archive` | Archive a note | false | false | false | false |
 | `memory_feedback` | Feedback on a note | false | false | true | false |
 | `memory_forget` | Forget a note | false | true | false | false |
@@ -267,7 +271,7 @@ A failure of the core or the recall answers an empty block, so the conversation 
 ### During a rebuild
 
 A new index schema starts the index over (#103). Until the server has rebuilt it, in steps of at most 200 files, nothing is answered from a partial index:
-- **Every memory operation** (`/v1/core`, `/v1/recall`, `/v1/search`, `/v1/read`, `/v1/write`, `/v1/forget`, `/v1/archive`, `/v1/feedback`, `/v1/pending` and their MCP tools) answers 503 `{"ok": false, "reason": "rebuilding"}`, and over MCP `Refused (rebuilding)`. A refusal the request earns on its own comes first: an unknown client, a field that is not valid, a scheduled routine, `pinned` or `aliases`, and the memory off. The core and the recall keep their empty block, with its status, for those.
+- **Every memory operation** (`/v1/core`, `/v1/recall`, `/v1/search`, `/v1/read`, `/v1/write`, `/v1/edit`, `/v1/forget`, `/v1/archive`, `/v1/feedback`, `/v1/pending` and their MCP tools) answers 503 `{"ok": false, "reason": "rebuilding"}`, and over MCP `Refused (rebuilding)`. A refusal the request earns on its own comes first: an unknown client, a field that is not valid, a scheduled routine, `pinned` or `aliases`, and the memory off. The core and the recall keep their empty block, with its status, for those.
 - **The status** (`/v1/status`, `memory_status`) still answers 200, with `index: "rebuilding"` and no counts.
 - **Nothing is written or synced** meanwhile: no write goes in, and the commits of writes accepted before, the owner's pushes and the daily routine wait for the last step, which lets them go.
 - **The window:** a vault of 10,000 notes took 51 steps and about 10 seconds of work, none over 0.4 s, in the measure of Task 2.5.2 (#135, `bun run --filter @zikaron/server measure`, workerd on a development machine). On Cloudflare, the wait between alarms comes on top. A step that fails is retried after 5 seconds, then twice as long each time, up to a minute.
@@ -361,6 +365,41 @@ An archived note is read by its path. A note that does not exist, or that the re
 ```
 
 A new note with similar notes also carries `similar`: `{ "text": "<memory-…>…</memory-…>", "paths": ["…"] }`. It holds up to 3 notes the client sees, in the note's scope and of its kind, with its title or one of its entities. Only a new note carries it: never a new version, an `unchanged` or an archive. Without similar notes, the field is absent. A failed lookup does not change the answer.
+
+### `/v1/edit`
+
+```json
+{
+  "path": "memory/notes/horario-da-padaria.md",
+  "version": "3f2a…",
+  "edit": "replace_section",
+  "heading": "## Semana",
+  "text": "Seg a sáb, às sete.",
+  "source": "agent"
+}
+```
+
+It changes one part of a note, from the version the client read, and keeps the rest. The answer is that of `/v1/write`, without `similar`.
+
+- **`path`, `version`, `edit` and `text` are required.** `source` is `owner`, `agent` or `external`, `agent` by default; `evidence` and `context` are optional. `pinned` and `aliases` aren't fields of an edit.
+- **The three edits,** and where each puts the text:
+
+  | `edit` | Where the text goes |
+  |---|---|
+  | `append`, without `heading` | at the end of the note |
+  | `append`, with `heading` | at the end of that section, after its subsections |
+  | `add_section` | at the end of the note, under a new heading `heading` (2 to 6 `#`) |
+  | `replace_section` | in place of what is under `heading`, its subsections included; the heading line stays as the note had it |
+
+- **A heading names a section** by its level and its text, with case and spacing ignored: `## semana` names `## Semana`. Only `#` headings at the start of a line count, outside code. A setext heading, a heading in a quote or a list, or a bare `##` is text of the section above it. A section holds its subsections, up to the next heading of the same level or above.
+- **Headings in `text` must be deeper** than the section they go in. A note or a `text` with an HTML or `%%` comment outside code can't be edited by part.
+- **Problems** answer 400 `invalid`, as on `/v1/write`:
+  - of the edit itself: `` `edit` must be append, add_section or replace_section ``, `` `heading` is required with add_section and replace_section ``, `` `heading` must be a string ``, `` `heading` must be one Markdown heading line, like `## Hours` ``, `` `heading` of a new section must have 2 to 6 `#` ``, `` `text` must be a string `` and `` `text` is empty ``;
+  - against the note: `the note has a comment, or ends inside a code block: write the whole note instead`, `` `heading` names no section of the note: read it again ``, `` `heading` names more than one section of the note: write the whole note instead ``, `` `heading` is already a section of the note ``, `` `text` holds a comment or leaves a code block open `` and `` `text` may only hold headings deeper than the section it goes in ``;
+  - `this note can't be edited by part: write the whole note with memory_write`, for a note whose body is at the size limit, whose first line isn't its title heading, or whose lines end in `\r\n`;
+  - `` `text` changes the note's headings once cleaned: write the whole note with memory_write ``. The write cleans the body: it drops invisible characters, which can join `<!` and `--` into a comment, and the removal of a secret can run past a line break. An edit whose headings would change that way is refused.
+- **An edit is a write** of the whole edited note, under the same rule as `/v1/write`: the same refusals, in the same order, and the same answer. It names the version it read, so a version that isn't the current one answers `changed`.
+- **The owner's word.** A version's origin speaks for the whole note, while an edit speaks only for the part it sends. So an edit in the owner's word is accepted only over a note whose current version is already the owner's; otherwise it answers `whole_note`, and the whole note goes through `/v1/write`. Any other edit is the client's word, with `review: pending`, and changes only the client's own notes.
 
 ### `/v1/forget`
 
@@ -491,3 +530,4 @@ The rule's refusals are responses, with 200 and `ok: false`. The status changes 
 | `core_note` | The note belongs to the core: pinned in the global scope or the client's, or in a `profile/` |
 | `archived` | The note is archived |
 | `not_own` | Another client's note: a new version or an archive without the owner's word, or a "forget" when it is not waiting for the "yes" |
+| `whole_note` | An edit in the owner's word over a note whose current version isn't the owner's: send the whole note through `/v1/write` |
