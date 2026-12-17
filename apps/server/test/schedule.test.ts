@@ -156,9 +156,11 @@ describe("the vault's own schedule (#109)", () => {
     });
     await stub.wake();
     expect(await stateOf(stub, "retry_at")).toBe("0");
-    // The runtime fires the alarm due now first, and `setup.ts` puts it an hour later: the test
-    // waits for that, so that its own run is the one that counts.
-    await vi.waitFor(async () => expect(await alarmAt(stub)).toBeGreaterThan(Date.now()));
+    // The runtime fires the alarm due now first, a second or five later, and `setup.ts` puts it an
+    // hour later: the test waits for that, so that its own run is the one that counts.
+    await vi.waitFor(async () => expect(await alarmAt(stub)).toBeGreaterThan(Date.now()), {
+      timeout: 10_000,
+    });
     // Without the line of `wake()` that clears `retry_at`, this alarm takes the local path, and
     // the write stays in the queue.
     expect(await runDurableObjectAlarm(stub)).toBe(true);
