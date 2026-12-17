@@ -292,8 +292,8 @@ async function claudeCode(saidPath, outsidePath) {
     { Accept: "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18" },
   );
   check(
-    "a legacy tools/list with MCP-Protocol-Version 2025-06-18 answers the eight tools",
-    legacy.result?.tools?.length === 8 && legacy.result.resultType === undefined,
+    "a legacy tools/list with MCP-Protocol-Version 2025-06-18 answers the nine tools",
+    legacy.result?.tools?.length === 9 && legacy.result.resultType === undefined,
   );
   // The status of the core and the recall (#119).
   check("the core answers status ok", (await answered("builder", "/v1/core", {})).status === "ok");
@@ -363,9 +363,9 @@ async function modernEra(outsidePath) {
   const listed = await modernCall("builder", "tools/list");
   const list = listed.json?.result;
   check(
-    "tools/list over 2026-07-28 carries the eight tools, ttlMs and cacheScope",
+    "tools/list over 2026-07-28 carries the nine tools, ttlMs and cacheScope",
     listed.status === 200 &&
-      list?.tools?.length === 8 &&
+      list?.tools?.length === 9 &&
       list.ttlMs === 300000 &&
       list.cacheScope === "private" &&
       list.resultType === "complete",
@@ -692,6 +692,50 @@ async function feedbackCheck() {
   check("the note sent a signal on reaches the vault", await until(120, () => inVault(path)));
 }
 
+async function sectionEdit() {
+  const written = await answered("other", "/v1/write", {
+    source: "agent",
+    kind: "note",
+    evidence: `e2e:${RUN}:secao`,
+    title: `${MARK} seção`,
+    body: "Nota sintética.\n\n## Antes\nTexto sintético.",
+  });
+  const path = written.path ?? "";
+  check("other writes a note to edit by section", written.ok === true && path !== "");
+  if (path === "") return;
+  const added = await answered("other", "/v1/edit", {
+    path,
+    version: written.version,
+    edit: "add_section",
+    heading: "## Depois",
+    text: "Texto sintético novo.",
+  });
+  check("other adds a section to its note", added.ok === true && added.action === "written");
+  const read = await answered("other", "/v1/read", { path });
+  check(
+    "the read shows the new section",
+    typeof read.text === "string" &&
+      read.text.includes("## Depois") &&
+      read.text.includes("Texto sintético novo."),
+  );
+  const old = await answered("other", "/v1/edit", {
+    path,
+    version: written.version,
+    edit: "append",
+    text: "Linha sintética.",
+  });
+  check("an edit from an old version answers changed", old.reason === "changed");
+  // The next steps commit on GitHub: a commit at the same time would get a 409.
+  check(
+    "the edited note reaches the vault",
+    await until(
+      120,
+      async () =>
+        (await inVault(path)) && (await vaultFile(path)).text.includes("Texto sintético novo."),
+    ),
+  );
+}
+
 async function similarNotesCheck() {
   const entities = [`${MARK} entidade`];
   const outside = await answered("reader", "/v1/write", {
@@ -914,6 +958,9 @@ async function main() {
 
   // 5a. The similar notes of a new note (#114).
   await similarNotesCheck();
+
+  // 5c. A section edit (#111).
+  await sectionEdit();
 
   // 5d. A signal on a note (#112).
   await feedbackCheck();
