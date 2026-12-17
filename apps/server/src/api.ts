@@ -98,7 +98,13 @@ const ROUTES: Record<string, (body: Body, vault: VaultStub, client: string) => P
     async search(body, vault, client) {
       const problems = fieldProblems(
         body,
-        { query: "string", k: "number", includeArchived: "boolean", ownerOnly: "boolean" },
+        {
+          query: "string",
+          k: "number",
+          includeArchived: "boolean",
+          ownerOnly: "boolean",
+          asOf: "string",
+        },
         ["query"],
       );
       if (problems.length > 0) return invalid(...problems);
@@ -107,13 +113,14 @@ const ROUTES: Record<string, (body: Body, vault: VaultStub, client: string) => P
           k: body.k as number | undefined,
           includeArchived: body.includeArchived as boolean | undefined,
           ownerOnly: body.ownerOnly as boolean | null | undefined,
+          asOf: body.asOf as string | null | undefined,
         }),
       );
     },
     async read(body, vault, client) {
       const problems = fieldProblems(
         body,
-        { path: "string", offset: "number", maxChars: "number" },
+        { path: "string", offset: "number", maxChars: "number", asOf: "string" },
         ["path"],
       );
       if (problems.length > 0) return invalid(...problems);
@@ -121,6 +128,7 @@ const ROUTES: Record<string, (body: Body, vault: VaultStub, client: string) => P
         await vault.readNote(client, body.path as string, {
           offset: body.offset as number | undefined,
           maxChars: body.maxChars as number | undefined,
+          asOf: body.asOf as string | null | undefined,
         }),
       );
     },

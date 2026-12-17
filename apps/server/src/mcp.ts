@@ -102,6 +102,11 @@ export const TOOLS = [
           description:
             "Only the notes that count as the owner's word: their own edits, and what an agent allowed to speak for them wrote as said by them.",
         },
+        asOf: {
+          type: "string",
+          description:
+            "What the memory held at this instant instead of now, within the last 7 days at most: a date (YYYY-MM-DD, the start of that day in UTC) or a date-time with its offset. It searches by words and names only, and drops month names, weekdays and years from the words. A note replaced since says so and shows no version.",
+        },
       },
       required: ["query"],
       additionalProperties: false,
@@ -126,6 +131,11 @@ export const TOOLS = [
           maximum: READ_PAGE_CHARS,
           description:
             "The most characters of the note this page shows. A page the cap cuts ends with a Truncated footer.",
+        },
+        asOf: {
+          type: "string",
+          description:
+            "Reads the version the memory held at this instant, within the last 7 days at most: a date (YYYY-MM-DD, the start of that day in UTC) or a date-time with its offset. A version replaced since shows no version, so there is none to pass to memory_write.",
         },
       },
       required: ["path"],
@@ -299,6 +309,8 @@ export function statusText(status: VaultStatus): string {
 /** What each refusal tells the model, with nothing from the note. */
 const REASONS: Record<string, string> = {
   not_found: "Note not found.",
+  before_history:
+    "The memory's history doesn't reach that instant: it keeps at most the last 7 days, and starts again after a rebuild.",
   changed:
     "The note changed since the given version: read it again and write with the version that shows up.",
   scope_not_allowed: "This scope is not yours to write.",
@@ -366,7 +378,13 @@ const CALLS: Record<string, (args: Args, vault: VaultStub, client: string) => Pr
     async memory_search(args, vault, client) {
       const problems = argProblems(
         args,
-        { query: "string", k: "number", includeArchived: "boolean", ownerOnly: "boolean" },
+        {
+          query: "string",
+          k: "number",
+          includeArchived: "boolean",
+          ownerOnly: "boolean",
+          asOf: "string",
+        },
         ["query"],
       );
       if (problems.length > 0) return refusal({ reason: "invalid", problems });
@@ -374,18 +392,22 @@ const CALLS: Record<string, (args: Args, vault: VaultStub, client: string) => Pr
         k: args.k as number | undefined,
         includeArchived: args.includeArchived as boolean | undefined,
         ownerOnly: args.ownerOnly as boolean | undefined,
+        asOf: args.asOf as string | null | undefined,
       });
       if (!result.ok) return refusal(result);
       return ok(result.text === "" ? "No notes found." : result.text);
     },
     async memory_read(args, vault, client) {
-      const problems = argProblems(args, { path: "string", offset: "number", maxChars: "number" }, [
-        "path",
-      ]);
+      const problems = argProblems(
+        args,
+        { path: "string", offset: "number", maxChars: "number", asOf: "string" },
+        ["path"],
+      );
       if (problems.length > 0) return refusal({ reason: "invalid", problems });
       const result = await vault.readNote(client, args.path as string, {
         offset: args.offset as number | undefined,
         maxChars: args.maxChars as number | undefined,
+        asOf: args.asOf as string | null | undefined,
       });
       return result.ok ? ok(result.text) : refusal(result);
     },

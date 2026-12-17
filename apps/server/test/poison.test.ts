@@ -84,6 +84,16 @@ const textOf = async (client: ClientName, route: string, body: Fields) =>
   String((await v1(client, route, body)).body.text);
 
 /** Every output that shows a note, as `client` gets it. */
+/**
+ * An instant after every commit so far, and not after the server's clock (#110). The index bumps
+ * `recorded_at` by 1 ms when commits share a millisecond, to keep it increasing: the 10 ms wait
+ * puts the instant past the last of them.
+ */
+async function justNow(): Promise<string> {
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  return new Date().toISOString();
+}
+
 const OUTPUTS: Record<string, (client: ClientName, path: string) => Promise<string>> = {
   "/v1/recall": (client) => textOf(client, "recall", { question: QUESTION, budgetTokens: 8_000 }),
   "/v1/search": (client) => textOf(client, "search", { query: MARKER, k: 10 }),
@@ -92,6 +102,13 @@ const OUTPUTS: Record<string, (client: ClientName, path: string) => Promise<stri
   memory_search: async (client) =>
     (await tool(client, "memory_search", { query: MARKER, k: 10 })).text,
   memory_read: async (client, path) => (await tool(client, "memory_read", { path })).text,
+  "/v1/search asOf": async (client) =>
+    textOf(client, "search", { query: MARKER, k: 10, asOf: await justNow() }),
+  "/v1/read asOf": async (client, path) => textOf(client, "read", { path, asOf: await justNow() }),
+  "memory_search asOf": async (client) =>
+    (await tool(client, "memory_search", { query: MARKER, k: 10, asOf: await justNow() })).text,
+  "memory_read asOf": async (client, path) =>
+    (await tool(client, "memory_read", { path, asOf: await justNow() })).text,
   memory_pending: async (client) => (await tool(client, "memory_pending")).text,
 };
 const core = (client: ClientName) => textOf(client, "core", { budgetTokens: 4_000 });

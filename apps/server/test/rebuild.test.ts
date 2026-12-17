@@ -228,6 +228,10 @@ describe("the rebuild in steps (#103)", () => {
       expect(answer.text, name).toMatch(/^Refused \(rebuilding\): /);
     }
     expect(await rebuilding()).toBe(true);
+    // A value that isn't valid is refused first, during a rebuild too (#110).
+    const early = await v1("reader", "search", { query: "Lisboa", asOf: "ontem" });
+    expect(early.status).toBe(400);
+    expect(early.body.reason).toBe("invalid");
   });
 
   it("answers `rebuilding` to every write, and nothing is queued or committed", async () => {

@@ -269,12 +269,115 @@ describe("ordering", () => {
       await at("c2", 30_000, { "memory/notes/p.md": null });
       await at("c3", 20_000, { "memory/notes/p.md": "# P\n\nalpha again" });
       expect(index.current("memory/notes/p.md")?.recordedAt).toBe(30_001);
-      expect(index.search("alpha", { asOf: 25_000 }).map((hit) => hit.commit)).toEqual(["c1"]);
+      expect(index.versionAt("memory/notes/p.md", 25_000)?.commit).toBe("c1");
+      // p.md was removed at c2: its version from before stays out of the past (#110).
+      expect(index.search("alpha", { asOf: 25_000 })).toEqual([]);
       // Two commits in the same millisecond: the first stays visible at its own time.
       await at("c4", 40_000, { "memory/notes/q.md": "# Q\n\nbeta" });
       await at("c5", 40_000, { "memory/notes/q.md": "# Q\n\ngamma" });
       expect(index.versionAt("memory/notes/q.md", 40_000)?.commit).toBe("c4");
       expect(index.versionAt("memory/notes/q.md", 40_001)?.commit).toBe("c5");
+    });
+  });
+
+  it("leaves a path removed since out of the past, reads the version held then, and starts the history at the first commit and at each rebuild (#110)", async () => {
+    await withIndex("past", async (index, storage) => {
+      const at = (sha: string, committedAt: number, changes: Record<string, string | null>) =>
+        index.applyCommit({
+          sha,
+          committedAt,
+          changes: Object.entries(changes).map(([path, content]) => ({ path, content })),
+        });
+      expect(index.historyFrom()).toBeNull();
+      await at("c1", 10_000, {
+        "memory/notes/a.md": "# A\n\nalpha one",
+        "memory/notes/b.md": "# B\n\nalpha bee",
+      });
+      await at("c2", 20_000, { "memory/notes/a.md": "# A\n\nalpha two" });
+      await at("c3", 30_000, { "memory/notes/b.md": null });
+      await at("c4", 40_000, { "memory/notes/b.md": "# B\n\nalpha again" });
+      expect(index.historyFrom()).toBe(10_000);
+      expect(index.search("alpha", { asOf: 15_000 }).map((hit) => [hit.path, hit.commit])).toEqual([
+        ["memory/notes/a.md", "c1"],
+      ]);
+      expect(index.heldAt("memory/notes/a.md", 15_000)?.commit).toBe("c1");
+      expect(index.heldAt("memory/notes/a.md", 25_000)?.commit).toBe("c2");
+      expect(index.heldAt("memory/notes/a.md", 5_000)).toBeNull();
+      // b.md was removed at c3: its version from before stays out, though a new one took the path.
+      expect(index.versionAt("memory/notes/b.md", 15_000)?.commit).toBe("c1");
+      expect(index.heldAt("memory/notes/b.md", 15_000)).toBeNull();
+      expect(index.heldAt("memory/notes/b.md", 45_000)?.commit).toBe("c4");
+      expect(
+        index
+          .search("alpha", { asOf: 45_000 })
+          .map((hit) => hit.commit)
+          .sort(),
+      ).toEqual(["c2", "c4"]);
+      // An index from before #110 has no row: its next commit starts the history.
+      storage.sql.exec("DELETE FROM meta WHERE key = 'history_from'");
+      await at("c5", 50_000, { "memory/notes/c.md": "# C\n\nalpha cee" });
+      expect(index.historyFrom()).toBe(50_000);
+      // The steps stand in for the server's, which carry Date.now(): the history starts at the rebuild's end.
+      await index.rebuild([
+        {
+          sha: "r1",
+          committedAt: 60_000,
+          changes: [{ path: "memory/notes/a.md", content: "# A\n\nalpha" }],
+        },
+        {
+          sha: "r2",
+          committedAt: 70_000,
+          changes: [{ path: "memory/notes/b.md", content: "# B\n\nalpha" }],
+        },
+      ]);
+      expect(index.historyFrom()).toBe(70_000);
+      await index.rebuild([]);
+      expect(index.historyFrom()).toBeNull();
+    });
+  });
+
+  it("reads a merged note by its path in the past, and leaves it out of a past search, as now (#110)", async () => {
+    await withIndex("past-merged", async (index) => {
+      const at = (sha: string, committedAt: number, changes: Record<string, string | null>) =>
+        index.applyCommit({
+          sha,
+          committedAt,
+          changes: Object.entries(changes).map(([path, content]) => ({ path, content })),
+        });
+      await at("c1", 10_000, {
+        "memory/notes/nova.md": "# Nova\n\nalpha nova",
+        "memory/notes/velha.md":
+          "---\nrelations:\n  merged_into:\n    - '[[memory/notes/nova]]'\n---\n\n# Velha\n\nalpha velha\n",
+      });
+      await at("c2", 20_000, { "memory/notes/nova.md": "# Nova\n\nalpha nova dois" });
+      expect(index.heldAt("memory/notes/velha.md", 15_000)?.commit).toBe("c1");
+      expect(index.search("alpha", { asOf: 15_000 }).map((hit) => hit.path)).toEqual([
+        "memory/notes/nova.md",
+      ]);
+    });
+  });
+
+  it("with ownerOnly, a lookup of the past reads the origin of the version held then (#110)", async () => {
+    await withIndex("past-owner-only", async (index) => {
+      const at = (sha: string, committedAt: number, changes: Record<string, string | null>) =>
+        index.applyCommit({
+          sha,
+          committedAt,
+          changes: Object.entries(changes).map(([path, content]) => ({ path, content })),
+        });
+      const server =
+        "---\norigin:\n  client: builder\n  channel: tool\n  source: agent\n  review: pending\n---\n\n# P\n\nalpha server\n";
+      index.markAuthored([await gitBlobSha(server)]);
+      await at("c1", 10_000, { "memory/notes/p.md": "# P\n\nalpha owner" });
+      await at("c2", 20_000, { "memory/notes/p.md": server });
+      await at("c3", 30_000, { "memory/notes/p.md": "# P\n\nalpha owner again" });
+      const only = (asOf: number) =>
+        index.search("alpha", { ownerOnly: true, asOf }).map((hit) => hit.commit);
+      expect(only(15_000)).toEqual(["c1"]);
+      // The server wrote c2, so it isn't the owner's, though c1 and c3 are.
+      expect(only(25_000)).toEqual([]);
+      expect(only(35_000)).toEqual(["c3"]);
+      expect(index.search("alpha", { asOf: 25_000 }).map((hit) => hit.commit)).toEqual(["c2"]);
     });
   });
 
@@ -1053,7 +1156,8 @@ describe("replaced versions (#106)", () => {
           .search("alfa", { asOf: T + DAY / 2 })
           .map((hit) => hit.path)
           .sort();
-      expect(pastAlfa()).toEqual([GUARDADO, PODADO]);
+      // guardado.md was removed at a#6: out of the past (#110).
+      expect(pastAlfa()).toEqual([PODADO]);
       expect(matches(storage, "alfa")).toBe(2);
 
       const cutoff = T + DAY + DAY / 2;
@@ -1065,7 +1169,8 @@ describe("replaced versions (#106)", () => {
       expect(orphans(storage)).toEqual([0, 0, 0]);
       expect(index.vectorsOf("m", [alfa]).size).toBe(0);
       expect(index.history(GUARDADO).map((v) => v.commit)).toEqual(["a#2", "a#4"]);
-      expect(pastAlfa()).toEqual([GUARDADO]);
+      // podado.md's "alfa" was dropped, and guardado.md was removed (#110).
+      expect(pastAlfa()).toEqual([]);
       expect(matches(storage, "alfa")).toBe(1);
 
       expect(storage.transactionSync(() => index.pruneReplaced(cutoff, [GUARDADO]))).toBe(0);
