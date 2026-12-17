@@ -18,6 +18,19 @@ import {
 } from "../src/index.ts";
 import { FakeVault } from "./vault.ts";
 
+const PRIVILEGED: ReaderPolicy = {
+  client: "builder",
+  mode: "privileged",
+  trusted: ["builder", "other"],
+  ownerClaims: [],
+};
+const EXPOSED: ReaderPolicy = {
+  client: "reader",
+  mode: "exposed",
+  trusted: ["builder", "other"],
+  ownerClaims: [],
+};
+
 /** Runs a test against a fresh index in its own Durable Object. */
 async function withIndex(
   name: string,
@@ -378,6 +391,44 @@ describe("ordering", () => {
       expect(only(25_000)).toEqual([]);
       expect(only(35_000)).toEqual(["c3"]);
       expect(index.search("alpha", { asOf: 25_000 }).map((hit) => hit.commit)).toEqual(["c2"]);
+    });
+  });
+
+  it("with a reader, a lookup of the past leaves out a path whose current version the reader doesn't see (#110, rule 2)", async () => {
+    await withIndex("past-rule-two", async (index) => {
+      const at = (sha: string, committedAt: number, changes: Record<string, string | null>) =>
+        index.applyCommit({
+          sha,
+          committedAt,
+          changes: Object.entries(changes).map(([path, content]) => ({ path, content })),
+        });
+      const outside =
+        "---\norigin:\n  client: reader\n  channel: tool\n  source: external\n  review: pending\n---\n\n# P\n\nalpha outside\n";
+      index.markAuthored([await gitBlobSha(outside)]);
+      await at("c1", 10_000, { "memory/notes/p.md": "# P\n\nalpha owner" });
+      await at("c2", 20_000, { "memory/notes/p.md": outside });
+      expect(index.heldAt("memory/notes/p.md", 15_000, { reader: PRIVILEGED })).toBeNull();
+      expect(index.search("alpha", { asOf: 15_000, reader: PRIVILEGED })).toEqual([]);
+      expect(index.heldAt("memory/notes/p.md", 15_000, { reader: EXPOSED })?.commit).toBe("c1");
+    });
+  });
+
+  it("with a reader, a lookup of the past leaves out a version the reader doesn't see (#110, the per-version reader rule)", async () => {
+    await withIndex("past-reader-rule", async (index) => {
+      const at = (sha: string, committedAt: number, changes: Record<string, string | null>) =>
+        index.applyCommit({
+          sha,
+          committedAt,
+          changes: Object.entries(changes).map(([path, content]) => ({ path, content })),
+        });
+      const outside =
+        "---\norigin:\n  client: reader\n  channel: tool\n  source: external\n  review: pending\n---\n\n# P\n\nalpha outside\n";
+      index.markAuthored([await gitBlobSha(outside)]);
+      await at("c1", 10_000, { "memory/notes/p.md": outside });
+      await at("c2", 20_000, { "memory/notes/p.md": "# P\n\nalpha owner" });
+      expect(index.heldAt("memory/notes/p.md", 15_000, { reader: PRIVILEGED })).toBeNull();
+      expect(index.search("alpha", { asOf: 15_000, reader: PRIVILEGED })).toEqual([]);
+      expect(index.heldAt("memory/notes/p.md", 15_000, { reader: EXPOSED })?.commit).toBe("c1");
     });
   });
 

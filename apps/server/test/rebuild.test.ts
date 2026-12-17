@@ -232,6 +232,21 @@ describe("the rebuild in steps (#103)", () => {
     const early = await v1("reader", "search", { query: "Lisboa", asOf: "ontem" });
     expect(early.status).toBe(400);
     expect(early.body.reason).toBe("invalid");
+    // A reader that isn't exposed is refused first, during a rebuild too (#165).
+    for (const client of ["builder", "claude-code", "other"] as const) {
+      for (const route of ["search", "read"] as const) {
+        const body = route === "search" ? { query: "Lisboa" } : { path: "memory/notes/a.md" };
+        expect(await v1(client, route, { ...body, asOf: "ontem" })).toEqual({
+          status: 200,
+          body: { ok: false, reason: "as_of_not_allowed" },
+        });
+      }
+      const answer = await tool(client, "memory_read", {
+        path: "memory/notes/a.md",
+        asOf: "ontem",
+      });
+      expect(answer.text).toMatch(/^Refused \(as_of_not_allowed\): /);
+    }
   });
 
   it("answers `rebuilding` to every write, and nothing is queued or committed", async () => {
