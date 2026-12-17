@@ -7,6 +7,7 @@ import {
   editProblems,
   gitBlobShaSync,
   type IndexedVersion,
+  instantOf,
   LIFECYCLE_REPORT_PATH,
   lifecycleFindings,
   MAX_BODY_LENGTH,
@@ -57,6 +58,7 @@ import {
 import { mergeOwnerWins } from "./merge.ts";
 import {
   archivedInput,
+  type BeforeHistory,
   budgetOf,
   buildMemory,
   CORE_TOKENS,
@@ -65,6 +67,7 @@ import {
   type FeedbackResult,
   type ForgetNoteResult,
   given,
+  type Invalid,
   MAX_CORE_TOKENS,
   MAX_PATH_NUMBER,
   MAX_QUESTION_CHARS,
@@ -202,6 +205,9 @@ const INDEXABLE = `SELECT files.path AS path,
 const LIFECYCLE_EVERY_MS = 24 * 60 * 60_000;
 /** The report lists what changed within this window, and forgets what is older. */
 const REPORT_WINDOW_MS = 7 * 24 * 60 * 60_000;
+const AS_OF_FORMAT = "`asOf` must be a date (YYYY-MM-DD) or a date-time with its offset";
+const AS_OF_FUTURE = "`asOf` can't be in the future";
+const BEFORE_HISTORY: BeforeHistory = { ok: false, reason: "before_history" };
 /** A task ends when it is done, or 90 days after its date (the owner's Q5). */
 const TASK_DAYS_MS = 90 * 24 * 60 * 60_000;
 const TASK_KINDS: readonly string[] = ["task", "delegation"];
@@ -1202,6 +1208,21 @@ export class Vault extends DurableObject<VaultEnv> {
     return client === undefined ? null : { client, policy: readerPolicy(client, clients) };
   }
 
+  /** The instant `asOf` names, undefined without one, or why it isn't valid (#110). */
+  #asOfInstant(asOf: string | null | undefined): number | undefined | Invalid {
+    if (asOf === undefined || asOf === null) return undefined;
+    const at = instantOf(asOf);
+    if (at === null) return { ok: false, reason: "invalid", problems: [AS_OF_FORMAT] };
+    if (at > Date.now()) return { ok: false, reason: "invalid", problems: [AS_OF_FUTURE] };
+    return at;
+  }
+
+  /** Whether the instant is before the history the index covers (#110). */
+  #beforeHistory(at: number): boolean {
+    // The routine drops versions replaced more than 7 days before (ADR-0012). No commit: no history.
+    return at < Math.max(this.#memory.historyFrom() ?? Infinity, Date.now() - REPORT_WINDOW_MS);
+  }
+
   /**
    * The index at the head, for the memory operations; false while it is rebuilt in steps (#103),
    * when no answer may come from it. Then the next step is brought forward.
@@ -1381,11 +1402,14 @@ export class Vault extends DurableObject<VaultEnv> {
       k?: number | null | undefined;
       includeArchived?: boolean | null | undefined;
       ownerOnly?: boolean | null | undefined;
+      asOf?: string | null | undefined;
     } = {},
   ): Promise<SearchResult> {
     const who = this.#who(name);
     if (who === null) return { ok: false, reason: "unauthorized" };
     if (this.#backend() === null) return { ok: false, reason: "vault_off" };
+    const asOf = this.#asOfInstant(options?.asOf);
+    if (typeof asOf === "object") return asOf;
     const k = Math.min(
       Math.max(Math.floor(Number(options?.k ?? SEARCH_K)) || SEARCH_K, 1),
       MAX_SEARCH_K,
@@ -1393,6 +1417,7 @@ export class Vault extends DurableObject<VaultEnv> {
     const text = typeof query === "string" ? query.slice(0, MAX_QUESTION_CHARS).trim() : "";
     try {
       if (!(await this.#memoryReady())) return REBUILDING;
+      if (asOf !== undefined && this.#beforeHistory(asOf)) return BEFORE_HISTORY;
       const hits =
         text === ""
           ? []
@@ -1402,6 +1427,7 @@ export class Vault extends DurableObject<VaultEnv> {
               reader: who.policy,
               includeArchived: options?.includeArchived === true,
               ownerOnly: options?.ownerOnly === true,
+              ...(asOf === undefined ? {} : { asOf }),
             }).slice(0, k);
       return { ok: true, ...this.#hitsOf(hits, who.policy) };
     } catch (error) {
@@ -1430,13 +1456,19 @@ export class Vault extends DurableObject<VaultEnv> {
         origin: provenanceLine(this.#memory, version, policy),
         version: hit.current ? version.blobSha.slice(0, 12) : null,
       };
-      return [{ note, start: bodyWithoutHeading(version.title, version.body).slice(0, 400) }];
+      return [
+        {
+          note,
+          current: hit.current,
+          start: bodyWithoutHeading(version.title, version.body).slice(0, 400),
+        },
+      ];
     });
     return {
       text: renderHits(
-        found.map(({ note, start }) => ({
+        found.map(({ note, current, start }) => ({
           ...note,
-          current: true,
+          current,
           start,
           provenance: note.origin,
         })),
@@ -1453,22 +1485,33 @@ export class Vault extends DurableObject<VaultEnv> {
   async readNote(
     name: string,
     path: string,
-    options: { offset?: number | null | undefined; maxChars?: number | null | undefined } = {},
+    options: {
+      offset?: number | null | undefined;
+      maxChars?: number | null | undefined;
+      asOf?: string | null | undefined;
+    } = {},
   ): Promise<ReadResult> {
     const notFound: ReadResult = { ok: false, reason: "not_found" };
     const who = this.#who(name);
     if (who === null) return { ok: false, reason: "unauthorized" };
     if (typeof path !== "string" || path.length > MAX_PATH_CHARS) return notFound;
     if (this.#backend() === null) return { ok: false, reason: "vault_off" };
+    const asOf = this.#asOfInstant(options?.asOf);
+    if (typeof asOf === "object") return asOf;
     const reader = who.policy;
     try {
       if (!(await this.#memoryReady())) return REBUILDING;
-      const version = this.#memory.current(path, { reader });
+      if (asOf !== undefined && this.#beforeHistory(asOf)) return BEFORE_HISTORY;
+      const version =
+        asOf === undefined
+          ? this.#memory.current(path, { reader })
+          : this.#memory.heldAt(path, asOf, { reader });
       // A queued removal already took the note out.
       if (version === null || this.#visible(path) === null) return notFound;
       const offset = Math.max(Math.floor(Number(options?.offset ?? 0)) || 0, 0);
       const links: { title: string; path: string }[] = [];
-      if (offset === 0) {
+      // A link resolves against the current notes, so a lookup of the past shows none (#110).
+      if (offset === 0 && asOf === undefined) {
         const seen = new Set([path]);
         for (const link of this.#memory.links(path, { reader })) {
           if (link.path === null || seen.has(link.path)) continue;
@@ -1477,7 +1520,7 @@ export class Vault extends DurableObject<VaultEnv> {
           if (target !== null) links.push({ title: target.title, path: link.path });
         }
       }
-      const shown = version.blobSha.slice(0, 12);
+      const shown = version.current ? version.blobSha.slice(0, 12) : null;
       const page = readPage(version, {
         offset,
         links,

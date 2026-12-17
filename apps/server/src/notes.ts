@@ -123,9 +123,16 @@ type Failure = { ok: false; reason: "unauthorized" | "vault_off" | "unavailable"
 
 /** What the core and the recall answer while the index is rebuilt in steps (#103). */
 export type Rebuilding = { ok: false; reason: "rebuilding" };
-type Invalid = { ok: false; reason: "invalid"; problems: string[] };
+export type Invalid = { ok: false; reason: "invalid"; problems: string[] };
 
-export type SearchResult = { ok: true; text: string; notes: NoteHit[] } | Failure | Invalid;
+/** An `asOf` outside the index's history (#110): at most the last 7 days, since its start. */
+export type BeforeHistory = { ok: false; reason: "before_history" };
+
+export type SearchResult =
+  | { ok: true; text: string; notes: NoteHit[] }
+  | Failure
+  | Invalid
+  | BeforeHistory;
 
 export type ReadResult =
   | {
@@ -133,12 +140,15 @@ export type ReadResult =
       path: string;
       text: string;
       nextOffset: number | null;
-      version: string;
+      /** Null for a version a lookup of the past shows and a later one replaced (#110). */
+      version: string | null;
       /** The page's `maxChars` cut it: the cap is below the page's room and the note goes on. */
       truncated: boolean;
     }
   | { ok: false; reason: "not_found" }
-  | Failure;
+  | Failure
+  | Invalid
+  | BeforeHistory;
 
 export type PendingResult = { ok: true; text: string; notes: PendingNote[] } | Failure;
 
