@@ -777,6 +777,8 @@ describe("what waited for the owner, in the report (#115)", () => {
     for (let round = 0; round < 3; round += 1) await runDurableObjectAlarm(stub);
     backend.branchHead = branchHead;
     const now = Date.now();
+    // A stop from 23:30 to 00:30 UTC, two days ago: it crosses midnight whatever the hour of the run.
+    const lateStop = now - 2 * DAY - (now % DAY) + 23 * 3_600_000 + 1_800_000;
     await runInDurableObject(stub, (_instance, state) => {
       const sql = state.storage.sql;
       sql.exec("UPDATE sync_stops SET started_at = ? WHERE ended_at IS NULL", now - DAY);
@@ -788,8 +790,8 @@ describe("what waited for the owner, in the report (#115)", () => {
         // One failed round, then no alarm for 40 minutes: a stop all the same.
         now - 4 * DAY,
         now - 4 * DAY + 2_400_000,
-        now - 2 * DAY,
-        now - 2 * DAY + 3_600_000,
+        lateStop,
+        lateStop + 3_600_000,
         now - 9 * DAY,
         now - 8 * DAY,
       );
@@ -803,11 +805,12 @@ describe("what waited for the owner, in the report (#115)", () => {
     await dueIn(stub, false);
     await twice(stub);
     const page = report(backend);
-    expect(page).toContain(`- from ${daysAgo(1)} to ${daysAgo(0)}: 3 failed rounds`);
-    expect(page).toContain(
-      `- from ${daysAgo(2)} to ${daysAgo(2)}: no good sync, with no failed round`,
-    );
     const dayOf = (at: number) => new Date(at).toISOString().slice(0, 10);
+    expect(page).toContain(`- from ${dayOf(now - DAY)} to ${daysAgo(0)}: 3 failed rounds`);
+    expect(dayOf(lateStop)).not.toBe(dayOf(lateStop + 3_600_000));
+    expect(page).toContain(
+      `- from ${dayOf(lateStop)} to ${dayOf(lateStop + 3_600_000)}: no good sync, with no failed round`,
+    );
     expect(page).toContain(
       `- from ${dayOf(now - 4 * DAY)} to ${dayOf(now - 4 * DAY + 2_400_000)}: 1 failed round\n`,
     );
