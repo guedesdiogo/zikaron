@@ -1041,3 +1041,58 @@ describe("replaced versions (#106)", () => {
     await keptAfterRoutine(stub);
   });
 });
+
+describe("feedback on notes, in the report (#112)", () => {
+  it("lists the wrong and stale signals on each note's current version (#112)", async () => {
+    const backend = vaultWith();
+    const stub = vault("ciclo-retorno");
+    await dueIn(stub, true);
+    const a = await stub.writeNote("builder", TOOL_AGENT, {
+      title: "A",
+      body: "Texto A.",
+      kind: "note",
+    });
+    const b = await stub.writeNote("builder", TOOL_AGENT, {
+      title: "B",
+      body: "Texto B.",
+      kind: "note",
+    });
+    if (!a.ok || !b.ok) throw new Error("not written");
+    expect((await stub.noteFeedback("builder", a.path, "wrong")).ok).toBe(true);
+    expect((await stub.noteFeedback("reader", a.path, "stale")).ok).toBe(true);
+    expect((await stub.noteFeedback("other", a.path, "helpful")).ok).toBe(true);
+    expect((await stub.noteFeedback("builder", b.path, "wrong")).ok).toBe(true);
+    // A row older than the report's window.
+    await rows(
+      stub,
+      "INSERT INTO feedback (client, path, version, signal, at) VALUES ('claude-code', ?, ?, 'wrong', ?)",
+      a.path,
+      a.version,
+      Date.now() - 8 * DAY,
+    );
+    // A new version of B: its signal was on the old one.
+    expect(
+      (
+        await stub.writeNote("builder", TOOL_AGENT, {
+          path: b.path,
+          version: b.version,
+          title: "B",
+          body: "Texto B, novo.",
+          kind: "note",
+        })
+      ).ok,
+    ).toBe(true);
+    await dueIn(stub, false);
+    await twice(stub);
+    const page = report(backend);
+    expect(page).toContain("## Feedback on notes");
+    const lines = page.split("\n").filter((line) => line.includes("wrong by"));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.endsWith("wrong by builder; stale by reader")).toBe(true);
+    expect(page).not.toContain("helpful by");
+    expect(page).not.toContain("claude-code");
+    expect(await rows(stub, "SELECT client FROM feedback WHERE client = 'claude-code'")).toEqual(
+      [],
+    );
+  });
+});

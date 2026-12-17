@@ -61,6 +61,7 @@ export const TABLE_KINDS: Readonly<Record<string, "forward" | "repaired" | "aged
   owner_changes: "aged",
   archived_tasks: "aged",
   sync_stops: "aged",
+  feedback: "aged",
   conflicts: "lost",
   owner_merges: "lost",
 };

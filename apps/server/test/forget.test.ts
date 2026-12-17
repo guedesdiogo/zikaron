@@ -41,6 +41,10 @@ describe("Vault forget", () => {
           path === bia ? "# Bia\n\nNova.\n" : "x",
         );
         state.storage.sql.exec("INSERT INTO authored (path, blob_sha) VALUES (?, 'sha')", path);
+        state.storage.sql.exec(
+          "INSERT INTO feedback (client, path, version, signal, at) VALUES ('alfa', ?, 'abcdef012345', 'wrong', 1)",
+          path,
+        );
       }
       // A hold whose file has already changed: nothing shows it anymore.
       state.storage.sql.exec(
@@ -57,7 +61,7 @@ describe("Vault forget", () => {
     // Its current files changed too: forgetting syncs before it rebuilds.
     backend.forcePush({ "README.md": "# Vault", [ana]: clean, [bia]: "# Bia\n\nNova.\n" });
     const logged = vi.spyOn(console, "log").mockImplementation(() => {});
-    expect(await stub.forget([ana])).toEqual({ ok: true, forgotten: 5, stillInVault: [ana] });
+    expect(await stub.forget([ana])).toEqual({ ok: true, forgotten: 6, stillInVault: [ana] });
     const lines = JSON.stringify(logged.mock.calls);
     logged.mockRestore();
     // The log carries only counts, never the paths.
@@ -71,12 +75,12 @@ describe("Vault forget", () => {
     expect(await sql(`SELECT body FROM versions WHERE path = '${ana}'`)).toEqual([
       { body: expect.not.stringContaining("girassol") },
     ]);
-    for (const table of ["queue", "conflicts", "held", "authored", "owner_merges"]) {
+    for (const table of ["queue", "conflicts", "held", "authored", "owner_merges", "feedback"]) {
       expect(await sql(`SELECT count(*) AS n FROM ${table} WHERE path = '${ana}'`)).toEqual([
         { n: 0 },
       ]);
     }
-    for (const table of ["conflicts", "authored", "owner_merges"]) {
+    for (const table of ["conflicts", "authored", "owner_merges", "feedback"]) {
       expect(await sql(`SELECT path FROM ${table}`)).toEqual([{ path: bia }]);
     }
     expect(await sql(`SELECT body FROM versions WHERE path = '${bia}'`)).toEqual([

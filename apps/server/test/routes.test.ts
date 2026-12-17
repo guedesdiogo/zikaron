@@ -316,6 +316,12 @@ describe("the /v1 API", () => {
     ["write", { source: "dono", title: "A", body: "B", kind: "note" }, "`source` must be owner"],
     ["forget", {}, "`path` is required"],
     ["archive", { path: "memory/notes/a.md" }, "`version` is required"],
+    ["feedback", { path: "memory/notes/a.md" }, "`signal` is required"],
+    [
+      "feedback",
+      { path: "memory/notes/a.md", signal: "wrong", version: 1 },
+      "`version` must be a string",
+    ],
   ])("refuses, with 400, a %s with %j", async (route, body, problem) => {
     const { status, body: answer } = await v1("builder", route, body);
     expect(status).toBe(400);
@@ -341,6 +347,9 @@ describe("the /v1 API", () => {
         .status,
     ).toBe(503);
     expect((await v1("builder", "pending")).status).toBe(503);
+    expect(
+      (await v1("builder", "feedback", { path: "memory/notes/a.md", signal: "wrong" })).status,
+    ).toBe(503);
     expect((await v1("builder", "core")).body).toEqual({
       text: "",
       tokens: 0,
@@ -448,6 +457,7 @@ describe("MCP", () => {
       "memory_write",
       "memory_forget",
       "memory_archive",
+      "memory_feedback",
       "memory_pending",
       "memory_status",
     ]);
@@ -465,7 +475,8 @@ describe("MCP", () => {
     expect(INSTRUCTIONS).toContain(
       "- memory_status says what waits for the owner and whether the memory works.",
     );
-    // The hints: only the three reads change nothing, and only memory_forget destroys.
+    expect(INSTRUCTIONS).toContain("memory_feedback");
+    // The hints: only the reads change nothing, and only memory_forget destroys.
     const reads = (title: string) => ({ title, readOnlyHint: true, openWorldHint: false });
     const writes = (title: string, destructiveHint: boolean) => ({
       title,
@@ -482,6 +493,13 @@ describe("MCP", () => {
       memory_write: writes("Write a note", false),
       memory_archive: writes("Archive a note", false),
       memory_forget: writes("Forget a note", true),
+      memory_feedback: {
+        title: "Feedback on a note",
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
     });
     // The descriptions teach how to write a note and give each tool's limits, from the constants.
     const described = (name: string) => tools.find((each) => each.name === name)?.description;
@@ -601,6 +619,7 @@ describe("MCP", () => {
       ["memory_write", { title: "A", body: "B", kind: "note", source: "agent" }],
       ["memory_forget", { path: "memory/notes/a.md" }],
       ["memory_archive", { path: "memory/notes/a.md", version: "0123456789ab" }],
+      ["memory_feedback", { path: "memory/notes/a.md", signal: "wrong" }],
       ["memory_pending", {}],
       ["memory_status", {}],
     ] as const) {

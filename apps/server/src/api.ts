@@ -143,6 +143,23 @@ const ROUTES: Record<string, (body: Body, vault: VaultStub, client: string) => P
         ),
       );
     },
+    async feedback(body, vault, client) {
+      const problems = fieldProblems(
+        body,
+        { path: "string", version: "string", signal: "string", context: "string" },
+        ["path", "signal"],
+      );
+      if (problems.length > 0) return invalid(...problems);
+      return answer(
+        await vault.noteFeedback(
+          client,
+          body.path as string,
+          body.signal as string,
+          body.version as string | null | undefined,
+          typeof body.context === "string" ? body.context : undefined,
+        ),
+      );
+    },
     async archive(body, vault, client) {
       const problems = fieldProblems(body, { path: "string", version: "string", ...CLAIM_FIELDS }, [
         "path",
