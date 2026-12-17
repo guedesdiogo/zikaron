@@ -528,7 +528,10 @@ async function putFile(path, text, sha, message) {
   return response.status;
 }
 
-/** #115: the status answers, and a privileged client's count leaves the outside note out. */
+/**
+ * #115 and #167: the status answers, a privileged client's count leaves the outside note out, and
+ * the count rises by builder's two new notes.
+ */
 async function statusAnswers(outsidePath) {
   const working = await until(120, async () => {
     const json = await status("reader");
@@ -544,6 +547,43 @@ async function statusAnswers(outsidePath) {
       (await status("builder")).pending === paths.length,
     );
   }
+  // The list holds at most 100 notes, so the count is checked by difference (#167). The notes'
+  // token is new on each run and outside the run's mark, so they stay out of its searches.
+  const token = `zqpend${RUN}`;
+  let before = null;
+  await until(60, async () => {
+    before = (await status("builder")).pending;
+    return typeof before === "number";
+  });
+  console.log(`info builder's pending count: ${before}`);
+  const fresh = [];
+  for (const n of [1, 2]) {
+    const written = await answered("builder", "/v1/write", {
+      source: "agent",
+      kind: "note",
+      evidence: `e2e:${RUN}:pendente`,
+      title: `${token} ${n}`,
+      body: `${token} ${n}`,
+    });
+    if (written.ok === true && written.action === "written") fresh.push(written.path);
+  }
+  let after = null;
+  const rose =
+    typeof before === "number" &&
+    (await until(30, async () => {
+      after = (await status("builder")).pending;
+      return after === before + 2;
+    }));
+  const now = await answered("builder", "/v1/pending", {});
+  const listedNow = Array.isArray(now.notes) ? now.notes.map((note) => note.path) : [];
+  const ok = fresh.length === 2 && rose && fresh.every((path) => listedNow.includes(path));
+  if (!ok) console.log(`info after: ${after}, written: ${fresh.length}`);
+  check("builder's pending count rises by its two new notes", ok);
+  // Step 6 pushes the owner's "yes" to GitHub, and a commit at the same time would get a 409.
+  check(
+    "builder's new pending notes reach the vault",
+    fresh.length === 2 && (await until(120, () => allInVault(fresh))),
+  );
 }
 
 /** #115: a note the owner pushes with conflict markers counts as held, and shows in the core. */
@@ -979,7 +1019,7 @@ async function main() {
   const outsidePath = outside.json?.path ?? "";
   const saidPath = said.json?.path ?? "";
 
-  // 2a. The status (#115): it answers, and builder's count leaves the outside note out.
+  // 2a. The status (#115, #167): it answers, builder's count leaves the outside note out, and rises by builder's new notes.
   await statusAnswers(outsidePath);
 
   // 3. A scheduled-routine context does not write.
