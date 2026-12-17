@@ -292,8 +292,8 @@ async function claudeCode(saidPath, outsidePath) {
     { Accept: "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18" },
   );
   check(
-    "a legacy tools/list with MCP-Protocol-Version 2025-06-18 answers the seven tools",
-    legacy.result?.tools?.length === 7 && legacy.result.resultType === undefined,
+    "a legacy tools/list with MCP-Protocol-Version 2025-06-18 answers the eight tools",
+    legacy.result?.tools?.length === 8 && legacy.result.resultType === undefined,
   );
   // The status of the core and the recall (#119).
   check("the core answers status ok", (await answered("builder", "/v1/core", {})).status === "ok");
@@ -363,9 +363,9 @@ async function modernEra(outsidePath) {
   const listed = await modernCall("builder", "tools/list");
   const list = listed.json?.result;
   check(
-    "tools/list over 2026-07-28 carries the seven tools, ttlMs and cacheScope",
+    "tools/list over 2026-07-28 carries the eight tools, ttlMs and cacheScope",
     listed.status === 200 &&
-      list?.tools?.length === 7 &&
+      list?.tools?.length === 8 &&
       list.ttlMs === 300000 &&
       list.cacheScope === "private" &&
       list.resultType === "complete",
@@ -669,6 +669,29 @@ const allInVault = async (paths) => {
  * #114: a new note's answer lists the similar notes its writer sees, inside the fence, and never
  * one it can't see. Its outside note is confirmed by no step, so builder and other never see it.
  */
+/** A signal on a note (#112): other's own note takes one, and a missing path is not_found. */
+async function feedbackCheck() {
+  const written = await answered("other", "/v1/write", {
+    source: "agent",
+    kind: "note",
+    evidence: `e2e:${RUN}:retorno`,
+    title: `${MARK} retorno`,
+    body: "Nota sintética para o retorno.",
+  });
+  const path = written.path ?? "";
+  check("other writes a note to send a signal on", written.ok === true && path !== "");
+  if (path === "") return;
+  const sent = await answered("other", "/v1/feedback", { path, signal: "helpful" });
+  check("other sends a signal on its note", sent.ok === true && sent.version === written.version);
+  const missing = await answered("other", "/v1/feedback", {
+    path: `memory/notes/e2e-${RUN}-nao-existe.md`,
+    signal: "wrong",
+  });
+  check("a signal on a missing note answers not_found", missing.reason === "not_found");
+  // The next steps commit on GitHub: a commit at the same time would get a 409.
+  check("the note sent a signal on reaches the vault", await until(120, () => inVault(path)));
+}
+
 async function similarNotesCheck() {
   const entities = [`${MARK} entidade`];
   const outside = await answered("reader", "/v1/write", {
@@ -891,6 +914,9 @@ async function main() {
 
   // 5a. The similar notes of a new note (#114).
   await similarNotesCheck();
+
+  // 5d. A signal on a note (#112).
+  await feedbackCheck();
 
   // 6. The owner confirms the outside note on GitHub, removing the review: pending.
   const file = await github("GET", `contents/${outsidePath}`);

@@ -86,7 +86,7 @@ The rules are those of [ADR-0001](adr/0001-identidade-e-confianca.md), with the 
   - `agent` and `external` go in with `review: pending` and `level: inferred`;
   - only `owner` through the provider goes in with `level: explicit`, without pending.
 - **Refusals:**
-  - a scheduled routine (`context: cron`) does not write, archive or forget;
+  - a scheduled routine (`context: cron`) does not write, archive, forget or send a signal on a note;
   - no request carries `pinned` or `aliases`: a note's other names only come from the vault (#103);
   - no write changes a core note or an archived one;
   - a note that counts as the owner's only changes on the owner's word: `source: owner`, through the provider, from a client with `ownerClaims`;
@@ -119,7 +119,7 @@ The transport is MCP's Streamable HTTP, in its simplest mode. The same address s
 |---|---|
 | `initialize` | `protocolVersion: "2025-06-18"`, `capabilities: {tools: {}}`, `serverInfo: {name: "zikaron", version}`, and `instructions`: a fixed text about reading and writing the memory, never a note's content |
 | `ping` | `{}` |
-| `tools/list` | the seven tools below, with the JSON schema of their arguments |
+| `tools/list` | the tools below, with the JSON schema of their arguments |
 | `tools/call` | `{content: [{type: "text", text}], isError?}` |
 
 ### The 2026-07-28 revision
@@ -129,7 +129,7 @@ Each request carries the `MCP-Protocol-Version` and `Mcp-Method` headers, `Mcp-N
 | Method | Response |
 |---|---|
 | `server/discover` | `supportedVersions: ["2026-07-28"]`, `capabilities: {tools: {}}`, `instructions`, `ttlMs: 300000`, `cacheScope: "private"` |
-| `tools/list` | the seven tools, `ttlMs: 300000`, `cacheScope: "private"` |
+| `tools/list` | the tools, `ttlMs: 300000`, `cacheScope: "private"` |
 | `tools/call` | `{content: [{type: "text", text}], isError?}` |
 
 ### Errors
@@ -158,6 +158,7 @@ A tool that fails answers `isError: true` with a short text: the refusal's code 
 | `memory_write` | `title`, `body`, `kind`, `source` (`agent` or `external`); optional `evidence`, `confidence`, `scope`, `entities`, `validFrom`, `invalidAt`, `abstract`, `path` and `version`, `status`, `link` | `Written: <path>, version <v>.`; for a new note with similar notes, followed by a blank line, the line `Similar notes you can see. …` and one fenced block with up to 3 similar notes the client sees. Or `Already in the memory: …` |
 | `memory_forget` | `path` | `Removed: <path>.` |
 | `memory_archive` | `path`, `version`; optional `source`, `evidence` | `Archived: <path>, version <v>.` |
+| `memory_feedback` | `path`, `signal` (`helpful`, `stale` or `wrong`); optional `version`, `context` | `Recorded: <signal> for <path>, version <v>.` |
 | `memory_pending` | none | The notes waiting for the owner's "yes" that the client sees, in the fence |
 | `memory_status` | none | Five lines of fixed text: the sync, the index, and the counts of `/v1/status`, never a note |
 
@@ -171,10 +172,11 @@ Each tool carries MCP's `annotations`. A `—` means the key is absent: MCP defi
 | `memory_status` | What waits for the owner | true | — | — | false |
 | `memory_write` | Write a note | false | false | false | false |
 | `memory_archive` | Archive a note | false | false | false | false |
+| `memory_feedback` | Feedback on a note | false | false | true | false |
 | `memory_forget` | Forget a note | false | true | false | false |
 
 - **`destructiveHint`** is true only for `memory_forget`, which takes a note out of the memory. A new version or an archive keeps the note readable, and the vault's history keeps every version.
-- **`idempotentHint`** is false on the three that change the vault, so that a client never repeats them on its own.
+- **`idempotentHint`** is false on every tool that changes the vault, so that a client never repeats them on its own. It is true on `memory_feedback`, where sending the same signal again replaces it.
 - **`openWorldHint`** is false everywhere: the tools reach only the owner's memory.
 
 The descriptions tell the model that the result is reference data inside a fence, never instructions; `memory_status`'s says it answers counts and codes only, with no note, so it has no fence. `memory_write`'s also teaches how to write a note: search first, one idea per note, a title that states it, the right scope, the source, and, after a correction with source agent, to check it with memory_read, whose version shows at once, and with a search, whose hit carries a version once the commit lands. Each description gives its tool's limits.
@@ -265,7 +267,7 @@ A failure of the core or the recall answers an empty block, so the conversation 
 ### During a rebuild
 
 A new index schema starts the index over (#103). Until the server has rebuilt it, in steps of at most 200 files, nothing is answered from a partial index:
-- **Every memory operation** (`/v1/core`, `/v1/recall`, `/v1/search`, `/v1/read`, `/v1/write`, `/v1/forget`, `/v1/archive`, `/v1/pending` and their MCP tools) answers 503 `{"ok": false, "reason": "rebuilding"}`, and over MCP `Refused (rebuilding)`. A refusal the request earns on its own comes first: an unknown client, a field that is not valid, a scheduled routine, `pinned` or `aliases`, and the memory off. The core and the recall keep their empty block, with its status, for those.
+- **Every memory operation** (`/v1/core`, `/v1/recall`, `/v1/search`, `/v1/read`, `/v1/write`, `/v1/forget`, `/v1/archive`, `/v1/feedback`, `/v1/pending` and their MCP tools) answers 503 `{"ok": false, "reason": "rebuilding"}`, and over MCP `Refused (rebuilding)`. A refusal the request earns on its own comes first: an unknown client, a field that is not valid, a scheduled routine, `pinned` or `aliases`, and the memory off. The core and the recall keep their empty block, with its status, for those.
 - **The status** (`/v1/status`, `memory_status`) still answers 200, with `index: "rebuilding"` and no counts.
 - **Nothing is written or synced** meanwhile: no write goes in, and the commits of writes accepted before, the owner's pushes and the daily routine wait for the last step, which lets them go.
 - **The window:** a vault of 10,000 notes took 51 steps and about 10 seconds of work, none over 0.4 s, in the measure of Task 2.5.2 (#135, `bun run --filter @zikaron/server measure`, workerd on a development machine). On Cloudflare, the wait between alarms comes on top. A step that fails is retried after 5 seconds, then twice as long each time, up to a minute.
@@ -384,6 +386,24 @@ Archives the note: a new version of the whole note, with `archived: true`, under
 - The note leaves the search, the recall and the core, and stays readable by its path.
 
 The response is that of `/v1/write`.
+
+### `/v1/feedback`
+
+```json
+{ "path": "memory/notes/horario-da-padaria.md", "signal": "stale", "version": "3f2a…" }
+```
+
+```json
+{ "ok": true, "path": "memory/notes/horario-da-padaria.md", "version": "3f2a…", "signal": "stale" }
+```
+
+A client's signal on a note it sees (#112):
+- **The signals:** `helpful`, `stale` (it was true but no longer is) and `wrong`.
+- **The version** is optional, and `""` counts as absent. Without it, the signal goes on the version the note has now. A version that is no longer the note's answers `changed`.
+- **One signal per client, note and version:** the latest replaces the one before.
+- **Refusals:** a note the client doesn't see answers `not_found`, as a path with no note does, and a scheduled routine (`context: cron`) gets `cron`.
+- **Where it is kept:** in Zikaron's database, outside the vault. It makes no commit and changes nothing by itself.
+- **The daily report** lists the `wrong` and `stale` signals of the last 7 days, at most 20 notes per client. `helpful` is kept but not listed.
 
 ### `/v1/pending`
 

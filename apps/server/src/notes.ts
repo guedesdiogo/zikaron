@@ -200,6 +200,17 @@ export type WriteNoteResult =
         | "archived";
     };
 
+/** What a client can say about a note (#112). */
+export const SIGNALS = ["helpful", "stale", "wrong"] as const;
+export type Signal = (typeof SIGNALS)[number];
+
+/** What a signal on a note answers. */
+export type FeedbackResult =
+  | { ok: true; path: string; version: string; signal: Signal }
+  | Invalid
+  | Failure
+  | { ok: false; reason: "not_found" | "changed" | "cron" };
+
 export type ForgetNoteResult =
   | { ok: true; path: string }
   | Failure

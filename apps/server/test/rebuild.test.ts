@@ -238,10 +238,15 @@ describe("the rebuild in steps (#103)", () => {
     expect(
       await v1("reader", "write", { title: "Nova", body: "Texto.", kind: "note", source: "agent" }),
     ).toEqual({ status: 503, body: { ok: false, reason: "rebuilding" } });
+    expect(await v1("reader", "feedback", { path, signal: "wrong" })).toEqual({
+      status: 503,
+      body: { ok: false, reason: "rebuilding" },
+    });
     const tools: [ClientName, string, Record<string, unknown>][] = [
       ["reader", "memory_write", { title: "Nova", body: "Texto.", kind: "note", source: "agent" }],
       ["reader", "memory_archive", { path, version: "0123456789ab" }],
       ["reader", "memory_forget", { path }],
+      ["reader", "memory_feedback", { path, signal: "wrong" }],
     ];
     for (const [client, name, args] of tools) {
       expect((await tool(client, name, args)).text, name).toMatch(/^Refused \(rebuilding\): /);
@@ -258,6 +263,7 @@ describe("the rebuild in steps (#103)", () => {
         reason,
       });
     }
+    expect((await v1("reader", "feedback", { path, signal: "useful" })).status).toBe(400);
     expect(await sql("SELECT id, path FROM queue ORDER BY id")).toEqual(queue);
     expect(backend.commitRequests).toHaveLength(commits);
   });

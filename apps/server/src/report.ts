@@ -7,6 +7,8 @@ import { type NoteRef, noteLink, pathCode } from "@zikaron/memory";
 /** Each list shows up to this, and each duplicates line up to that many notes, as in Kelpie. */
 const REPORT_ENTRIES = 200;
 const GROUP_NOTES = 10;
+/** The most notes of one client the feedback section lists (#112). */
+const FEEDBACK_PER_CLIENT = 20;
 
 /** How the report says why a write did not reach the vault. */
 const LOST_REASONS = {
@@ -43,6 +45,8 @@ export interface ReportFindings {
   /** Kelpie's cold notes and duplicates (`lifecycleFindings`), already in order. */
   cold: (NoteRef & { writtenAt: number })[];
   duplicates: { kind: "content" | "title"; notes: NoteRef[] }[];
+  /** The wrong and stale signals on each note's current version, one per client (#112). */
+  feedback: (NoteRef & { client: string; signal: "wrong" | "stale" })[];
 }
 
 const day = (at: number) => new Date(at).toISOString().slice(0, 10);
@@ -168,6 +172,46 @@ function pendingSection(pending: ReportFindings["pending"]): string | null {
   ].join("\n");
 }
 
+/**
+ * The wrong and stale signals of the last 7 days (#112), at most FEEDBACK_PER_CLIENT notes per
+ * client, so that one client can't push another's out of the list.
+ */
+function feedbackSection(feedback: ReportFindings["feedback"]): string | null {
+  const kept: ReportFindings["feedback"] = [];
+  const more = new Map<string, number>();
+  for (const client of [...new Set(feedback.map((row) => row.client))].sort()) {
+    const own = feedback
+      .filter((row) => row.client === client)
+      .sort((a, b) => (a.signal === b.signal ? byPath(a, b) : a.signal === "wrong" ? -1 : 1));
+    kept.push(...own.slice(0, FEEDBACK_PER_CLIENT));
+    if (own.length > FEEDBACK_PER_CLIENT) more.set(client, own.length - FEEDBACK_PER_CLIENT);
+  }
+  const notes = new Map<string, NoteRef & { wrong: string[]; stale: string[] }>();
+  for (const row of kept) {
+    const note = notes.get(row.path) ?? { path: row.path, title: row.title, wrong: [], stale: [] };
+    note[row.signal].push(row.client);
+    notes.set(row.path, note);
+  }
+  return section(
+    "Feedback on notes",
+    "The wrong and stale signals clients sent in the last 7 days on each note's current version, through memory_feedback, with the clients that sent them. Sorted by the number of wrong, then of stale, then by path. At most 20 notes per client. A signal changes nothing by itself: a note changes when the owner changes it.",
+    [
+      ...[...notes.values()]
+        .sort(
+          (a, b) =>
+            b.wrong.length - a.wrong.length || b.stale.length - a.stale.length || byPath(a, b),
+        )
+        .map((note) => {
+          const said = (["wrong", "stale"] as const)
+            .filter((signal) => note[signal].length > 0)
+            .map((signal) => `${signal} by ${[...note[signal]].sort().join(", ")}`);
+          return `- ${noteLink(note)}: ${said.join("; ")}`;
+        }),
+      ...[...more].map(([client, count]) => `- and ${count} more from ${client}`),
+    ],
+  );
+}
+
 function archivedSection(archived: ReportFindings["archived"]): string | null {
   return section(
     "Archived tasks",
@@ -218,6 +262,7 @@ export function memoryReport(findings: ReportFindings): string | null {
     changedSection(findings.changed),
     ownerClaimsSection(findings.ownerClaims),
     pendingSection(findings.pending),
+    feedbackSection(findings.feedback),
     archivedSection(findings.archived),
     ownersTasksSection(findings.ownersTasks),
     coldSection(findings.cold),

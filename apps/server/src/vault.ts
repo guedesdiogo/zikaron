@@ -56,6 +56,7 @@ import {
   CORE_TOKENS,
   type CoreResult,
   claimProblems,
+  type FeedbackResult,
   type ForgetNoteResult,
   given,
   MAX_CORE_TOKENS,
@@ -77,7 +78,9 @@ import {
   type RecallResult,
   SEARCH_K,
   type SearchResult,
+  SIGNALS,
   SIMILAR_LIMIT,
+  type Signal,
   type StatusResult,
   sameVersion,
   saysTheSame,
@@ -169,6 +172,7 @@ const PATH_TABLES = [
   "owner_merges",
   "owner_changes",
   "archived_tasks",
+  "feedback",
 ] as const;
 /** A failed step of a rebuild is retried after 5 seconds, then twice as long each time, up to a minute. */
 const REBUILD_RETRY_MS = 5_000;
@@ -252,6 +256,14 @@ CREATE TABLE IF NOT EXISTS sync_stops (
   started_at INTEGER NOT NULL,
   ended_at INTEGER,
   rounds INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS feedback (
+  client TEXT NOT NULL,
+  path TEXT NOT NULL,
+  version TEXT NOT NULL,
+  signal TEXT NOT NULL CHECK (signal IN ('helpful', 'stale', 'wrong')),
+  at INTEGER NOT NULL,
+  PRIMARY KEY (client, path, version)
 );
 `;
 
@@ -1769,6 +1781,64 @@ export class Vault extends DurableObject<VaultEnv> {
   }
 
   /**
+   * A client's signal on a note it sees (#112): helpful, stale or wrong, for the version it names
+   * or, without one, the version the note has now. One per client, note and version: saying it
+   * again replaces it. Kept outside the vault, it changes nothing by itself.
+   */
+  async noteFeedback(
+    name: string,
+    path: string,
+    signal: string,
+    version?: string | null,
+    context?: string,
+  ): Promise<FeedbackResult> {
+    const notFound: FeedbackResult = { ok: false, reason: "not_found" };
+    const who = this.#who(name);
+    if (who === null) return { ok: false, reason: "unauthorized" };
+    const { client, policy } = who;
+    // A scheduled routine doesn't write, and a signal writes to the owner's report.
+    if (context === "cron") return { ok: false, reason: "cron" };
+    if (!(SIGNALS as readonly string[]).includes(signal)) {
+      return {
+        ok: false,
+        reason: "invalid",
+        problems: ["`signal` must be helpful, stale or wrong"],
+      };
+    }
+    let expected: string | null = null;
+    if (version !== undefined && version !== null && version !== "") {
+      const checked = this.#versionProblem(version);
+      if (checked.problem !== null) {
+        return { ok: false, reason: "invalid", problems: [checked.problem] };
+      }
+      expected = checked.version;
+    }
+    if (typeof path !== "string" || path.length > MAX_PATH_CHARS) return notFound;
+    if (this.#backend() === null) return { ok: false, reason: "vault_off" };
+    try {
+      if (!(await this.#memoryReady())) return REBUILDING;
+      const found = this.#memory.current(path, { reader: policy });
+      const text = this.#visible(path);
+      if (found === null || text === null) return notFound;
+      const shown = noteVersionSync(text);
+      if (expected !== null && expected !== shown) return { ok: false, reason: "changed" };
+      this.#exec(
+        `INSERT INTO feedback (client, path, version, signal, at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (client, path, version) DO UPDATE SET signal = excluded.signal, at = excluded.at`,
+        client.name,
+        path,
+        shown,
+        signal,
+        Date.now(),
+      );
+      return { ok: true, path, version: shown, signal: signal as Signal };
+    } catch (error) {
+      console.error("Vault: recording feedback failed", errorName(error));
+      return { ok: false, reason: "unavailable" };
+    }
+  }
+
+  /**
    * Archives a note (#6): a whole new version of it with `archived: true`, by the same write rule,
    * from the version the reader saw. It leaves the search, the recall and the core, and stays
    * readable by its path.
@@ -2235,11 +2305,34 @@ export class Vault extends DurableObject<VaultEnv> {
    * window go first. A task the routine has just queued for archiving already counts as archived,
    * so tomorrow's report, with nothing new, is the same.
    */
+  /**
+   * The wrong and stale signals on each note's current version (#112). A row for an older version,
+   * for a path with no note now, or saying helpful is left out.
+   */
+  #feedbackFindings(): ReportFindings["feedback"] {
+    const found: ReportFindings["feedback"] = [];
+    for (const row of this.#exec<{
+      client: string;
+      path: string;
+      version: string;
+      signal: "wrong" | "stale";
+    }>(
+      "SELECT client, path, version, signal FROM feedback WHERE signal IN ('wrong', 'stale') ORDER BY path, client",
+    )) {
+      const text = this.#visible(row.path);
+      const current = this.#memory.current(row.path);
+      if (text === null || current === null || noteVersionSync(text) !== row.version) continue;
+      found.push({ path: row.path, title: current.title, client: row.client, signal: row.signal });
+    }
+    return found;
+  }
+
   #report(now: number, ownersTasks: readonly NoteRef[], archivedToday: boolean): void {
     const since = now - REPORT_WINDOW_MS;
     this.#exec("DELETE FROM owner_changes WHERE at < ?", since);
     this.#exec("DELETE FROM archived_tasks WHERE at < ?", since);
     this.#exec("DELETE FROM sync_stops WHERE ended_at < ?", since);
+    this.#exec("DELETE FROM feedback WHERE at < ?", since);
     const titled = (path: string) =>
       this.#memory.current(path)?.title ??
       path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "");
@@ -2267,6 +2360,7 @@ export class Vault extends DurableObject<VaultEnv> {
     const live = (note: NoteRef) => !archiving.has(note.path);
     const { cold, duplicates } = lifecycleFindings(this.#memory, { now, uses: new Map() });
     const page = memoryReport({
+      feedback: this.#feedbackFindings(),
       episodes: this.#episodeFindings(since),
       lost: this.#lostFindings(),
       held: this.#heldFindings(),

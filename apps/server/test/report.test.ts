@@ -14,6 +14,7 @@ const NONE: ReportFindings = {
   ownersTasks: [],
   cold: [],
   duplicates: [],
+  feedback: [],
 };
 const AT = Date.parse("2026-10-20T10:00:00Z");
 
@@ -161,6 +162,7 @@ describe("what waits for the owner, in the report (#115)", () => {
     archived: [{ path: "memory/tasks/z.md", title: "Z", at: AT }],
     ownersTasks: [{ path: "memory/tasks/w.md", title: "W" }],
     cold: [{ path: "memory/sessions/v.md", title: "V", writtenAt: AT }],
+    feedback: [{ path: "memory/notes/f.md", title: "F", client: "reader", signal: "wrong" }],
     duplicates: [
       {
         kind: "title",
@@ -174,7 +176,7 @@ describe("what waits for the owner, in the report (#115)", () => {
   const sectionOf = (page: string, heading: string) =>
     page.split("\n\n## ").find((part) => part.startsWith(heading)) ?? "";
 
-  it("opens with the vault's records, and keeps the ten sections in their order", () => {
+  it("opens with the vault's records, and keeps the eleven sections in their order", () => {
     const page = memoryReport(FULL) ?? "";
     expect(page).toContain(
       "Zikaron writes this page every day from the memory index and the vault's records, with links only.",
@@ -186,6 +188,7 @@ describe("what waits for the owner, in the report (#115)", () => {
       "## The owner's notes a client changed",
       "## Said by the owner, through the provider",
       '## Waiting for the "yes"',
+      "## Feedback on notes",
       "## Archived tasks",
       "## The owner's tasks to archive",
       "## Cold notes",
@@ -270,6 +273,33 @@ describe("what waits for the owner, in the report (#115)", () => {
         "- [[memory/notes/p2|P2]]: written on 2026-10-20",
       ].join("\n"),
     );
+  });
+
+  it("lists the wrong and stale signals, at most 20 notes per client (#112)", () => {
+    const numbered = Array.from({ length: 25 }, (_, i) => String(i + 1).padStart(2, "0"));
+    const feedback: ReportFindings["feedback"] = [
+      ...numbered.map((n) => ({
+        path: `memory/notes/n${n}.md`,
+        title: `N${n}`,
+        client: "builder",
+        signal: "wrong" as const,
+      })),
+      { path: "memory/notes/n03.md", title: "N03", client: "reader", signal: "stale" },
+      { path: "memory/notes/z.md", title: "Z", client: "other", signal: "wrong" },
+    ];
+    const lines = sectionOf(memoryReport({ ...NONE, feedback }) ?? "", "Feedback on notes")
+      .split("\n")
+      .filter((line) => line.startsWith("- "));
+    expect(lines).toEqual([
+      "- [[memory/notes/n03|N03]]: wrong by builder; stale by reader",
+      ...numbered
+        .slice(0, 20)
+        .filter((n) => n !== "03")
+        .map((n) => `- [[memory/notes/n${n}|N${n}]]: wrong by builder`),
+      "- [[memory/notes/z|Z]]: wrong by other",
+      "- and 5 more from builder",
+    ]);
+    expect(memoryReport({ ...NONE, feedback: [] })).toBeNull();
   });
 
   it("cuts each new list at 200", () => {
