@@ -801,6 +801,8 @@ describe("what waited for the owner, in the report (#115)", () => {
         LIFECYCLE_REPORT_PATH,
         now,
       );
+      // `retry_at` has passed: GitHub's retry alarm runs GitHub's round before the routine (#109).
+      sql.exec("UPDATE state SET value = '0' WHERE key = 'retry_at'");
     });
     await dueIn(stub, false);
     await twice(stub);
