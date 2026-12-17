@@ -61,7 +61,12 @@ describe("Vault forget", () => {
     // Its current files changed too: forgetting syncs before it rebuilds.
     backend.forcePush({ "README.md": "# Vault", [ana]: clean, [bia]: "# Bia\n\nNova.\n" });
     const logged = vi.spyOn(console, "log").mockImplementation(() => {});
+    const before = Date.now();
     expect(await stub.forget([ana])).toEqual({ ok: true, forgotten: 6, stillInVault: [ana] });
+    // The erasure's rebuild starts the history again: the past before it is gone (#110).
+    expect(
+      await stub.readNote("reader", ana, { asOf: new Date(before - 1).toISOString() }),
+    ).toEqual({ ok: false, reason: "before_history" });
     const lines = JSON.stringify(logged.mock.calls);
     logged.mockRestore();
     // The log carries only counts, never the paths.
