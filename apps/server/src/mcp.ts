@@ -1,6 +1,8 @@
 // A minimal MCP server, with no dependencies, over the Streamable HTTP transport: stateless, POST
 // only, and JSON responses (never SSE). Everything the model calls enters through the tool channel
 // (ADR-0001 §2), whose ceiling is `agent`: an `owner` from here is written as a pending conclusion.
+// It serves two eras of MCP on the same address (#147): the 2026-07-28 revision, where each request
+// carries its version, and the legacy revisions, which start with `initialize`.
 import { KINDS, oneLine, READ_PAGE_CHARS, STATUSES } from "@zikaron/memory";
 import { isObject, json, readJson } from "./http.ts";
 import type { Client } from "./identity.ts";
@@ -21,6 +23,25 @@ type Args = Record<string, unknown>;
 
 export const PROTOCOL_VERSION = "2025-06-18";
 export const SERVER_VERSION = "0.1.0";
+/** The revision where each request carries its version (#147). */
+export const MODERN_VERSION = "2026-07-28";
+/** The legacy revisions, which start with `initialize`: one in the header keeps a request legacy. */
+export const LEGACY_VERSIONS: readonly string[] = [
+  "2024-11-05",
+  "2025-03-26",
+  "2025-06-18",
+  "2025-11-25",
+];
+/** What a -32022 names: the modern revision and the one `initialize` answers, so the client can fall back. */
+export const SUPPORTED_VERSIONS = [MODERN_VERSION, PROTOCOL_VERSION];
+/** How long a client may keep the discovery and the tool list, in ms: they change only with a deploy. */
+export const LIST_TTL_MS = 300_000;
+const VERSION_KEY = "io.modelcontextprotocol/protocolVersion";
+const CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities";
+const SERVER_INFO_KEY = "io.modelcontextprotocol/serverInfo";
+const HEADER_MISMATCH = -32020;
+const UNSUPPORTED_VERSION = -32022;
+const SERVER_INFO = { name: "zikaron", version: SERVER_VERSION };
 
 const PARSE_ERROR = -32700;
 const INVALID_REQUEST = -32600;
@@ -383,9 +404,153 @@ const CALLS: Record<string, (args: Args, vault: VaultStub, client: string) => Pr
 
 type Id = string | number;
 
-const rpcError = (status: number, id: Id | null, code: number, message: string) =>
-  json(status, { jsonrpc: "2.0", id, error: { code, message } });
+const rpcError = (status: number, id: Id | null, code: number, message: string, data?: unknown) =>
+  json(status, {
+    jsonrpc: "2.0",
+    id,
+    error: data === undefined ? { code, message } : { code, message, data },
+  });
 const rpcResult = (id: Id, result: unknown) => json(200, { jsonrpc: "2.0", id, result });
+
+/** A header's value as the client meant it: `=?base64?…?=` decoded as UTF-8; a malformed one is null. */
+export function decodeHeaderValue(value: string | null): string | null {
+  if (value === null) return null;
+  if (!/^=\?base64\?.*\?=$/.test(value)) return value;
+  const payload = value.slice("=?base64?".length, -"?=".length);
+  try {
+    const binary = atob(payload);
+    // `atob` takes a payload without its padding or with spaces: only the canonical form passes.
+    if (btoa(binary) !== payload) return null;
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a request is of the 2026-07-28 era (#147). `initialize` never is. */
+function isModern(request: Request, method: string, params: Args): boolean {
+  if (method === "initialize") return false;
+  const header = request.headers.get("MCP-Protocol-Version");
+  if (header !== null) return !LEGACY_VERSIONS.includes(header);
+  return isObject(params._meta) && Object.hasOwn(params._meta, VERSION_KEY);
+}
+
+type Rejection = { status: number; code: number; message: string; data?: unknown };
+
+/**
+ * The first 2026-07-28 check a request fails, or null (#147). The headers come before the version,
+ * as in the Python SDK: a client whose headers disagree with its body is told so first.
+ */
+function modernRejection(request: Request, method: string, params: Args): Rejection | null {
+  const meta = params._meta;
+  if (
+    !isObject(meta) ||
+    !Object.hasOwn(meta, VERSION_KEY) ||
+    !Object.hasOwn(meta, CAPABILITIES_KEY)
+  ) {
+    return {
+      status: 400,
+      code: INVALID_PARAMS,
+      message: `params._meta must carry ${VERSION_KEY} and ${CAPABILITIES_KEY}`,
+    };
+  }
+  const version = meta[VERSION_KEY];
+  const header = request.headers.get("MCP-Protocol-Version");
+  // A null version in `_meta` would equal a missing header without the first test.
+  if (header === null || header !== version) {
+    return {
+      status: 400,
+      code: HEADER_MISMATCH,
+      message: "The MCP-Protocol-Version header doesn't match params._meta",
+    };
+  }
+  if (request.headers.get("Mcp-Method") !== method) {
+    return {
+      status: 400,
+      code: HEADER_MISMATCH,
+      message: "The Mcp-Method header doesn't match the method",
+    };
+  }
+  const name = params.name;
+  if (
+    method === "tools/call" &&
+    name !== undefined &&
+    name !== null &&
+    decodeHeaderValue(request.headers.get("Mcp-Name")) !== name
+  ) {
+    return {
+      status: 400,
+      code: HEADER_MISMATCH,
+      message: "The Mcp-Name header doesn't match params.name",
+    };
+  }
+  if (version !== MODERN_VERSION) {
+    return {
+      status: 400,
+      code: UNSUPPORTED_VERSION,
+      message: "Unsupported protocol version",
+      data: { supported: SUPPORTED_VERSIONS, requested: version },
+    };
+  }
+  return null;
+}
+
+/** A tool call, the same in both eras: null for a tool Zikaron doesn't have. */
+async function callTool(
+  params: Args,
+  vault: VaultStub,
+  client: string,
+): Promise<ToolResult | null> {
+  const name = params.name;
+  const call = typeof name === "string" && Object.hasOwn(CALLS, name) ? CALLS[name] : undefined;
+  if (call === undefined) return null;
+  const args = params.arguments ?? {};
+  if (!isObject(args)) {
+    return refusal({ reason: "invalid", problems: ["`arguments` must be an object"] });
+  }
+  return call(args, vault, client);
+}
+
+/** A result of 2026-07-28: complete, with the server's name in `_meta`. */
+const modernResult = (id: Id, result: object) =>
+  rpcResult(id, { ...result, resultType: "complete", _meta: { [SERVER_INFO_KEY]: SERVER_INFO } });
+
+/** A 2026-07-28 request, past the envelope's checks (#147). */
+async function handleModern(
+  request: Request,
+  id: Id,
+  method: string,
+  params: Args,
+  vault: VaultStub,
+  client: Client,
+): Promise<Response> {
+  const rejection = modernRejection(request, method, params);
+  if (rejection !== null) {
+    return rpcError(rejection.status, id, rejection.code, rejection.message, rejection.data);
+  }
+  switch (method) {
+    case "server/discover":
+      return modernResult(id, {
+        supportedVersions: [MODERN_VERSION],
+        capabilities: { tools: {} },
+        instructions: INSTRUCTIONS,
+        ttlMs: LIST_TTL_MS,
+        cacheScope: "private",
+      });
+    case "tools/list":
+      return modernResult(id, { tools: TOOLS, ttlMs: LIST_TTL_MS, cacheScope: "private" });
+    case "tools/call": {
+      const result = await callTool(params, vault, client.name);
+      return result === null
+        ? rpcError(200, id, INVALID_PARAMS, "Unknown tool")
+        : modernResult(id, result);
+    }
+    default:
+      // `ping` has no place in the 2026-07-28 schema.
+      return rpcError(404, id, METHOD_NOT_FOUND, "Method not found");
+  }
+}
 
 /**
  * A POST to `/mcp`: one JSON-RPC message per request. A notification, or a client's response, gets
@@ -421,12 +586,15 @@ export async function handleMcp(
     return rpcError(400, null, INVALID_REQUEST, "Invalid Request");
   }
   const params = isObject(message.params) ? message.params : {};
+  if (isModern(request, message.method, params)) {
+    return handleModern(request, id, message.method, params, vault, client);
+  }
   switch (message.method) {
     case "initialize":
       return rpcResult(id, {
         protocolVersion: PROTOCOL_VERSION,
         capabilities: { tools: {} },
-        serverInfo: { name: "zikaron", version: SERVER_VERSION },
+        serverInfo: SERVER_INFO,
         instructions: INSTRUCTIONS,
       });
     case "ping":
@@ -434,17 +602,10 @@ export async function handleMcp(
     case "tools/list":
       return rpcResult(id, { tools: TOOLS });
     case "tools/call": {
-      const name = params.name;
-      const call = typeof name === "string" && Object.hasOwn(CALLS, name) ? CALLS[name] : undefined;
-      if (call === undefined) return rpcError(200, id, INVALID_PARAMS, "Unknown tool");
-      const args = params.arguments ?? {};
-      if (!isObject(args)) {
-        return rpcResult(
-          id,
-          refusal({ reason: "invalid", problems: ["`arguments` must be an object"] }),
-        );
-      }
-      return rpcResult(id, await call(args, vault, client.name));
+      const result = await callTool(params, vault, client.name);
+      return result === null
+        ? rpcError(200, id, INVALID_PARAMS, "Unknown tool")
+        : rpcResult(id, result);
     }
     default:
       return rpcError(200, id, METHOD_NOT_FOUND, "Method not found");

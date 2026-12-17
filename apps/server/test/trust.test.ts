@@ -2,7 +2,17 @@
 // who reads what (§5), the write rule (§4, amended by ADR-0003) and the recall fence (§6).
 import { runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { flush, send, tool, useAccess, v1, vaultStub, vaultWith } from "./access.ts";
+import {
+  flush,
+  MODERN_META,
+  modernTool,
+  send,
+  tool,
+  useAccess,
+  v1,
+  vaultStub,
+  vaultWith,
+} from "./access.ts";
 
 beforeEach(async () => {
   await useAccess();
@@ -41,6 +51,20 @@ const FORGED = {
 };
 
 describe("identity (ADR-0001 §1)", () => {
+  it("over MCP 2026-07-28, clientInfo doesn't choose the client (#147)", async () => {
+    const backend = vaultWith();
+    const written = await modernTool(
+      "builder",
+      "memory_write",
+      { source: "agent", title: "Chave do cofre", body: "A chave fica no armário.", kind: "note" },
+      { ...MODERN_META, "io.modelcontextprotocol/clientInfo": { name: "reader", version: "0" } },
+    );
+    expect(written.isError).toBe(false);
+    const { path } = writtenAt(written.text);
+    await flush();
+    expect(backend.files()[path]).toContain("  client: builder\n  channel: tool\n");
+  });
+
   // `reader` has `ownerClaims`: a forgery that worked would make the note count as the owner's.
   it("a write records the client of the credential, whatever the request says", async () => {
     const backend = vaultWith();
@@ -297,9 +321,46 @@ describe("reading (ADR-0001 §5)", () => {
     expect(await found("builder", "chá hortelã")).toEqual([]);
     expect(((await v1("reader", "pending")).body.notes as { path: string }[])[0]?.path).toBe(path);
   });
+
+  it('over MCP 2026-07-28, "owner said" becomes a pending conclusion (#147)', async () => {
+    const backend = vaultWith();
+    const written = await modernTool("reader", "memory_write", {
+      source: "owner",
+      title: "Chá de camomila",
+      body: "O Tiago prefere chá de camomila.",
+      kind: "preference",
+    });
+    const { path } = writtenAt(written.text);
+    await flush();
+    const file = backend.files()[path] ?? "";
+    expect(file).toContain("level: inferred");
+    expect(file).toContain(
+      "  client: reader\n  channel: tool\n  source: agent\n  review: pending\n",
+    );
+    expect(await found("builder", "chá camomila")).toEqual([]);
+    expect(((await v1("reader", "pending")).body.notes as { path: string }[])[0]?.path).toBe(path);
+  });
 });
 
 describe("writing (ADR-0001 §4)", () => {
+  it("over MCP 2026-07-28, a scheduled routine doesn't write (#147)", async () => {
+    const backend = vaultWith();
+    expect(
+      await modernTool("reader", "memory_write", {
+        source: "agent",
+        context: "cron",
+        title: "Resumo",
+        body: "Um resumo.",
+        kind: "note",
+      }),
+    ).toEqual({
+      text: "Refused (cron): Scheduled routines do not write to the memory.",
+      isError: true,
+    });
+    await flush();
+    expect(backend.commitRequests).toHaveLength(0);
+  });
+
   it("a scheduled routine doesn't write or archive, and nothing is committed", async () => {
     const backend = vaultWith();
     const cron = { source: "owner", context: "cron", title: "Resumo", body: "Um resumo." };

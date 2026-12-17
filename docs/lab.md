@@ -75,6 +75,7 @@ The three test clients, in `ZIKARON_CLIENTS` (the fields are in [api.md](api.md#
 - a write with `context: cron` is refused;
 - `builder` does not see the outside note through read, search, recall, pending or MCP, and neither does `other`; `reader` does;
 - `builder` sees what the owner said, through `reader`'s `ownerClaims`;
+- MCP answers in both eras: `server/discover`, the list and a search in 2026-07-28, a legacy `tools/list` with the header, and 400 `-32022` for an unknown revision;
 - removing the `review: pending` on GitHub shows the outside note to `builder`, through the webhook;
 - a note written directly on GitHub reaches `builder`'s recall.
 

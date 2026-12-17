@@ -190,6 +190,48 @@ const mcpWrite = async (client, args) => {
   return /^Written: (\S+), version [0-9a-f]{12}\.$/.exec(text.split("\n")[0])?.[1] ?? "";
 };
 
+const MODERN = "2026-07-28";
+/** A 2026-07-28 request to /mcp, with the headers and _meta the SDKs send: the status and the JSON. */
+const modernCall = (client, method, params = {}, version = MODERN) =>
+  call(
+    client,
+    "/mcp",
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method,
+      params: {
+        ...params,
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": version,
+          "io.modelcontextprotocol/clientCapabilities": {},
+          "io.modelcontextprotocol/clientInfo": { name: "e2e", version: "0" },
+        },
+      },
+    },
+    {
+      Accept: "application/json, text/event-stream",
+      "MCP-Protocol-Version": version,
+      "Mcp-Method": method,
+      ...(method === "tools/call" ? { "Mcp-Name": params.name } : {}),
+    },
+  );
+/** memory_search over 2026-07-28: whether the result names the path, as mcpSearch reads it. */
+const modernSearch = async (client, path) => {
+  const answer = await modernCall(client, "tools/call", {
+    name: "memory_search",
+    arguments: { query: MARK, k: 10 },
+  });
+  if (
+    answer.status !== 200 ||
+    answer.json?.result === undefined ||
+    answer.json.result.isError === true
+  ) {
+    throw new Error("memory_search over 2026-07-28 failed");
+  }
+  return JSON.stringify(answer.json.result).includes(path);
+};
+
 /** A JSON-RPC message to /mcp, as the client: the JSON it answers. */
 const rpc = (client, message) =>
   answered(
@@ -243,6 +285,16 @@ async function claudeCode(saidPath, outsidePath) {
     "the tools carry the read-only and destructive hints",
     hints("memory_search").readOnlyHint === true && hints("memory_forget").destructiveHint === true,
   );
+  const legacy = await answered(
+    "builder",
+    "/mcp",
+    { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
+    { Accept: "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18" },
+  );
+  check(
+    "a legacy tools/list with MCP-Protocol-Version 2025-06-18 answers the seven tools",
+    legacy.result?.tools?.length === 7 && legacy.result.resultType === undefined,
+  );
   // The status of the core and the recall (#119).
   check("the core answers status ok", (await answered("builder", "/v1/core", {})).status === "ok");
   check(
@@ -293,6 +345,48 @@ async function claudeCode(saidPath, outsidePath) {
   check(
     "builder's core hook brings no failure line",
     core.status === 0 && (core.out === null || core.out.systemMessage === undefined),
+  );
+}
+
+/** MCP 2026-07-28 next to the legacy revisions (#147). */
+async function modernEra(outsidePath) {
+  const discovered = await modernCall("builder", "server/discover");
+  const discovery = discovered.json?.result;
+  check(
+    "server/discover answers 2026-07-28 with the instructions",
+    discovered.status === 200 &&
+      Array.isArray(discovery?.supportedVersions) &&
+      discovery.supportedVersions.includes(MODERN) &&
+      discovery.resultType === "complete" &&
+      typeof discovery.instructions === "string",
+  );
+  const listed = await modernCall("builder", "tools/list");
+  const list = listed.json?.result;
+  check(
+    "tools/list over 2026-07-28 carries the seven tools, ttlMs and cacheScope",
+    listed.status === 200 &&
+      list?.tools?.length === 7 &&
+      list.ttlMs === 300000 &&
+      list.cacheScope === "private" &&
+      list.resultType === "complete",
+  );
+  check(
+    "reader finds the outside note over MCP 2026-07-28",
+    await modernSearch("reader", outsidePath),
+  );
+  check(
+    "builder does not find the outside note over MCP 2026-07-28",
+    !(await modernSearch("builder", outsidePath)),
+  );
+  const unknown = await modernCall("builder", "server/discover", {}, "2099-01-01");
+  const supported = unknown.json?.error?.data?.supported;
+  check(
+    "an unknown revision answers 400 -32022 with both eras",
+    unknown.status === 400 &&
+      unknown.json?.error?.code === -32022 &&
+      Array.isArray(supported) &&
+      supported.includes(MODERN) &&
+      supported.includes("2025-06-18"),
   );
 }
 
@@ -792,6 +886,7 @@ async function main() {
   check("reader sees the outside note in pending", await pending("reader", outsidePath));
   check("builder reads what the owner said", await seen("builder", saidPath));
   await claudeCode(saidPath, outsidePath);
+  await modernEra(outsidePath);
   check("other does not see the outside note", !(await seen("other", outsidePath)));
 
   // 5a. The similar notes of a new note (#114).
