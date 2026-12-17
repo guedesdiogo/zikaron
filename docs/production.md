@@ -79,7 +79,7 @@ The first call that reaches a vault that never synced reads the whole vault from
 | 1,000 | 1,071 ms | 25: token 1, repository 1, ref 1, tree 1, GraphQL 21 | 2.3 MB |
 | 10,000 | 7,697 ms | 205: token 1, repository 1, ref 1, tree 1, GraphQL 201 | 23.2 MB |
 
-**GitHub's latency** for one GraphQL batch of 50 files, from the dev machine on 17/12/2026, over 21 calls that read this repository's own files: a median of 1,659 ms, and 2,598 ms for the slowest. The command, run with bash 4 or later and GNU `date`, from the repository's root:
+**GitHub's latency** for one GraphQL batch of 50 files, from the dev machine on 17/12/2026, over 21 calls that read this repository's own files: a median of 1,659 ms, and 2,598 ms for the slowest. The command needs bash 4 or later, GNU `date`, `gh` and `jq`. Save it as a file and run it with `bash <file>` from the repository's root: pasted into a terminal, its `set -e` would close the terminal on a failed call.
 
 ```bash
 set -euo pipefail
@@ -89,6 +89,7 @@ mapfile -t files < <(git ls-tree -r --name-only "$sha" | grep -E '\.(md|ts|mjs|j
   | grep -v -E '(^|/)\.' | grep -v -E '["\\]' | head -150)
 [ "${#files[@]}" -eq 150 ]
 samples=$(mktemp)
+trap 'rm -f "$samples"' EXIT
 for round in 1 2 3 4 5 6 7; do
   for start in 0 50 100; do
     q='query { repository(owner: "guedesdiogo", name: "zikaron") {'
@@ -117,7 +118,7 @@ So `W` = 7,697 + 201 × 2,598 + 12,000 ≈ 541,900 ms, about 9 minutes. With the
 
 **The verdict: it doesn't fit.** `W0` (7.7 s, under 15 s) and the calls (205, under 1,000) pass, but `W` is past Epic 2's 5-minute bound. #173 makes the first sync resume where it stopped, and it comes before the cutover (#21).
 
-The Worker's memory wasn't measured. A Worker has 128 MB, and a 10,000-note snapshot holds its 23 MB of text all at once. The snapshot's size is the only figure here.
+The Worker's memory wasn't measured. A Worker has 128 MB, and a 10,000-note snapshot holds all its text at once: 23 MB in UTF-8, which JavaScript keeps as UTF-16, so roughly twice that, besides GraphQL's answers. The snapshot's UTF-8 size is the only figure measured here.
 
 ## How a release goes out
 
