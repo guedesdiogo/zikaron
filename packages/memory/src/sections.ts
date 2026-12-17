@@ -7,7 +7,7 @@ export type EditKind = (typeof EDITS)[number];
 export interface SectionEdit {
   edit: string;
   /** The heading line of the section, as the note shows it: `## Hours`. */
-  heading?: string | null;
+  heading?: string | null | undefined;
   /** Markdown: the text to add, or the section's new text without its heading. */
   text: string;
 }
@@ -100,58 +100,70 @@ export function editProblems(edit: SectionEdit): string[] {
   return problems;
 }
 
+type Section = Scan["headings"][number];
+type Landing = { level: number; point: number; end: number } | { problem: string };
+
+/** Where the text goes in the body's lines, and the level of the section it lands in. */
+function landing(read: Scan, named: Heading | null, edit: SectionEdit, count: number): Landing {
+  const matches = named === null ? [] : read.headings.filter((each) => each.key === named.key);
+  if (edit.edit === "add_section") {
+    if (matches.length > 0) return { problem: "`heading` is already a section of the note" };
+    return { level: named?.level ?? 1, point: count, end: count };
+  }
+  if (named === null) return { level: 1, point: count, end: count };
+  if (matches.length === 0) {
+    return { problem: "`heading` names no section of the note: read it again" };
+  }
+  if (matches.length > 1) {
+    return {
+      problem: "`heading` names more than one section of the note: write the whole note instead",
+    };
+  }
+  const section = matches[0] as Section;
+  const end =
+    read.headings.find((each) => each.line > section.line && each.level <= section.level)?.line ??
+    count;
+  const point = edit.edit === "replace_section" ? section.line + 1 : end;
+  return { level: section.level, point, end };
+}
+
+function textProblem(text: string, level: number): string | null {
+  const inserted = scan(text);
+  if (inserted.comment || inserted.open) {
+    return "`text` holds a comment or leaves a code block open";
+  }
+  if (inserted.headings.some((each) => each.level <= level)) {
+    return "`text` may only hold headings deeper than the section it goes in";
+  }
+  return null;
+}
+
 /** The body with the edit applied, or the one problem that stops it. Call it only with no editProblems. */
 export function editBody(
   body: string,
   edit: SectionEdit,
 ): { ok: true; body: string } | { ok: false; problem: string } {
-  const refuse = (problem: string) => ({ ok: false as const, problem });
   const read = scan(body);
   if (read.comment || read.open) {
-    return refuse(
-      "the note has a comment, or ends inside a code block: write the whole note instead",
-    );
+    return {
+      ok: false,
+      problem: "the note has a comment, or ends inside a code block: write the whole note instead",
+    };
   }
   const lines = body.split("\n");
   const named =
     typeof edit.heading === "string" && edit.heading !== "" ? heading(edit.heading) : null;
-  const matches = named === null ? [] : read.headings.filter((each) => each.key === named.key);
-  let level = 1;
-  let point = lines.length;
-  let end = lines.length;
-  if (edit.edit === "add_section") {
-    if (matches.length > 0) return refuse("`heading` is already a section of the note");
-    level = named?.level ?? 1;
-  } else if (named !== null) {
-    if (matches.length === 0)
-      return refuse("`heading` names no section of the note: read it again");
-    if (matches.length > 1) {
-      return refuse(
-        "`heading` names more than one section of the note: write the whole note instead",
-      );
-    }
-    const section = matches[0] as Scan["headings"][number];
-    level = section.level;
-    end =
-      read.headings.find((each) => each.line > section.line && each.level <= section.level)?.line ??
-      lines.length;
-    point = edit.edit === "replace_section" ? section.line + 1 : end;
-  }
+  const place = landing(read, named, edit, lines.length);
+  if ("problem" in place) return { ok: false, problem: place.problem };
   const text = edit.text.replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd();
-  const inserted = scan(text);
-  if (inserted.comment || inserted.open) {
-    return refuse("`text` holds a comment or leaves a code block open");
-  }
-  if (inserted.headings.some((each) => each.level <= level)) {
-    return refuse("`text` may only hold headings deeper than the section it goes in");
-  }
+  const problem = textProblem(text, place.level);
+  if (problem !== null) return { ok: false, problem };
   const block =
     edit.edit === "add_section" && named !== null
       ? `${"#".repeat(named.level)} ${named.text.replace(/\s+/g, " ")}\n\n${text}`
       : text;
-  const head = lines.slice(0, point).join("\n").trimEnd();
-  const tail = lines.slice(end).join("\n");
-  let result = head === "" ? block : `${head}\n\n${block}`;
-  if (tail !== "") result += `\n\n${tail}`;
-  return { ok: true, body: result };
+  const head = lines.slice(0, place.point).join("\n").trimEnd();
+  const tail = lines.slice(place.end).join("\n");
+  const result = head === "" ? block : `${head}\n\n${block}`;
+  return { ok: true, body: tail === "" ? result : `${result}\n\n${tail}` };
 }
