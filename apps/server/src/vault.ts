@@ -854,8 +854,13 @@ export class Vault extends DurableObject<VaultEnv> {
     if (this.#armed) recoveryDoor(this.ctx).restart();
   }
 
-  /** Sets the alarm for now: the restarted object syncs at once. */
+  /**
+   * Sets the alarm for now: the restarted object syncs at once. It also ends GitHub's wait: a
+   * restored database may carry a later `retry_at`, which would leave this alarm to local work
+   * (#109).
+   */
   async wake(): Promise<void> {
+    this.#set("retry_at", "0");
     await this.ctx.storage.setAlarm(Date.now());
   }
 
@@ -902,6 +907,18 @@ export class Vault extends DurableObject<VaultEnv> {
       this.#failed("index");
       console.error("Vault: the index couldn't catch up", errorName(error));
     }
+    // While the retry waits, an alarm that comes for local work runs only that work, and
+    // GitHub's round waits for `retry_at` (#109). With no local work due, it tries GitHub, as
+    // before.
+    const now = Date.now();
+    if (now < Number(this.#get("retry_at") ?? "0") && this.#localDueAt() <= now) {
+      try {
+        await this.#serialize(() => this.#lifecycle());
+      } finally {
+        await this.#alarmWhileRetrying();
+      }
+      return;
+    }
     try {
       await this.#serialize(() => this.#flush());
       await this.#serialize(() => this.#sync());
@@ -925,6 +942,13 @@ export class Vault extends DurableObject<VaultEnv> {
       });
       // The retry replaces any sooner alarm: while GitHub fails, writes and pushes wait for it.
       await this.ctx.storage.setAlarm(retryAt);
+      // Local work still runs at its own time (#109): what the routine queues waits for GitHub's
+      // next good round, like any write. The alarm then comes for local work, if it is sooner.
+      try {
+        await this.#serialize(() => this.#lifecycle());
+      } finally {
+        await this.#alarmWhileRetrying();
+      }
       return;
     }
     // The daily routine comes after the GitHub work and fails on its own: the writes are already
@@ -2215,10 +2239,11 @@ export class Vault extends DurableObject<VaultEnv> {
   }
 
   /**
-   * Once a day, after the GitHub work: the archive of the ended tasks, the report, and the drop of
-   * the versions replaced more than a week before (#106). It reads the index at the head; if it
-   * can't bring the index there, it tries again on the next alarm. Any other failure waits for the
-   * next day, and the log says only the error's name.
+   * Once a day, after GitHub's round, or alone while the retry waits (#109): the archive of
+   * the ended tasks, the report, and the drop of the versions replaced more than a week before
+   * (#106). It reads the index at the head; if it can't bring the index there, it tries again on
+   * the next alarm. Any other failure waits for the next day, and the log says only the error's
+   * name.
    */
   async #lifecycle(): Promise<void> {
     if (this.#gateClosed()) return;
@@ -2492,6 +2517,28 @@ export class Vault extends DurableObject<VaultEnv> {
     const when = Math.max(at, Number(this.#get("retry_at") ?? "0"));
     const current = await this.ctx.storage.getAlarm();
     if (current === null || current > when) await this.ctx.storage.setAlarm(when);
+  }
+
+  /**
+   * When the alarm's local work, which calls GitHub nowhere, is next due (#109). Today it is only
+   * the daily routine. Epic 4's background work adds its own due time here, and its step next to
+   * the routine's on the local paths of `alarm()`.
+   */
+  #localDueAt(): number {
+    return Number(this.#get("lifecycle_after") ?? "0");
+  }
+
+  /**
+   * The alarm while the retry waits (#109): `retry_at`, or local work's due time when it comes
+   * first. A due time already past means the local work couldn't run: it tries again a reconcile
+   * later, never at once, so the alarm can't loop. It replaces any alarm set meanwhile, as GitHub's
+   * retry alarm always did; `wake()` clears `retry_at`, so its alarm still comes at once.
+   */
+  async #alarmWhileRetrying(): Promise<void> {
+    const now = Date.now();
+    const retryAt = Number(this.#get("retry_at") ?? "0");
+    const due = this.#localDueAt();
+    await this.ctx.storage.setAlarm(Math.min(retryAt, due > now ? due : now + RECONCILE_MS));
   }
 
   async #branch(backend: VaultBackend): Promise<string> {
