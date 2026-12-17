@@ -68,6 +68,57 @@ No value below goes into the repo or through a chat. The Actions log shows the v
 7. **Publish the same tag again.** The vars only go in with a deploy. So, on the operator's order: `gh workflow run producao.yml --ref main -f tag=v0.1.0`. The `critico` warning's range comes out empty, and nothing is warned.
 8. **Push webhook from `kelpie-vault` to `zikaron`.** The design is that of `scripts/webhook-lab.sh`: the secret is generated and written on both sides, without printing it. Today's script writes only to `lab-zikaron`; the production version is step 4 of Story 1.9 (#21).
 
+## The first sync
+
+The first call that reaches a vault that never synced reads the whole vault from GitHub, in that same call (`#ready()` in `apps/server/src/vault.ts`). One REST call lists the tree, then GraphQL reads the files in batches of 50, one batch after another. A failure anywhere starts it over on the next call, and every other call waits behind it (#169).
+
+**The measure.** `bun run --filter @zikaron/server measure` runs `apps/server/test/measure/first-sync.measure.ts`. It syncs synthetic vaults through the real GitHub backend, over a fake GitHub that answers at once. These numbers are wall time in workerd, on the dev machine, on 17/12/2026:
+
+| Notes | The first call (`W0`) | Calls | Snapshot |
+|---|---|---|---|
+| 1,000 | 1,071 ms | 25: token 1, repository 1, ref 1, tree 1, GraphQL 21 | 2.3 MB |
+| 10,000 | 7,697 ms | 205: token 1, repository 1, ref 1, tree 1, GraphQL 201 | 23.2 MB |
+
+**GitHub's latency** for one GraphQL batch of 50 files, from the dev machine on 17/12/2026, over 21 calls that read this repository's own files: a median of 1,659 ms, and 2,598 ms for the slowest. The command, run with bash 4 or later and GNU `date`, from the repository's root:
+
+```bash
+set -euo pipefail
+git fetch origin
+sha=$(git rev-parse origin/main)
+mapfile -t files < <(git ls-tree -r --name-only "$sha" | grep -E '\.(md|ts|mjs|json|jsonc|yml)$' \
+  | grep -v -E '(^|/)\.' | grep -v -E '["\\]' | head -150)
+[ "${#files[@]}" -eq 150 ]
+samples=$(mktemp)
+for round in 1 2 3 4 5 6 7; do
+  for start in 0 50 100; do
+    q='query { repository(owner: "guedesdiogo", name: "zikaron") {'
+    for i in $(seq 0 49); do
+      q+=" f$i: object(expression: \"$sha:${files[$((start + i))]}\") { ... on Blob { text isTruncated byteSize } }"
+    done
+    q+=' } }'
+    t0=$(date +%s%N)
+    out=$(gh api graphql -f query="$q")
+    t1=$(date +%s%N)
+    [ "$(printf '%s' "$out" | jq '[.data.repository[] | select(. != null)] | length')" -eq 50 ]
+    echo $(( (t1 - t0) / 1000000 )) >> "$samples"
+  done
+done
+sort -n "$samples" | awk '{ a[NR] = $1 } END { print "calls", NR, "median", a[int(NR / 2) + 1], "slowest", a[NR] }'
+```
+
+After #54 moves the repository to the organization, the query's `owner` is the organization's name.
+
+**The estimate.** For 10,000 notes, `W = W0 + G × L + 4 × 3,000 ms`, where:
+- `G` is the GraphQL calls;
+- `L` is the slowest call;
+- the four REST calls take an assumed 3 seconds each.
+
+So `W` = 7,697 + 201 × 2,598 + 12,000 ≈ 541,900 ms, about 9 minutes. With the median in place of the slowest call, it is still about 5.9 minutes.
+
+**The verdict: it doesn't fit.** `W0` (7.7 s, under 15 s) and the calls (205, under 1,000) pass, but `W` is past Epic 2's 5-minute bound. #173 makes the first sync resume where it stopped, and it comes before the cutover (#21).
+
+The Worker's memory wasn't measured. A Worker has 128 MB, and a 10,000-note snapshot holds its 23 MB of text all at once. The snapshot's size is the only figure here.
+
 ## How a release goes out
 
 Only on the operator's order. The agent, with that order in the turn:
