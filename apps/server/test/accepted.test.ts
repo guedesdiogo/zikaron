@@ -667,6 +667,8 @@ describe("an outside edit crosses a queued version (case 6)", () => {
     await expectIndexFollows(stub);
     // 6. The next routine writes the report, and the next alarm commits it.
     restore();
+    // `retry_at` has passed: GitHub's retry alarm runs GitHub's round before the routine (#109).
+    await rows(stub, "UPDATE state SET value = '0' WHERE key = 'retry_at'");
     await putOff(false);
     await runDurableObjectAlarm(stub);
     await runDurableObjectAlarm(stub);
@@ -802,6 +804,12 @@ describe("an index step that throws (case 10)", () => {
     const stub = vault("passo-falha-sync");
     await stub.read("README.md");
     const head = await stateOf(stub, "index_head");
+    // The routine is put off: this test is about the sync's index step (#109).
+    await rows(
+      stub,
+      "INSERT OR REPLACE INTO state (key, value) VALUES ('lifecycle_after', ?)",
+      `${Date.now() + 10 * DAY}`,
+    );
     backend.push({
       "memory/people/carla.md": "# Carla\n\nMora em Braga.\n",
       // A removal, and a new file with conflict markers, which nothing shows.
@@ -1031,6 +1039,8 @@ describe("the daily report (case 12)", () => {
     await runDurableObjectAlarm(stub);
     expect(await rows(stub, "SELECT reason FROM conflicts")).toEqual([{ reason: "owner_won" }]);
     restore();
+    // `retry_at` has passed: GitHub's retry alarm runs GitHub's round before the routine (#109).
+    await rows(stub, "UPDATE state SET value = '0' WHERE key = 'retry_at'");
     await putOff(false);
     await runDurableObjectAlarm(stub);
     await runDurableObjectAlarm(stub);

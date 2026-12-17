@@ -4,6 +4,7 @@
 - Date: 2026-12-16
 - Issue: [#106](https://github.com/guedesdiogo/zikaron/issues/106)
 - Amends: [ADR-0010](0010-a-note-counts-when-accepted.md) §6
+- Amended by: [ADR-0013](0013-the-routine-runs-while-github-fails.md), the routine runs at its own time while GitHub fails, which amends "The routine runs only after a flush and a sync that succeeded in the same alarm."
 - Accepted by delegation of the owner, with the plan of #106, in [the comment «Aprovado pelo agente»](https://github.com/guedesdiogo/zikaron/issues/106#issuecomment-7787048831)
 
 ## Context
