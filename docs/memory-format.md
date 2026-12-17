@@ -688,7 +688,7 @@ Every note that the recall or the core shows says, on the line right below its o
 
 ### The daily routine
 
-Zikaron's lifecycle (#17) takes the place of Kelpie's [daily report](#the-daily-report). Once a day, the vault's alarm runs the routine: after GitHub's round, or alone while GitHub fails (#109). What it writes goes out on GitHub's next good round, like any write. It archives the closed tasks and writes the report. It calls no model and never deletes a note.
+Zikaron's lifecycle (#17) takes the place of Kelpie's [daily report](#the-daily-report). Once a day, the vault's alarm runs the routine: after GitHub's round, or alone while GitHub fails (#109). What it writes goes out on GitHub's next good round, like any write. It archives the closed tasks, writes the report and refreshes the planner's statistics. It calls no model and never deletes a note.
 - **The server itself writes:** the `zikaron` client, which no client in the configuration can have. The routine uses the usual queue, and the commit carries the `Zikaron-Client: zikaron` trailer.
 - **The task archive** (Q5): every current `task` and `delegation` with `status: done`, or whose date is more than 90 days past, gets a version with `archived: true`.
   - The date is the `valid_from`, else when the note was written, as in Kelpie's `writtenAt`.
@@ -713,6 +713,7 @@ Zikaron's lifecycle (#17) takes the place of Kelpie's [daily report](#the-daily-
 - **The same findings write the same page,** without a time: a day without news makes no commit, and without findings the page goes away.
   - A task the routine has just queued already counts as archived.
   - On an archive day, the report goes in the same commit.
+- **The planner's statistics** (#171): last, the routine runs `PRAGMA optimize=0x10002`, which writes SQLite's `sqlite_stat1` for each table never analyzed or whose row count changed tenfold. The table holds counts only, and a failure is the routine's, as below.
 - **A failure** leaves only the error's name in the log, and the routine waits for the next day. When GitHub works, the clients' writes already went out in the same alarm, before it.
   - Without the clients' configuration, nothing is archived, and the report goes out anyway.
   - The owner's "forget" (`forget`) takes the report off the queue, and the routine runs again on the next alarm.

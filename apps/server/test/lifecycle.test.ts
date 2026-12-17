@@ -7,6 +7,7 @@ import { FakeVaultBackend } from "@zikaron/vault/fake";
 import { describe, expect, it, vi } from "vitest";
 import { replaceBackendForTesting } from "../src/index.ts";
 import type { MemoryWriteInput, NoteClaim } from "../src/notes.ts";
+import { recoveryTables, TABLE_KINDS } from "../src/recovery.ts";
 
 const DAY = 86_400_000;
 const vault = (name: string) => env.VAULT.getByName(name);
@@ -1099,5 +1100,32 @@ describe("feedback on notes, in the report (#112)", () => {
     expect(await rows(stub, "SELECT client FROM feedback WHERE client = 'claude-code'")).toEqual(
       [],
     );
+  });
+});
+
+describe("the planner's statistics (#171)", () => {
+  it("the routine keeps the planner's statistics and the recovery's tables (#171)", async () => {
+    vaultWith({
+      "memory/notes/um.md": "# Um\n\nTexto.\n",
+      "memory/notes/dois.md": "# Dois\n\nVer [[um]].\n",
+    });
+    const stub = vault("ciclo-estatisticas");
+    // The first sync, before any routine.
+    await stub.read("README.md");
+    expect(
+      await rows(stub, "SELECT name FROM sqlite_master WHERE name LIKE 'sqlite_stat%'"),
+    ).toEqual([]);
+    await twice(stub);
+    const [stats] = (await rows(
+      stub,
+      "SELECT count(*) AS n FROM sqlite_stat1 WHERE tbl = 'versions'",
+    )) as { n: number }[];
+    expect(stats?.n).toBeGreaterThanOrEqual(1);
+    // SQLite's own table is not one of the recovery's: each of those still has its kind.
+    const tables = await runInDurableObject(stub, (_instance, state) =>
+      recoveryTables(state.storage.sql),
+    );
+    expect(tables.filter((name) => name.startsWith("sqlite_"))).toEqual([]);
+    expect(tables.filter((name) => !(name in TABLE_KINDS))).toEqual([]);
   });
 });
