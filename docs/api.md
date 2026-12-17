@@ -155,8 +155,8 @@ A tool that fails answers `isError: true` with a short text: the refusal's code 
 
 | Tool | Arguments | Answers |
 |---|---|---|
-| `memory_search` | `query`; `k` (1 to 10, default 3); `includeArchived`; `ownerOnly`; `asOf` | The notes in the fence, best first, each with kind, scope, origin and version |
-| `memory_read` | `path`; `offset`; `maxChars`; `asOf` | One page of the note in the fence, up to 9,500 characters, with the version and, on the first page, the links the reader sees |
+| `memory_search` | `query`; `k` (1 to 10, default 3); `includeArchived`; `ownerOnly`; `asOf` (`exposed` clients only) | The notes in the fence, best first, each with kind, scope, origin and version |
+| `memory_read` | `path`; `offset`; `maxChars`; `asOf` (`exposed` clients only) | One page of the note in the fence, up to 9,500 characters, with the version and, on the first page, the links the reader sees |
 | `memory_write` | `title`, `body`, `kind`, `source` (`agent` or `external`); optional `evidence`, `confidence`, `scope`, `entities`, `validFrom`, `invalidAt`, `abstract`, `path` and `version`, `status`, `link` | `Written: <path>, version <v>.`; for a new note with similar notes, followed by a blank line, the line `Similar notes you can see. …` and one fenced block with up to 3 similar notes the client sees. Or `Already in the memory: …` |
 | `memory_edit` | `path`, `version`, `edit` (`append`, `add_section` or `replace_section`), `text`; optional `heading`, `source` (`agent` or `external`), `evidence`, `context` | `Edited: <path>, version <v>.`, or `Already in the memory: …` |
 | `memory_forget` | `path` | `Removed: <path>.` |
@@ -307,13 +307,13 @@ With `ownerOnly: true`, only the notes whose origin line would say `origin: owne
 
 `version` is `null` only for a hit that is no longer the note's current version.
 
-**`asOf`** (#110) searches what the memory held at an instant instead of now. The value is a date (`YYYY-MM-DD`, the start of that day in UTC) or a date-time with its offset. A note replaced since says `replaced since`, and its `version` is `null`. A search of the past:
+**`asOf`** (#110) searches what the memory held at an instant instead of now. The value is a date (`YYYY-MM-DD`, the start of that day in UTC) or a date-time with its offset. Only a client that reads outside content (`exposed`) gets an answer, since it sees every version. Once the request is well-formed, any other client gets `{"ok": false, "reason": "as_of_not_allowed"}` before anything else, whatever the note, the query, the value or the state of the memory. A note replaced since says `replaced since`, and its `version` is `null`. A search of the past:
 - looks by text and entities only, and drops month names, weekday names and years from the words it searches by;
 - keeps the notes whose `invalid_at` has passed since;
 - leaves out a note archived now unless `includeArchived` asks for it, and a note merged into another;
-- leaves out a note whose path was removed since, by a "forget" or by the owner, and a note the client doesn't see now.
+- leaves out a note whose path was removed since, by a "forget" or by the owner.
 
-An `asOf` that isn't valid, or is in the future, is `invalid`, during a rebuild too. The history keeps at most the last 7 days, since the daily routine drops older replaced versions ([ADR-0012](adr/0012-replaced-versions-for-a-week.md)), and starts again at the end of each rebuild of the index. An `asOf` outside it answers `before_history`. An edit doesn't take text out of the past: the version from before stays readable with `asOf` for 7 days. The owner's erasure takes it out.
+For an `exposed` client, an `asOf` that isn't valid, or is in the future, is `invalid`, during a rebuild too. The history keeps at most the last 7 days, since the daily routine drops older replaced versions ([ADR-0012](adr/0012-replaced-versions-for-a-week.md)), and starts again at the end of each rebuild of the index. An `asOf` outside it answers `before_history`. An edit doesn't take text out of the past: the version from before stays readable with `asOf` for 7 days. The owner's erasure takes it out.
 
 ### `/v1/read`
 
@@ -332,7 +332,7 @@ The page states:
 
 `maxChars` (#121) caps the characters of the note's body on the page, after escaping. It is floored, a value below 1 counts as 1, and a value at or above the page's room changes nothing; a value that is not a number is `invalid`. A page always moves on by at least one character, so a cap of 1 over an emoji shows the emoji. `truncated` is true when the cap is below the page's room and the note continues; over MCP, that page's footer says `Truncated: read again with offset N.` in place of `Continues: …`.
 
-**`asOf`** reads the version held then, under the same rules as `/v1/search`. The page has no links, and a version replaced since says `replaced since`, with `version` `null`. A note that didn't exist yet, was removed since, or isn't visible to the client then or now answers `not_found`, as a missing note does. Reads at other instants can still show when the note held a version the client doesn't see, never its text or origin.
+**`asOf`** reads the version held then, under the same rules as `/v1/search`, and only for an `exposed` client: any other gets `as_of_not_allowed`. The page has no links, and a version replaced since says `replaced since`, with `version` `null`. A note that didn't exist yet, or was removed since, answers `not_found`, as a missing note does.
 
 An archived note is read by its path. A note that does not exist, or that the reader does not see, answers `{"ok": false, "reason": "not_found"}`.
 
@@ -532,6 +532,7 @@ The rule's refusals are responses, with 200 and `ok: false`. The status changes 
 |---|---|
 | `not_found` | The note does not exist, or the client does not see it |
 | `before_history` | `asOf` is outside the index's history: at most the last 7 days, since the index's first commit or its last rebuild |
+| `as_of_not_allowed` | `asOf` from a client that isn't `exposed` |
 | `changed` | The note changed since the given version |
 | `scope_not_allowed` | The scope, or the note's folder, is not the client's |
 | `cron` | A scheduled routine does not write |

@@ -163,7 +163,7 @@ How Kelpie writes a new version:
 - **World time** is `valid_from` and `invalid_at`: when a fact is true. Retrieval can ask for the memories valid at an instant.
 - **Ingestion time** is when the vault started and stopped holding a version: the commit that wrote it and the commit that replaced it. "As of" questions use ingestion time. They answer what memory said then, not what was true then.
   - Committer times can go backwards, after a rebase or with a skewed clock, and two commits can share a millisecond. The index records each commit at least a millisecond after the one before, so every version's window has a start and an end in order.
-- **Clients ask about the past** with `asOf` on the search and the read (#110, [api.md](api.md#v1search)). A lookup of the past leaves out a note archived now, a note merged into another in a search, a version whose path was removed since, and a note the client doesn't see now. The history starts at the index's first commit, again at the end of each rebuild, and keeps at most the last 7 days (ADR-0012). `meta.history_from` holds its start.
+- **Clients that read outside content (`exposed`) ask about the past** with `asOf` on the search and the read (#110, #165, [api.md](api.md#v1search)). Any other client gets `as_of_not_allowed`, since a version could be hidden from it. A lookup of the past leaves out a note archived now, a note merged into another in a search, and a version whose path was removed since. The history starts at the index's first commit, again at the end of each rebuild, and keeps at most the last 7 days (ADR-0012). `meta.history_from` holds its start.
 
 ## Session pages
 
