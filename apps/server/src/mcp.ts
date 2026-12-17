@@ -105,7 +105,7 @@ export const TOOLS = [
         asOf: {
           type: "string",
           description:
-            "What the memory held at this instant instead of now, within the last 7 days at most: a date (YYYY-MM-DD, the start of that day in UTC) or a date-time with its offset. It searches by words and names only, and drops month names, weekdays and years from the words. A note replaced since says so and shows no version.",
+            "What the memory held at this instant instead of now, within the last 7 days at most: a date (YYYY-MM-DD, the start of that day in UTC) or a date-time with its offset. It searches by words and names only, and drops month names, weekdays and years from the words. A note replaced since says so and shows no version. Only a client that reads outside content (exposed) gets an answer; any other is refused (as_of_not_allowed).",
         },
       },
       required: ["query"],
@@ -135,7 +135,7 @@ export const TOOLS = [
         asOf: {
           type: "string",
           description:
-            "Reads the version the memory held at this instant, within the last 7 days at most: a date (YYYY-MM-DD, the start of that day in UTC) or a date-time with its offset. A version replaced since shows no version, so there is none to pass to memory_write.",
+            "Reads the version the memory held at this instant, within the last 7 days at most: a date (YYYY-MM-DD, the start of that day in UTC) or a date-time with its offset. A version replaced since shows no version, so there is none to pass to memory_write. Only a client that reads outside content (exposed) gets an answer; any other is refused (as_of_not_allowed).",
         },
       },
       required: ["path"],
@@ -311,6 +311,8 @@ const REASONS: Record<string, string> = {
   not_found: "Note not found.",
   before_history:
     "The memory's history doesn't reach that instant: it keeps at most the last 7 days, and starts again after a rebuild.",
+  as_of_not_allowed:
+    "Only a client that reads outside content (exposed) can ask about the past. Ask again without asOf.",
   changed:
     "The note changed since the given version: read it again and write with the version that shows up.",
   scope_not_allowed: "This scope is not yours to write.",
