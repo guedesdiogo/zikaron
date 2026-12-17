@@ -3,10 +3,13 @@ import {
   bodyWithoutHeading,
   coreBlock,
   coreCarries,
+  editBody,
+  editProblems,
   gitBlobShaSync,
   type IndexedVersion,
   LIFECYCLE_REPORT_PATH,
   lifecycleFindings,
+  MAX_BODY_LENGTH,
   MemoryFormatError,
   MemoryIndex,
   type MemoryInput,
@@ -14,6 +17,7 @@ import {
   type NoteRef,
   needsMemory,
   noteVersionSync,
+  outline,
   ownTextUntainted,
   pack,
   readNote as parseNote,
@@ -27,6 +31,8 @@ import {
   renderHits,
   retrieve,
   type SearchHit,
+  type SectionEdit,
+  sanitizeSecrets,
   similarNotes,
   type VaultChange,
   writeMemory,
@@ -163,6 +169,10 @@ const HELD = "SELECT path FROM held";
 /** The most paths one `forget` names, and the longest path it takes. */
 const MAX_FORGET_PATHS = 1_000;
 const MAX_PATH_CHARS = 300;
+/** The answers of an edit (#111) to a note it can't edit by part. */
+const WHOLE_NOTE_ONLY = "this note can't be edited by part: write the whole note with memory_write";
+const CLEANED_HEADINGS =
+  "`text` changes the note's headings once cleaned: write the whole note with memory_write";
 /** The vault's own rows that can name a vault path, and so hold a copy of what it was. */
 const PATH_TABLES = [
   "queue",
@@ -1834,6 +1844,81 @@ export class Vault extends DurableObject<VaultEnv> {
       return { ok: true, path, version: shown, signal: signal as Signal };
     } catch (error) {
       console.error("Vault: recording feedback failed", errorName(error));
+      return { ok: false, reason: "unavailable" };
+    }
+  }
+
+  /**
+   * Edits one part of a note (#111): an append, a new section or a section replaced, from the
+   * version the client read. The edited note goes through writeNote, as a full write. An edit in the
+   * owner's word needs a note whose current version is already the owner's.
+   */
+  async editNote(
+    name: string,
+    claim: NoteClaim,
+    path: string,
+    version: string,
+    edit: SectionEdit,
+  ): Promise<WriteNoteResult> {
+    const notFound: WriteNoteResult = { ok: false, reason: "not_found" };
+    const who = this.#who(name);
+    if (who === null) return { ok: false, reason: "unauthorized" };
+    const { client, policy } = who;
+    const claimed = claimProblems(claim);
+    if (claimed.length > 0) return { ok: false, reason: "invalid", problems: claimed };
+    const rule = writeClaim(claim, { pinned: false, aliases: false });
+    const early = decideWrite(client, rule, null);
+    if (!early.ok) return { ok: false, reason: early.reason };
+    const problems = editProblems(edit);
+    if (problems.length > 0) return { ok: false, reason: "invalid", problems };
+    if (this.#backend() === null) return { ok: false, reason: "vault_off" };
+    try {
+      if (!(await this.#memoryReady())) return REBUILDING;
+      if (typeof path !== "string" || path.length > MAX_PATH_CHARS) return notFound;
+      const found = this.#memory.current(path, { reader: policy });
+      const text = this.#visible(path);
+      if (found === null || text === null) return notFound;
+      if (!isWritable(client.name, path)) return { ok: false, reason: "scope_not_allowed" };
+      const decision = decideWrite(client, rule, this.#previous(found, client, policy));
+      if (!decision.ok) return { ok: false, reason: decision.reason };
+      // A merged note can keep the server's lines: only the version's own origin counts here.
+      if (decision.level === "explicit" && this.#memory.trust(path, policy)?.ownerGrade !== true) {
+        return { ok: false, reason: "whole_note" };
+      }
+      const expected = this.#versionProblem(version);
+      if (expected.problem !== null) {
+        return { ok: false, reason: "invalid", problems: [expected.problem] };
+      }
+      if (expected.version !== noteVersionSync(text)) return { ok: false, reason: "changed" };
+      const before = parseNote(path, text);
+      const trimmed = before?.body.trim() ?? "";
+      if (
+        before === null ||
+        before.body.length >= MAX_BODY_LENGTH ||
+        (trimmed !== `# ${before.title}` && !trimmed.startsWith(`# ${before.title}\n`))
+      ) {
+        return { ok: false, reason: "invalid", problems: [WHOLE_NOTE_ONLY] };
+      }
+      const edited = editBody(bodyWithoutHeading(before.title, before.body), edit);
+      if (!edited.ok) return { ok: false, reason: "invalid", problems: [edited.problem] };
+      const read = outline(edited.body);
+      const cleaned = outline(sanitizeSecrets(edited.body).text);
+      if (
+        cleaned.comment !== read.comment ||
+        cleaned.open !== read.open ||
+        cleaned.keys.join("\n") !== read.keys.join("\n")
+      ) {
+        return { ok: false, reason: "invalid", problems: [CLEANED_HEADINGS] };
+      }
+      return await this.writeNote(name, claim, {
+        path,
+        version,
+        title: before.title,
+        kind: before.kind,
+        body: edited.body,
+      });
+    } catch (error) {
+      console.error("Vault: editing a note failed", errorName(error));
       return { ok: false, reason: "unavailable" };
     }
   }
