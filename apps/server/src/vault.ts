@@ -209,6 +209,11 @@ const REBUILDING: Rebuilding = { ok: false, reason: "rebuilding" };
  */
 const FIRST_SYNC_STEP_READS = 10;
 /**
+ * A later snapshot looks up the texts it reuses this many blob SHAs a query (#175): about 43 KB of
+ * JSON bound as one value, however large the vault.
+ */
+const REUSE_QUERY_SHAS = 1_000;
+/**
  * The working copy as memory indexes it, one row per file: a held file as it was before its
  * conflict, whose `content` is null when the file is new with the conflict. One reader for the
  * catch-up and the rebuild in steps (#103).
@@ -2721,13 +2726,66 @@ export class Vault extends DurableObject<VaultEnv> {
       const listed = await backend.diff(head, remote);
       // A rewritten history is synced from a snapshot, as a diff too large to list is.
       const diff = listed === "rewritten" ? null : listed;
-      const snapshot = diff === null ? await backend.snapshot(remote) : null;
+      const snapshot = diff === null ? await this.#snapshot(backend, remote) : null;
       this.#land(remote, head, { diff, snapshot, rewritten: listed === "rewritten" });
     }
     await this.#recordFloor();
     this.#synced(Date.now());
     await this.#alarmBy(Date.now() + RECONCILE_MS);
     return true;
+  }
+
+  /**
+   * A snapshot of `commit` that reads only the blobs the working copy lacks (#175), keyed by the blob
+   * SHA, which names the text: a move reads nothing. Every writer of `files` stores a text with the
+   * SHA of that text, or `''`, and runs in `#serialize`, as this does, so the reused text is what a
+   * read would answer. The rest is `snapshot()`'s: the tree's order, its marker, and what a read
+   * leaves out.
+   */
+  async #snapshot(backend: VaultBackend, commit: string): Promise<VaultSnapshot> {
+    const tree = await backend.tree(commit);
+    const held = new Set(
+      this.#exec<{ blob_sha: string }>(
+        "SELECT DISTINCT blob_sha FROM files WHERE blob_sha != ''",
+      ).map((row) => row.blob_sha),
+    );
+    const lacking = tree.entries.filter((entry) => !held.has(entry.blobSha));
+    const reused = [
+      ...new Set(tree.entries.filter((entry) => held.has(entry.blobSha)).map((e) => e.blobSha)),
+    ];
+    const read = new Map<string, VaultFile>();
+    for (let start = 0; start < lacking.length; start += READ_LIMIT) {
+      for (const file of await backend.read(commit, lacking.slice(start, start + READ_LIMIT))) {
+        read.set(file.path, file);
+      }
+    }
+    // Only the texts the new tree lists: a blob it no longer lists stays in the database.
+    const texts = new Map<string, string>();
+    for (let start = 0; start < reused.length; start += REUSE_QUERY_SHAS) {
+      const rows = this.#exec<{ blob_sha: string; content: string }>(
+        `SELECT blob_sha, max(content) AS content FROM files
+         WHERE blob_sha IN (SELECT value FROM json_each(?)) GROUP BY blob_sha`,
+        JSON.stringify(reused.slice(start, start + REUSE_QUERY_SHAS)),
+      );
+      for (const row of rows) texts.set(row.blob_sha, row.content);
+    }
+    const files: VaultFile[] = [];
+    for (const entry of tree.entries) {
+      if (!held.has(entry.blobSha)) {
+        const file = read.get(entry.path);
+        if (file !== undefined) files.push(file);
+        continue;
+      }
+      const content = texts.get(entry.blobSha);
+      // Nothing changes `files` while this runs, so a reused blob always has its text.
+      if (content === undefined) throw new Error("the working copy lost a reused blob's text");
+      files.push({ path: entry.path, content, blobSha: entry.blobSha });
+    }
+    console.log("Vault: a snapshot read the blobs it lacked", {
+      entries: tree.entries.length,
+      read: lacking.length,
+    });
+    return { commit, files, ...(tree.marker === undefined ? {} : { marker: tree.marker }) };
   }
 
   /**
