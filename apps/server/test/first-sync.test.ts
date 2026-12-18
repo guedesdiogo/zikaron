@@ -33,11 +33,16 @@ interface Counted {
 
 /**
  * The fake behind a backend that counts GitHub's calls by kind. A read can fail by its number,
- * leave a path out, or wait for the test.
+ * leave a path out, or wait for the test; so can a listing.
  */
 function counting(
   fake: FakeVaultBackend,
-  hooks: { failRead?: (attempt: number) => boolean; leaveOut?: string; held?: Promise<void> } = {},
+  hooks: {
+    failRead?: (attempt: number) => boolean;
+    leaveOut?: string;
+    held?: Promise<void>;
+    heldTree?: Promise<void>;
+  } = {},
 ): Counted {
   const calls: Kind[] = [];
   const reads: Counted["reads"] = [];
@@ -55,8 +60,9 @@ function counting(
       calls.push("snapshot");
       return fake.snapshot(commit);
     },
-    tree: (commit) => {
+    tree: async (commit) => {
       calls.push("tree");
+      if (hooks.heldTree !== undefined) await hooks.heldTree;
       return fake.tree(commit);
     },
     read: async (commit, entries) => {
@@ -134,6 +140,28 @@ async function heldStill() {
     queue: await count("SELECT count(*) AS n FROM queue"),
     lifecycleAfter: await stateOf("lifecycle_after"),
   };
+}
+
+/** A promise the test resolves, to hold a GitHub call. */
+function gate(): { held: Promise<void>; release: () => void } {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { held, release };
+}
+
+/** Time for calls sent meanwhile to reach the object and queue behind the held one. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+/** Runs `work` with the console's warnings kept out of the test's output. */
+async function hushed<T>(work: () => Promise<T>): Promise<T> {
+  const quiet = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    return await work();
+  } finally {
+    quiet.mockRestore();
+  }
 }
 
 /** Runs `work` with the console's errors kept out of the test's output. */
@@ -279,9 +307,27 @@ describe("resuming (#173, AC2)", () => {
 
 describe("the calls (#173, AC3)", () => {
   it("lists once for concurrent calls", async () => {
-    const github = counting(new FakeVaultBackend(notes(9)));
-    const answers = await Promise.all([searchLisboa(), searchLisboa(), v1("reader", "core")]);
-    for (const answer of answers) expect(answer).toEqual(REBUILDING);
+    const listing = gate();
+    const github = counting(new FakeVaultBackend(notes(9)), { heldTree: listing.held });
+    const first = searchLisboa();
+    await vi.waitFor(() => expect(github.count("tree")).toBe(1));
+    const others = [searchLisboa(), v1("reader", "core")];
+    await settle();
+    listing.release();
+    for (const answer of await Promise.all([first, ...others])) expect(answer).toEqual(REBUILDING);
+    expect(github.count("tree")).toBe(1);
+  });
+
+  it("opens for a call that waited behind the step that completed", async () => {
+    const listing = gate();
+    const github = counting(new FakeVaultBackend(notes(4)), { heldTree: listing.held });
+    const first = searchLisboa();
+    await vi.waitFor(() => expect(github.count("tree")).toBe(1));
+    const second = searchLisboa();
+    await settle();
+    listing.release();
+    expect((await first).status).toBe(200);
+    expect((await second).status).toBe(200);
     expect(github.count("tree")).toBe(1);
   });
 
@@ -416,6 +462,26 @@ describe("the head moves during the first sync (#173, AC5 to AC8)", () => {
     expect(await workingCopy()).toEqual(fake.files());
   });
 
+  it("fails the step when a read fails again after it started over, and keeps the new list", async () => {
+    const fake = new FakeVaultBackend(notes(9));
+    let failing = false;
+    counting(fake, { failRead: () => failing });
+    const listed = (await fake.branchHead("main")) ?? "";
+    expect(await searchLisboa()).toEqual(REBUILDING);
+    await runAlarm(stub());
+    await runAlarm(stub());
+    const rewritten = fake.forcePush(fake.files());
+    fake.prune(listed);
+    failing = true;
+    await hushed(() => quietly(() => runAlarm(stub())));
+    expect(await stateOf("failures")).toBe("1");
+    expect(await stateOf("first_sync_commit")).toBe(rewritten);
+    failing = false;
+    await setState("retry_at", "0");
+    expect(await stepsUntilSynced()).toBe(1);
+    expect(await stateOf("head")).toBe(rewritten);
+  });
+
   it("fails a read while the listed commit is still the head, with no diff and no restart", async () => {
     const fake = new FakeVaultBackend(notes(9));
     const github = counting(fake, { failRead: (attempt) => attempt === 1 });
@@ -429,7 +495,7 @@ describe("the head moves during the first sync (#173, AC5 to AC8)", () => {
     expect(await stateOf("first_sync_commit")).toBe(listed);
   });
 
-  it("starts over when the push is too large to list at completion", async () => {
+  it("starts over when the push is too large to list at completion, and pauses when the rest doesn't fit", async () => {
     const fake = new FakeVaultBackend(notes(9));
     const github = counting(fake);
     expect(await searchLisboa()).toEqual(REBUILDING);
@@ -438,21 +504,76 @@ describe("the head moves during the first sync (#173, AC5 to AC8)", () => {
     fake.diffLimit = 2;
     const pushed = fake.push({
       "memory/notes/n0.md": "# Nota 0\n\nMudou para Recife.\n",
+      "memory/notes/n1.md": "# Nota 1\n\nMudou para Belém.\n",
+      "memory/notes/n2.md": "# Nota 2\n\nMudou para Manaus.\n",
       "memory/notes/nova.md": "# Nova\n\nMora em Natal.\n",
     });
-    const quiet = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      await stepsUntilSynced();
-    } finally {
-      quiet.mockRestore();
-    }
+    // The step that starts over has one read left for four files: the next one completes.
+    expect(await hushed(stepsUntilSynced)).toBe(2);
     expect(await stateOf("head")).toBe(pushed);
     const fromNewHead = github.reads.filter((each) => each.commit === pushed);
     expect(fromNewHead.flatMap((each) => each.paths).sort()).toEqual([
       "memory/notes/n0.md",
+      "memory/notes/n1.md",
+      "memory/notes/n2.md",
       "memory/notes/nova.md",
     ]);
     expect(await workingCopy()).toEqual(fake.files());
+  });
+
+  it("starts over once a step, and takes a second rewrite in the next step", async () => {
+    const fake = new FakeVaultBackend({ ...notes(9), [MARKER_PATH]: "marcador\n" });
+    const github = counting(fake);
+    const listed = (await fake.branchHead("main")) ?? "";
+    expect(await searchLisboa()).toEqual(REBUILDING);
+    await runAlarm(stub());
+    await runAlarm(stub());
+    // GitHub drops the listed commit; listing the new head, the history is rewritten again.
+    const first = fake.forcePush({ ...fake.files(), [MARKER_PATH]: "marcador 2\n" });
+    fake.prune(listed);
+    const tree = fake.tree.bind(fake);
+    let second = "";
+    fake.tree = async (commit) => {
+      const entries = await tree(commit);
+      if (commit === first && second === "") {
+        second = fake.forcePush({
+          ...fake.files(),
+          "memory/notes/n0.md": "# Nota 0\n\nMudou para Maceió.\n",
+          [MARKER_PATH]: "marcador 3\n",
+        });
+      }
+      return entries;
+    };
+    expect(await hushed(stepsUntilSynced)).toBe(2);
+    expect(await stateOf("head")).toBe(second);
+    expect(github.reads.filter((each) => each.commit === first)).toHaveLength(1);
+    const fromSecond = github.reads.filter((each) => each.commit === second);
+    expect(fromSecond.flatMap((each) => each.paths)).toEqual(["memory/notes/n0.md"]);
+    expect(await stateOf("recovery_marker")).toBe(await gitBlobSha("marcador 3\n"));
+    expect(await searched("Maceió")).toEqual(["memory/notes/n0.md"]);
+    expect(await stateOf("failures")).toBe("0");
+  });
+
+  it("fails a read with its own error when the head moved by a push, or can't be read", async () => {
+    const fake = new FakeVaultBackend(notes(9));
+    const github = counting(fake, { failRead: () => true });
+    const listed = await fake.branchHead("main");
+    expect(await searchLisboa()).toEqual(REBUILDING);
+    fake.push({ "memory/notes/nova.md": "# Nova\n" });
+    await quietly(() => runAlarm(stub()));
+    expect(await stateOf("failures")).toBe("1");
+    expect(github.count("diff")).toBe(1);
+    expect(await stateOf("first_sync_commit")).toBe(listed);
+    // The head lookup fails too: no restart either.
+    fake.branchHead = async () => {
+      throw new Error("GitHub branch answered 502");
+    };
+    await setState("retry_at", "0");
+    await quietly(() => runAlarm(stub()));
+    expect(await stateOf("failures")).toBe("2");
+    expect(github.count("diff")).toBe(1);
+    expect(github.count("tree")).toBe(1);
+    expect(await stateOf("first_sync_commit")).toBe(listed);
   });
 });
 
