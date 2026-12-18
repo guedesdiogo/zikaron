@@ -418,7 +418,7 @@ describe("the report", () => {
     const stub = vault("ciclo-relatorio");
     await dueIn(stub, true);
     const logs = (["log", "warn", "error"] as const).map((level) => vi.spyOn(console, level));
-    await stub.write("other", [{ path: proprio, content: "# Próprio\n\nUm.\n" }], "x");
+    await stub.write("other", [{ path: proprio, content: "# Próprio\n\nUm. Ver [[ana]].\n" }], "x");
     await runDurableObjectAlarm(stub);
     // The "fix it" through the conversation (ADR-0003): `reader` replaces the owner's note.
     const version = (await stub.readNote("reader", ana)) as { version: string };
@@ -446,7 +446,11 @@ describe("the report", () => {
     });
     // A removal of an owner's note, and a new version of a note by the server itself.
     await stub.write("other", [{ path: velho, content: null }], "x");
-    await stub.write("other", [{ path: proprio, content: "# Próprio\n\nDois.\n" }], "x");
+    await stub.write(
+      "other",
+      [{ path: proprio, content: "# Próprio\n\nDois. Ver [[ana]].\n" }],
+      "x",
+    );
     // A change from more than a week ago leaves the report and the table.
     await rows(
       stub,
@@ -472,7 +476,7 @@ describe("the report", () => {
     expect(page).not.toContain("telegram:msg/7");
     expect(page).not.toContain("gmail:msg/1");
     expect(page).toContain(
-      `### builder\n\n- [[${conclusao.slice(0, -3)}|A Ana prefere chá]]: written on ${today}\n\n### reader\n\n- [[${recado.slice(0, -3)}|Recado da Ana]]: written on ${today}`,
+      `### builder\n\n- [[${conclusao.slice(0, -3)}|A Ana prefere chá]]: written on ${today}, with no source\n\n### reader\n\n- [[${recado.slice(0, -3)}|Recado da Ana]]: written on ${today}, with no source`,
     );
     expect(page).toContain(
       "## Cold notes\n\nEpisodic notes, such as sessions, events and tasks, that time has cooled. They stay where they are.\n\n- [[memory/sessions/2020/2020-01-05-conversa|Conversa antiga]]: written on 2020-01-05",
@@ -504,6 +508,9 @@ describe("the report", () => {
     const backend = vaultWith({
       "memory/notes/receita.md": "# Receita de bolo\n\nTrês ovos.\n",
       "knowledge/cozinha/receita.md": "# Receita de bolo\n\nTrês ovos.\n",
+      // Links both ways for memory/notes/receita.md (#170); the other recipe stays under «Notes with
+      // no link» until it is removed.
+      "memory/notes/indice.md": "# Índice\n\nVer [[receita]].\n",
     });
     const stub = vault("ciclo-idempotente");
     await stub.read("README.md");
@@ -1127,5 +1134,38 @@ describe("the planner's statistics (#171)", () => {
     );
     expect(tables.filter((name) => name.startsWith("sqlite_"))).toEqual([]);
     expect(tables.filter((name) => !(name in TABLE_KINDS))).toEqual([]);
+  });
+});
+
+describe("links in the routine's report (#170)", () => {
+  it("lists the links that lead nowhere, to notes that ended, and the notes with no link", async () => {
+    const backend = vaultWith({
+      "memory/notes/fato-a.md": "# Fato A\n\nVer [[nota-que-nao-existe-x7]].\n",
+      "memory/notes/fato-b.md": "# Fato B\n\nVer [[fato-velho]].\n",
+      "memory/notes/fato-velho.md":
+        "---\nvalid_from: 2020-01-01\ninvalid_at: 2020-06-01\n---\n\n# Fato velho\n\nJá não vale.\n",
+      "memory/notes/fato-solto.md": "# Fato solto\n\nSozinho.\n",
+    });
+    const stub = vault("ciclo-links");
+    await stub.read("README.md");
+    await twice(stub);
+    const page = report(backend);
+    expect(page).toContain(
+      "## Links that lead nowhere\n\nNotes with links that match no note in the memory.",
+    );
+    expect(page).toContain("- [[memory/notes/fato-a|Fato A]]: 1 link leads nowhere");
+    expect(page).toContain("## Links to notes that ended\n\n");
+    expect(page).toContain(
+      "- [[memory/notes/fato-b|Fato B]] links to [[memory/notes/fato-velho|Fato velho]]",
+    );
+    expect(page).toContain("## Notes with no link\n\n");
+    expect(page).toContain("- [[memory/notes/fato-solto|Fato solto]]");
+    // The link's own text never goes in.
+    expect(page).not.toContain("nota-que-nao-existe-x7");
+
+    const commits = backend.commitRequests.length;
+    await dueIn(stub, false);
+    await twice(stub);
+    expect(backend.commitRequests).toHaveLength(commits);
   });
 });

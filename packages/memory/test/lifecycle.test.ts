@@ -6,6 +6,7 @@ import {
   LIFECYCLE_REPORT_PATH,
   lifecycleFindings,
   lifecycleReport,
+  linkFindings,
   MemoryIndex,
   type MemoryInput,
   memoryPath,
@@ -493,5 +494,162 @@ describe("lifecycle report", () => {
     expect(isReservedPath("memory/_lint/report.md")).toBe(true);
     expect(isReservedPath("memory/_inbox.md")).toBe(false);
     expect(isReservedPath("knowledge/_lint/report.md")).toBe(false);
+  });
+});
+
+describe("link findings (#170)", () => {
+  /** Notes as raw files, committed one each, an hour apart, from 2026-10-01 on. */
+  const raw = (files: Record<string, string>): Stored[] =>
+    Object.entries(files).map(([path, text]) => ({ ...note(path), path, text }));
+  const fm = (lines: string, body: string) => `---\n${lines}\n---\n\n${body}\n`;
+  const paths = (notes: readonly { path: string }[]) => notes.map((entry) => entry.path);
+
+  it("counts the links that lead nowhere, per note, of any kind", async () => {
+    await withNotes(
+      "links-broken",
+      raw({
+        "memory/notes/quebrada.md": fm(
+          'sources: ["[[fonte-sumida]]"]\nrelations:\n  contradicts: ["[[contra-sumida]]"]\n  merged_into: ["[[memory/notes/destino-sumido]]"]',
+          "# Quebrada\n\nVer [[nota-sumida]] e ![[memory/notes/imagem-sumida]].",
+        ),
+        "memory/notes/dupla.md": fm('sources: ["[[ausente]]"]', "# Dupla\n\nVer [[ausente]]."),
+        // Only a root file has this name, and the index leaves root files out.
+        "memory/notes/usuario.md": "# Usuário\n\nVer [[USER]].\n",
+        "memory/notes/alvo.md": "# Alvo\n\nExiste.\n",
+        "memory/notes/arquivada.md": fm(
+          "archived: true",
+          "# Arquivada\n\nVer [[sumida-arquivada]].",
+        ),
+        "memory/notes/fundida.md": fm(
+          'relations:\n  merged_into: ["[[memory/notes/alvo]]"]',
+          "# Fundida\n\nVer [[sumida-fundida]].",
+        ),
+        "memory/notes/aponta.md": "# Aponta\n\nVer [[arquivada]] e [[fundida]].\n",
+        "memory/notes/boa.md": "# Boa\n\nVer [[alvo]].\n",
+        "memory/notes/encerrada.md": fm(
+          "invalid_at: 2026-12-31",
+          "# Encerrada\n\nVer [[sumida-encerrada]].",
+        ),
+      }),
+      (index) => {
+        expect(linkFindings(index, NOW).broken).toEqual([
+          { path: "memory/notes/dupla.md", title: "Dupla", count: 2 },
+          { path: "memory/notes/quebrada.md", title: "Quebrada", count: 5 },
+          { path: "memory/notes/usuario.md", title: "Usuário", count: 1 },
+        ]);
+      },
+    );
+  });
+
+  it("lists the facts that link to a fact whose validity ended", async () => {
+    const ended = (title: string, at = "2026-12-31") =>
+      fm(`invalid_at: ${at}`, `# ${title}\n\nJá não vale.`);
+    await withNotes(
+      "links-ended",
+      raw({
+        "memory/notes/velho.md": ended("Velho"),
+        "memory/notes/liga.md": fm('sources: ["[[velho]]"]', "# Liga\n\nVer [[velho]]."),
+        "memory/notes/contradiz.md": fm(
+          'relations:\n  contradicts: ["[[velho]]"]',
+          "# Contradiz\n\nO contrário.",
+        ),
+        "memory/notes/futuro.md": ended("Futuro", "2027-01-02"),
+        "memory/notes/liga-futuro.md": "# Liga futuro\n\nVer [[futuro]].\n",
+        "memory/notes/festa.md": fm("tier: episodic\ninvalid_at: 2026-12-20", "# Festa\n\nPassou."),
+        "memory/notes/liga-festa.md": "# Liga festa\n\nVer [[festa]].\n",
+        "memory/notes/vivo.md": "# Vivo\n\nVale.\n",
+        "memory/notes/arq-velho.md": fm(
+          "archived: true\ninvalid_at: 2026-12-31",
+          "# Arquivado velho\n\nJá não vale.",
+        ),
+        "memory/notes/fund-velho.md": fm(
+          'invalid_at: 2026-12-31\nrelations:\n  merged_into: ["[[memory/notes/vivo]]"]',
+          "# Fundido velho\n\nJá não vale.",
+        ),
+        "memory/notes/liga-arq.md": "# Liga arquivo\n\nVer [[arq-velho]] e [[fund-velho]].\n",
+        "memory/notes/liga-e-acaba.md": fm(
+          "invalid_at: 2026-12-31",
+          "# Liga e acaba\n\nVer [[velho]].",
+        ),
+        "memory/notes/sessao.md": fm("tier: episodic", "# Sessão\n\nVer [[velho]]."),
+        // The boundary: it ends at the instant of the look.
+        "memory/notes/agora.md": ended("Agora", '"2027-01-01T12:00:00Z"'),
+        "memory/notes/liga-agora.md": "# Liga agora\n\nVer [[agora]].\n",
+        // Namesakes: the one in the linking note's folder wins, and it still holds.
+        "memory/notes/x.md": "# X\n\nVale.\n",
+        "memory/people/x.md": ended("X antigo"),
+        "memory/notes/liga-x.md": "# Liga X\n\nVer [[x]].\n",
+        "memory/notes/velho-a.md": ended("Velho A"),
+        "memory/notes/velho-b.md": ended("Velho B"),
+        "memory/notes/velho-c.md": ended("Velho C"),
+        "memory/notes/tres.md": "# Três\n\nVer [[velho-c]], [[velho-a]] e [[velho-b]].\n",
+      }),
+      (index) => {
+        expect(linkFindings(index, NOW).ended).toEqual([
+          {
+            path: "memory/notes/liga-agora.md",
+            title: "Liga agora",
+            targets: [{ path: "memory/notes/agora.md", title: "Agora" }],
+          },
+          {
+            path: "memory/notes/liga.md",
+            title: "Liga",
+            targets: [{ path: "memory/notes/velho.md", title: "Velho" }],
+          },
+          {
+            path: "memory/notes/tres.md",
+            title: "Três",
+            targets: [
+              { path: "memory/notes/velho-a.md", title: "Velho A" },
+              { path: "memory/notes/velho-b.md", title: "Velho B" },
+              { path: "memory/notes/velho-c.md", title: "Velho C" },
+            ],
+          },
+        ]);
+      },
+    );
+  });
+
+  it("lists the facts and procedures with no link, written in the last 30 days, and counts the rest", async () => {
+    const now = Date.parse("2026-10-02T00:00:00Z");
+    const updated = (title: string, at: string) => fm(`updated: "${at}"`, `# ${title}\n\nSozinha.`);
+    await withNotes(
+      "links-unlinked",
+      raw({
+        // No `updated`: written when the index first saw it.
+        "memory/notes/fato.md": "# Fato\n\nSozinho.\n",
+        "memory/notes/como-fazer.md": fm("tier: procedural", "# Como fazer\n\nUm passo."),
+        "memory/notes/trinta.md": updated("Trinta", "2026-09-02T00:00:00Z"),
+        // Its own date wins over the index's.
+        "memory/notes/trinta-e-um.md": updated("Trinta e um", "2026-09-01T00:00:00Z"),
+        "memory/notes/quarenta.md": updated("Quarenta", "2026-08-23T00:00:00Z"),
+        "memory/notes/por-nome.md": "# Por nome\n\nAlvo.\n",
+        "memory/notes/linka-nome.md": "# Linka nome\n\nVer [[por-nome]].\n",
+        "memory/notes/por-caminho.md": "# Por caminho\n\nAlvo.\n",
+        "memory/notes/linka-caminho.md": "# Linka caminho\n\nVer [[memory/notes/por-caminho]].\n",
+        "memory/notes/de-arquivada.md": "# De arquivada\n\nAlvo.\n",
+        "memory/notes/arquivada.md": fm("archived: true", "# Arquivada\n\nVer [[de-arquivada]]."),
+        "memory/notes/com-link-quebrado.md": "# Com link quebrado\n\nVer [[sumida]].\n",
+        "memory/notes/com-fonte.md": fm('sources: ["[[sumida-fonte]]"]', "# Com fonte\n\nDiz."),
+        "memory/notes/sessao.md": fm("tier: episodic", "# Sessão\n\nConversa."),
+        "memory/notes/fixada.md": fm("pinned: true", "# Fixada\n\nSempre lida."),
+        "memory/notes/arquivada-solta.md": fm("archived: true", "# Arquivada solta\n\nSó."),
+        "memory/notes/destino.md": "# Destino\n\nAqui.\n",
+        "memory/notes/fundida.md": fm(
+          'relations:\n  merged_into: ["[[memory/notes/destino]]"]',
+          "# Fundida\n\nFoi.",
+        ),
+        "memory/notes/encerrada.md": fm("invalid_at: 2026-10-01", "# Encerrada\n\nSó."),
+      }),
+      (index) => {
+        const { unlinked } = linkFindings(index, now);
+        expect(paths(unlinked.recent)).toEqual([
+          "memory/notes/como-fazer.md",
+          "memory/notes/fato.md",
+          "memory/notes/trinta.md",
+        ]);
+        expect(unlinked.older).toBe(2);
+      },
+    );
   });
 });

@@ -29,9 +29,11 @@ export {
   LIFECYCLE_REPORT_PATH,
   type LifecycleFindings,
   type LifecycleOptions,
+  type LinkFindings,
   lifecycleFindings,
   lifecycleReport,
   link as noteLink,
+  linkFindings,
   type NoteRef,
   pathCode,
   writtenAt,
@@ -83,6 +85,7 @@ export {
   readNote,
   STATUSES,
   type Status,
+  sourceCount,
 } from "./note.ts";
 export {
   CHANNELS,

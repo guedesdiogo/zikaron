@@ -129,6 +129,7 @@ describe("Vault", () => {
     const path = "knowledge/trip.md";
     const backend = vaultWith({ [path]: "# Trip\n\nIn May.\n" });
     const stub = vault("reconcile");
+    await routineLater(stub);
     expect(await stub.read(path)).toBe("# Trip\n\nIn May.\n");
     backend.push({ [path]: "# Trip\n\nIn June.\n" });
     // The reconcile is the alarm already set, fifteen minutes away.
@@ -150,6 +151,7 @@ describe("Vault", () => {
   it("shows writes at once and commits them together, attributed to their clients", async () => {
     const backend = vaultWith({});
     const stub = vault("writes");
+    await routineLater(stub);
     expect(
       await stub.write(
         "alfa",
@@ -197,6 +199,7 @@ describe("Vault", () => {
   it("names one client's commit by its summary, or a default one", async () => {
     const backend = vaultWith({});
     const stub = vault("summary");
+    await routineLater(stub);
     await stub.write("alfa", [{ path: "memory/notes/a.md", content: "# A" }], "  Remember\n A  ");
     await runDurableObjectAlarm(stub);
     await stub.write("alfa", [{ path: "memory/notes/b.md", content: "# B" }], "   ");
@@ -310,6 +313,7 @@ describe("Vault", () => {
   it("gives up for now when the head keeps moving, and keeps the writes", async () => {
     const backend = vaultWith({});
     const stub = vault("always-moving");
+    await routineLater(stub);
     await stub.read("README.md");
     await stub.write("alfa", [{ path: "memory/notes/a.md", content: "# A" }], "x");
     backend.commit = async () => ({ kind: "stale" });
@@ -777,6 +781,7 @@ describe("Vault", () => {
   it("sets nothing aside when GitHub refuses every commit", async () => {
     const backend = vaultWith({});
     const stub = vault("refuse-all");
+    await routineLater(stub);
     await stub.read("README.md");
     backend.commit = async () => ({ kind: "refused", reason: "FORBIDDEN" });
     const notes = Array.from({ length: 6 }, (_, i) => ({

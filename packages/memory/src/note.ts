@@ -174,6 +174,14 @@ const stringList =
       ? (value as string[])
       : null;
 
+/**
+ * How many sources a note keeps when read (#170): the length of its frontmatter's `sources` under
+ * the rule `readNote` applies, or 0 when the rule drops the list. It counts what the note declares.
+ */
+export function sourceCount(sources: unknown): number {
+  return stringList(MAX_SOURCES, MAX_SOURCE_LENGTH)(sources)?.length ?? 0;
+}
+
 /** A document's link, with a warning when it has none: a document is kept by its link (#6). */
 function documentLink(frontmatter: Frontmatter, warnings: string[]): string | null {
   const link = field(frontmatter, "link", warnings, (value) => (isLink(value) ? value : null));
