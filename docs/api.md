@@ -266,15 +266,16 @@ The origin line is one of these:
 - `origin: <client>, conclusion|from outside|claims to be the owner's[, pending][, inherited taint]`;
 - `origin: unknown`, for a server version without the `origin` block.
 
-A failure of the core or the recall answers an empty block, so the conversation goes on without memory, with its status: `unauthorized`, `vault_off` or `unavailable`. A rebuild answers 503 `rebuilding` (below).
+A failure of the core or the recall answers an empty block, so the conversation goes on without memory, with its status: `unauthorized`, `vault_off` or `unavailable`. A rebuild, or a first sync, answers 503 `rebuilding` (below).
 
 ### During a rebuild
 
-A new index schema starts the index over (#103). Until the server has rebuilt it, in steps of at most 200 files, nothing is answered from a partial index:
+A new index schema starts the index over (#103), and a vault that never synced is read from GitHub in steps (#173). Until the last step, nothing is answered from a partial index or a partial copy of the vault:
 - **Every memory operation** (`/v1/core`, `/v1/recall`, `/v1/search`, `/v1/read`, `/v1/write`, `/v1/edit`, `/v1/forget`, `/v1/archive`, `/v1/feedback`, `/v1/pending` and their MCP tools) answers 503 `{"ok": false, "reason": "rebuilding"}`, and over MCP `Refused (rebuilding)`. A refusal the request earns on its own comes first: an unknown client, a field that is not valid, a scheduled routine, `pinned` or `aliases`, and the memory off. The core and the recall keep their empty block, with its status, for those.
 - **The status** (`/v1/status`, `memory_status`) still answers 200, with `index: "rebuilding"` and no counts.
-- **Nothing is written or synced** meanwhile: no write goes in, and the commits of writes accepted before, the owner's pushes and the daily routine wait for the last step, which lets them go.
+- **Nothing is written or synced** meanwhile: no write goes in, and the commits of writes accepted before, the owner's pushes and the daily routine wait for the last step, which lets them go. A push made during a first sync lands with its last step.
 - **The window:** a vault of 10,000 notes took 51 steps and about 10 seconds of work, none over 0.4 s, in the measure of Task 2.5.2 (#135, `bun run --filter @zikaron/server measure`, workerd on a development machine). On Cloudflare, the wait between alarms comes on top. A step that fails is retried after 5 seconds, then twice as long each time, up to a minute.
+- **A first sync's window:** the first memory operation lists the vault, and the alarm reads it, at most 500 files a step: 10 reads of 50. A vault of up to 500 files syncs in that first call. One of 10,000 notes takes 21 steps after the listing, about 6 to 9 minutes with GitHub's latency ([production.md](production.md#the-first-sync)). A step that fails counts as a failed sync round, and GitHub is tried again after a minute, then twice as long each time, up to an hour; meanwhile the memory operations answer 503 `unavailable`.
 
 ### `/v1/search`
 
@@ -500,7 +501,7 @@ What waits for the owner, and whether the memory works, for the asking client (#
   - `lastSyncAt`: the last sync that went through, or `null`;
   - `failures`: the failed rounds since the last good one;
   - `lastError`: the last error's code and time, kept after the recovery, or `null`. The codes: `sync` (the round's GitHub work), `index` (the index couldn't catch up), `rebuild` (a step of a rebuild), `routine` (the daily routine).
-- **`index`:** `ready`, `rebuilding`, or `behind` (behind GitHub's head, or not synced yet).
+- **`index`:** `ready`, `rebuilding` (a rebuild or a first sync runs), or `behind` (behind GitHub's head, or the first sync hasn't started).
 - **`pending`:** the notes the index marks pending that the client sees, with no cap. It is not Epic 5's future waiting list.
 - **`held`:** the client's own notes held by a conflict: a file the owner pushed with conflict markers.
 - **`queued`:** the client's own writes still waiting for GitHub, the held ones left out.
@@ -508,7 +509,7 @@ What waits for the owner, and whether the memory works, for the asking client (#
 - `pending`, `held` and `queued` are `null` unless `index` is `ready`: no count comes from an index that isn't at the head.
 - Each count reads under the client's own policy: a client never learns of a note it can't see.
 
-The status never waits for the index or GitHub and starts nothing: on a vault that never synced, it answers `index: "behind"` and `lastSyncAt: null`, and the next core, read or write starts the sync. Over MCP, `memory_status` answers the same in five lines of fixed text, with the times to the minute in UTC.
+The status never waits for the index or GitHub and starts nothing: on a vault whose first sync hasn't started, it answers `index: "behind"` and `lastSyncAt: null`, and the next memory operation starts it. That call lists the vault, and the alarm reads it in steps, with `index: "rebuilding"` until the last one (#173). Over MCP, `memory_status` answers the same in five lines of fixed text, with the times to the minute in UTC.
 
 ### Status and codes
 
@@ -524,9 +525,9 @@ The rule's refusals are responses, with 200 and `ok: false`. The status changes 
 | 413 | `{"ok": false, "reason": "too_large"}` | The request, or the note, is too large |
 | 503 | `{"ok": false, "reason": "vault_off"}` | The vault is not configured |
 | 503 | `{"ok": false, "reason": "unavailable"}` | GitHub or the index failed; try again |
-| 503 | `{"ok": false, "reason": "rebuilding"}` | The index is being rebuilt after a new schema; try again in a few minutes |
+| 503 | `{"ok": false, "reason": "rebuilding"}` | The index is being rebuilt after a new schema, or the vault is synced for the first time; try again in a few minutes |
 
-`/v1/status` answers 200 during a rebuild and with the index behind, and never starts a sync: its body says where the index is.
+`/v1/status` answers 200 during a rebuild or a first sync and with the index behind, and never starts a sync: its body says where the index is.
 
 | `reason` | Meaning |
 |---|---|
