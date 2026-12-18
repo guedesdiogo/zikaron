@@ -13,6 +13,33 @@ describe("Vault forget", () => {
   const leaked = "# Ana\n\nMora em Lisboa. Senha do wifi: girassol-42.\n";
   const clean = "# Ana\n\nMora em Lisboa.\n";
 
+  it("takes a path's recall count with it (#172)", async () => {
+    const backend = new FakeVaultBackend({
+      "README.md": "# Vault",
+      [ana]: clean,
+      [bia]: "# Bia\n",
+    });
+    replaceBackendForTesting(backend);
+    const stub = vault("forget-recalls");
+    await stub.read("README.md");
+    await runDurableObjectAlarm(stub);
+    const sql = (query: string) =>
+      runInDurableObject(stub, (_instance, state) => state.storage.sql.exec(query).toArray());
+    await runInDurableObject(stub, (_instance, state) => {
+      for (const path of [ana, bia]) {
+        state.storage.sql.exec(
+          "INSERT INTO recalls (path, count, last_at) VALUES (?, 2, ?)",
+          path,
+          Date.now(),
+        );
+      }
+    });
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    expect(await stub.forget([ana])).toEqual({ ok: true, forgotten: 1, stillInVault: [ana] });
+    expect(await sql("SELECT path FROM recalls")).toEqual([{ path: bia }]);
+    vi.restoreAllMocks();
+  });
+
   it("drops old versions and the rows that name the paths, and keeps the rest", async () => {
     const backend = new FakeVaultBackend({
       "README.md": "# Vault",

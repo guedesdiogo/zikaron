@@ -1169,3 +1169,52 @@ describe("links in the routine's report (#170)", () => {
     expect(backend.commitRequests).toHaveLength(commits);
   });
 });
+
+describe("the recall counts in the routine (#172)", () => {
+  it("a recalled episode isn't cold, and the report stays the owner's (#172)", async () => {
+    const session = (title: string) =>
+      `---\nkind: session\nupdated: ${daysAgo(200)}\n---\n\n# ${title}\n\nUma visita.\n`;
+    const backend = vaultWith({
+      "memory/sessions/visita-a.md": session("Visita A"),
+      "memory/sessions/visita-b.md": session("Visita B"),
+    });
+    const stub = vault("ciclo-recordacoes");
+    await stub.read("README.md");
+    await rows(
+      stub,
+      "INSERT INTO recalls (path, count, last_at) VALUES (?, 3, ?)",
+      "memory/sessions/visita-a.md",
+      Date.now() - DAY,
+    );
+    await twice(stub);
+    const cold = report(backend)
+      .split("\n\n## ")
+      .find((part) => part.startsWith("Cold notes"));
+    expect(cold).toContain("[[memory/sessions/visita-b|Visita B]]");
+    expect(cold).not.toContain("visita-a");
+    // The page that now depends on the counts is outside the index: no client reads it.
+    expect(await stub.readNote("reader", LIFECYCLE_REPORT_PATH)).toEqual({
+      ok: false,
+      reason: "not_found",
+    });
+  });
+
+  it("the routine forgets counts after 90 days (#172)", async () => {
+    vaultWith();
+    const stub = vault("ciclo-recordacoes-idade");
+    await stub.read("README.md");
+    for (const [path, lastAt] of [
+      ["memory/sessions/velha.md", Date.now() - 91 * DAY],
+      ["memory/sessions/limite.md", Date.now() - 90 * DAY + 60_000],
+      ["memory/sessions/recente.md", Date.now() - DAY],
+    ] as const) {
+      await rows(stub, "INSERT INTO recalls (path, count, last_at) VALUES (?, 1, ?)", path, lastAt);
+    }
+    await dueIn(stub, false);
+    await twice(stub);
+    expect(await rows(stub, "SELECT path FROM recalls ORDER BY path")).toEqual([
+      { path: "memory/sessions/limite.md" },
+      { path: "memory/sessions/recente.md" },
+    ]);
+  });
+});

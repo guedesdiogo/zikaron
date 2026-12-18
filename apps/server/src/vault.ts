@@ -197,6 +197,7 @@ const PATH_TABLES = [
   "owner_changes",
   "archived_tasks",
   "feedback",
+  "recalls",
 ] as const;
 /** A failed step of a rebuild is retried after 5 seconds, then twice as long each time, up to a minute. */
 const REBUILD_RETRY_MS = 5_000;
@@ -226,6 +227,8 @@ const INDEXABLE = `SELECT files.path AS path,
 const LIFECYCLE_EVERY_MS = 24 * 60 * 60_000;
 /** The report lists what changed within this window, and forgets what is older. */
 const REPORT_WINDOW_MS = 7 * 24 * 60 * 60_000;
+/** A note's recall count is forgotten this long after its last recall (#172). */
+const RECALL_KEEP_MS = 90 * 24 * 60 * 60_000;
 const AS_OF_FORMAT = "`asOf` must be a date (YYYY-MM-DD) or a date-time with its offset";
 const AS_OF_FUTURE = "`asOf` can't be in the future";
 const BEFORE_HISTORY: BeforeHistory = { ok: false, reason: "before_history" };
@@ -308,6 +311,11 @@ CREATE TABLE IF NOT EXISTS feedback (
   at INTEGER NOT NULL,
   PRIMARY KEY (client, path, version)
 );
+CREATE TABLE IF NOT EXISTS recalls (
+  path TEXT PRIMARY KEY NOT NULL,
+  count INTEGER NOT NULL,
+  last_at INTEGER NOT NULL
+) WITHOUT ROWID;
 `;
 
 /**
@@ -1456,6 +1464,25 @@ export class Vault extends DurableObject<VaultEnv> {
         budgetTokens: budget,
         reader: who.policy,
       });
+      // The recall counts (#172): best effort, so a failure never costs the client its recall. It
+      // runs with no `await` after `pack`, so a `forget` can't fall between them.
+      if (packed.paths.length > 0) {
+        try {
+          const now = Date.now();
+          this.ctx.storage.transactionSync(() => {
+            for (const path of packed.paths) {
+              this.ctx.storage.sql.exec(
+                `INSERT INTO recalls (path, count, last_at) VALUES (?, 1, ?)
+                 ON CONFLICT (path) DO UPDATE SET count = count + 1, last_at = excluded.last_at`,
+                path,
+                now,
+              );
+            }
+          });
+        } catch (error) {
+          console.error("Vault: counting a recall failed", errorName(error));
+        }
+      }
       return { ...packed, status: "ok" };
     } catch (error) {
       console.error("Vault: recall failed", errorName(error));
@@ -2574,6 +2601,13 @@ export class Vault extends DurableObject<VaultEnv> {
     this.#exec("DELETE FROM archived_tasks WHERE at < ?", since);
     this.#exec("DELETE FROM sync_stops WHERE ended_at < ?", since);
     this.#exec("DELETE FROM feedback WHERE at < ?", since);
+    this.#exec("DELETE FROM recalls WHERE last_at < ?", now - RECALL_KEEP_MS);
+    // How many recalls packed each note, and when the last one did (#172): Kelpie's retention.
+    const uses = new Map(
+      this.#exec<{ path: string; count: number; last_at: number }>(
+        "SELECT path, count, last_at FROM recalls",
+      ).map((row) => [row.path, { count: row.count, lastAt: row.last_at }]),
+    );
     const titled = (path: string) =>
       this.#memory.current(path)?.title ??
       path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "");
@@ -2599,7 +2633,7 @@ export class Vault extends DurableObject<VaultEnv> {
     );
     const archiving = new Set(archived.filter((row) => row.queued === 1).map((row) => row.path));
     const live = (note: NoteRef) => !archiving.has(note.path);
-    const { cold, duplicates } = lifecycleFindings(this.#memory, { now, uses: new Map() });
+    const { cold, duplicates } = lifecycleFindings(this.#memory, { now, uses });
     const { broken, ended, unlinked } = linkFindings(this.#memory, now);
     const page = memoryReport({
       feedback: this.#feedbackFindings(),

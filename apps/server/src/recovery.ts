@@ -66,6 +66,8 @@ export const TABLE_KINDS: Readonly<Record<string, "forward" | "repaired" | "aged
   feedback: "aged",
   conflicts: "lost",
   owner_merges: "lost",
+  // Used by every daily report before it ages (#172): a recovery loses the counts after the moment.
+  recalls: "lost",
 };
 
 /** The database's own tables: without SQLite's, Cloudflare's and the full-text index's shadows. */
