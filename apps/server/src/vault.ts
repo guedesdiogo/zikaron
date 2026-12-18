@@ -2777,7 +2777,6 @@ export class Vault extends DurableObject<VaultEnv> {
         continue;
       }
       const content = texts.get(entry.blobSha);
-      // Nothing changes `files` while this runs, so a reused blob always has its text.
       if (content === undefined) throw new Error("the working copy lost a reused blob's text");
       files.push({ path: entry.path, content, blobSha: entry.blobSha });
     }

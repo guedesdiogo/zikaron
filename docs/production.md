@@ -138,7 +138,7 @@ That snapshot reads only the blobs the working copy lacks (#175, `#snapshot` in 
 
 **The worst case stays.** When every note changed, the snapshot reads them all in that one call, as before #175: up to the first sync's whole window above, with every call waiting behind it.
 
-**The measure.** `bun run --filter @zikaron/server measure` also runs `apps/server/test/measure/later-snapshot.measure.ts`. Each scenario first-syncs 10,000 synthetic notes through the real GitHub backend, over the fake GitHub, rewrites the history and runs one `{"sync":true}`. These are wall time in workerd, on the dev machine, on 18/12/2026, with the other measures running alongside:
+**The measure.** `bun run --filter @zikaron/server measure` also runs `apps/server/test/measure/later-snapshot.measure.ts`. Each scenario first-syncs 10,000 synthetic notes through the real GitHub backend, over the fake GitHub, rewrites the history and runs one `syncNow()`, what `{"sync":true}` calls. These are wall time in workerd, on the dev machine, on 18/12/2026, with the other measures running alongside:
 
 | Scenario | The rewrite | Entries | `compare` | `tree` | GraphQL | GraphQL before #175 | `syncMs` |
 |---|---|---|---|---|---|---|---|
