@@ -5,6 +5,7 @@ import { afterEach, beforeEach } from "vitest";
 import { clearKeyCache } from "../src/identity.ts";
 import {
   replaceBackendForTesting,
+  replaceFirstSyncForTesting,
   replaceKeyFetcherForTesting,
   replaceRebuildForTesting,
   replaceRecoveryForTesting,
@@ -38,6 +39,8 @@ afterEach(async () => {
   replaceRecoveryForTesting(undefined);
   // A lowered step limit, or a pending failure, would leak into the next test (#103).
   replaceRebuildForTesting(undefined);
+  // A lowered budget of the first sync's steps, too (#173).
+  replaceFirstSyncForTesting(undefined);
   // Access keys are cached by team domain: each file generates its own.
   replaceKeyFetcherForTesting(undefined);
   clearKeyCache();

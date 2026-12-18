@@ -300,19 +300,20 @@ describe("the status (#115)", () => {
 
   it("10. never calls GitHub, and starts nothing on a vault never synced", async () => {
     const backend = await started();
-    const calls = (["defaultBranch", "branchHead", "snapshot", "diff", "commit"] as const).map(
-      (name) =>
-        vi.spyOn(backend, name).mockImplementation(async () => {
-          throw new Error("GitHub answered 503");
-        }),
+    const calls = (
+      ["defaultBranch", "branchHead", "snapshot", "tree", "read", "diff", "commit"] as const
+    ).map((name) =>
+      vi.spyOn(backend, name).mockImplementation(async () => {
+        throw new Error("GitHub answered 503");
+      }),
     );
     expect((await status("reader")).ok).toBe(true);
     for (const call of calls) expect(call).not.toHaveBeenCalled();
 
     const fresh = vaultWith();
-    const spies = (["defaultBranch", "branchHead", "snapshot", "diff", "commit"] as const).map(
-      (name) => vi.spyOn(fresh, name),
-    );
+    const spies = (
+      ["defaultBranch", "branchHead", "snapshot", "tree", "read", "diff", "commit"] as const
+    ).map((name) => vi.spyOn(fresh, name));
     const other = env.VAULT.getByName("nunca-sincronizado");
     const alarm = () => runInDurableObject(other, (_instance, state) => state.storage.getAlarm());
     expect(await alarm()).toBeNull();

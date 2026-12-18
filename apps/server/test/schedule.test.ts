@@ -44,6 +44,8 @@ function counted(backend: FakeVaultBackend): { calls: number } {
   const defaultBranch = backend.defaultBranch.bind(backend);
   const branchHead = backend.branchHead.bind(backend);
   const snapshot = backend.snapshot.bind(backend);
+  const tree = backend.tree.bind(backend);
+  const read = backend.read.bind(backend);
   const diff = backend.diff.bind(backend);
   const commit = backend.commit.bind(backend);
   backend.defaultBranch = () => {
@@ -57,6 +59,15 @@ function counted(backend: FakeVaultBackend): { calls: number } {
   backend.snapshot = (at) => {
     count.calls += 1;
     return snapshot(at);
+  };
+  // The first sync's calls (#173).
+  backend.tree = (at) => {
+    count.calls += 1;
+    return tree(at);
+  };
+  backend.read = (at, entries) => {
+    count.calls += 1;
+    return read(at, entries);
   };
   backend.diff = (from, to) => {
     count.calls += 1;

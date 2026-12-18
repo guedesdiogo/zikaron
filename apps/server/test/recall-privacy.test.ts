@@ -66,7 +66,8 @@ describe("the question is neither stored nor logged", () => {
 
   it("on failure", async () => {
     const backend = vaultWith({});
-    backend.snapshot = async () => {
+    // The first sync lists the vault first (#173).
+    backend.tree = async () => {
       throw new Error("falha de teste");
     };
     const { recall, search, tool: refused } = await ask();

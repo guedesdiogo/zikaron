@@ -295,7 +295,9 @@ export function statusText(status: VaultStatus): string {
       ? ""
       : ` Last error: ${sync.lastError.code} at ${minute(sync.lastError.at)}.`;
   const indexLine =
-    index === "behind" ? "Index: behind GitHub's head, or not synced yet." : `Index: ${index}.`;
+    index === "behind"
+      ? "Index: behind GitHub's head, or the first sync hasn't started."
+      : `Index: ${index}.`;
   const newest = lost.lastAt === null ? "" : `; the newest on ${minute(lost.lastAt)}`;
   return [
     `Sync with GitHub: ${state}; ${last}.${error}`,
@@ -332,7 +334,8 @@ const REASONS: Record<string, string> = {
   unauthorized: "Client not authorized.",
   vault_off: "The memory is off.",
   unavailable: "The memory did not answer; try again.",
-  rebuilding: "The memory is being rebuilt; try again in a few minutes.",
+  rebuilding:
+    "The memory isn't ready: it is being rebuilt or synced for the first time; try again in a few minutes.",
 };
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: true };
