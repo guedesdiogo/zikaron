@@ -17,6 +17,16 @@ async function rows(stub: ReturnType<typeof vault>, sql: string) {
   return runInDurableObject(stub, (_instance, state) => state.storage.sql.exec(sql).toArray());
 }
 
+/**
+ * Puts the daily routine off a day: its report lists the notes with no link (#170), and these
+ * tests are about who wrote what, not the report.
+ */
+const routineLater = (stub: ReturnType<typeof vault>) =>
+  rows(
+    stub,
+    `INSERT OR REPLACE INTO state (key, value) VALUES ('lifecycle_after', '${Date.now() + 86_400_000}')`,
+  );
+
 /** The paths whose version in the vault came from a commit by the server itself. */
 async function byServer(stub: ReturnType<typeof vault>): Promise<string[]> {
   const found = (await rows(
@@ -34,6 +44,7 @@ describe("Vault provenance", () => {
   it("tells the server's notes from the owner's, until the owner edits one", async () => {
     const backend = vaultWith({ [ana]: base });
     const stub = vault("provenance-writes");
+    await routineLater(stub);
     await stub.read("README.md");
     await stub.write(
       "alfa",
@@ -98,6 +109,7 @@ describe("Vault provenance", () => {
   it("knows its own commit when GitHub's answer was lost, and forgets a file the owner removed", async () => {
     const backend = vaultWith({});
     const stub = vault("provenance-lost");
+    await routineLater(stub);
     await stub.read("README.md");
     const commit = backend.commit.bind(backend);
     let lose = true;
@@ -124,6 +136,7 @@ describe("Vault provenance", () => {
   it("forgets what the server wrote when a force-push takes the file away", async () => {
     const backend = vaultWith({});
     const stub = vault("provenance-force-push");
+    await routineLater(stub);
     await stub.read("README.md");
     await stub.write("alfa", [{ path: "memory/notes/a.md", content: "# A\n\nUm.\n" }], "x");
     await runDurableObjectAlarm(stub);

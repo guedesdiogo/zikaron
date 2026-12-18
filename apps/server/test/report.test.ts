@@ -15,6 +15,9 @@ const NONE: ReportFindings = {
   cold: [],
   duplicates: [],
   feedback: [],
+  broken: [],
+  ended: [],
+  unlinked: { recent: [], older: 0 },
 };
 const AT = Date.parse("2026-10-20T10:00:00Z");
 
@@ -49,6 +52,7 @@ describe("the report page", () => {
             title: "A \u202e<img src=//mal.example/a.png> `x` !y \\]%%oculto%%",
             client: "reader",
             writtenAt: AT,
+            sources: 2,
           },
         ],
       }) ?? "";
@@ -155,9 +159,9 @@ describe("what waits for the owner, in the report (#115)", () => {
     changed: [{ path: "memory/x.md", title: "X", at: AT, removed: false, clients: ["reader"] }],
     ownerClaims: [{ path: "memory/y.md", title: "Y", client: "reader", at: AT }],
     pending: [
-      { path: "memory/notes/p2.md", title: "P2", client: "other", writtenAt: AT },
-      { path: "memory/notes/p1.md", title: "P1", client: "other", writtenAt: AT },
-      { path: "memory/notes/p0.md", title: "P0", client: "other", writtenAt: AT - DAY },
+      { path: "memory/notes/p2.md", title: "P2", client: "other", writtenAt: AT, sources: 2 },
+      { path: "memory/notes/p1.md", title: "P1", client: "other", writtenAt: AT, sources: 2 },
+      { path: "memory/notes/p0.md", title: "P0", client: "other", writtenAt: AT - DAY, sources: 2 },
     ],
     archived: [{ path: "memory/tasks/z.md", title: "Z", at: AT }],
     ownersTasks: [{ path: "memory/tasks/w.md", title: "W" }],
@@ -172,11 +176,20 @@ describe("what waits for the owner, in the report (#115)", () => {
         ],
       },
     ],
+    broken: [{ path: "memory/notes/q.md", title: "Q", count: 1 }],
+    ended: [
+      {
+        path: "memory/notes/r.md",
+        title: "R",
+        targets: [{ path: "memory/notes/s.md", title: "S" }],
+      },
+    ],
+    unlinked: { recent: [{ path: "memory/notes/t.md", title: "T" }], older: 0 },
   };
   const sectionOf = (page: string, heading: string) =>
     page.split("\n\n## ").find((part) => part.startsWith(heading)) ?? "";
 
-  it("opens with the vault's records, and keeps the eleven sections in their order", () => {
+  it("opens with the vault's records, and keeps the fourteen sections in their order", () => {
     const page = memoryReport(FULL) ?? "";
     expect(page).toContain(
       "Zikaron writes this page every day from the memory index and the vault's records, with links only.",
@@ -193,6 +206,9 @@ describe("what waits for the owner, in the report (#115)", () => {
       "## The owner's tasks to archive",
       "## Cold notes",
       "## Duplicates",
+      "## Links that lead nowhere",
+      "## Links to notes that ended",
+      "## Notes with no link",
     ]);
     expect(memoryReport(structuredClone(FULL))).toBe(page);
   });
@@ -323,5 +339,143 @@ describe("what waits for the owner, in the report (#115)", () => {
       expect(section.match(/^- /gm), heading).toHaveLength(201);
       expect(section.trimEnd().endsWith("- …and 3 more."), heading).toBe(true);
     }
+  });
+});
+
+describe("links in the report (#170)", () => {
+  const sectionOf = (page: string, heading: string) =>
+    (page.split("\n\n## ").find((part) => part.startsWith(heading)) ?? "").trimEnd();
+  const note = (name: string) => ({ path: `memory/notes/${name}.md`, title: name.toUpperCase() });
+
+  it("lists the links that lead nowhere, to notes that ended, and the notes with no link, after the duplicates", () => {
+    const page =
+      memoryReport({
+        ...NONE,
+        duplicates: [{ kind: "title", notes: [note("u1"), note("u2")] }],
+        broken: [
+          { ...note("a"), count: 1 },
+          { ...note("b"), count: 3 },
+        ],
+        ended: [{ ...note("c"), targets: [note("d"), note("e")] }],
+        unlinked: { recent: [note("f")], older: 4 },
+      }) ?? "";
+    expect(page.match(/^## .*$/gm)).toEqual([
+      "## Duplicates",
+      "## Links that lead nowhere",
+      "## Links to notes that ended",
+      "## Notes with no link",
+    ]);
+    expect(sectionOf(page, "Links that lead nowhere")).toBe(
+      [
+        "Links that lead nowhere",
+        "",
+        "Notes with links that match no note in the memory. A link by name waits until a note with that name appears, and a link by path until that note exists. A link to a file the memory leaves out, such as USER.md or a skill, never resolves. Check the link, or write the note.",
+        "",
+        "- [[memory/notes/a|A]]: 1 link leads nowhere",
+        "- [[memory/notes/b|B]]: 3 links lead nowhere",
+      ].join("\n"),
+    );
+    expect(sectionOf(page, "Links to notes that ended")).toBe(
+      [
+        "Links to notes that ended",
+        "",
+        "Facts and procedures that link to a fact or procedure whose validity ended. What they say may rest on something that stopped being true.",
+        "",
+        "- [[memory/notes/c|C]] links to [[memory/notes/d|D]], [[memory/notes/e|E]]",
+      ].join("\n"),
+    );
+    expect(sectionOf(page, "Notes with no link")).toBe(
+      [
+        "Notes with no link",
+        "",
+        "Facts and procedures written in the last 30 days that link to no note, and that no note links to. A question, not an error: do they belong next to another note?",
+        "",
+        "- [[memory/notes/f|F]]",
+        "- …and 4 older ones.",
+      ].join("\n"),
+    );
+    const one = memoryReport({ ...NONE, unlinked: { recent: [note("f")], older: 1 } }) ?? "";
+    expect(
+      sectionOf(one, "Notes with no link").endsWith("- [[memory/notes/f|F]]\n- …and 1 older one."),
+    ).toBe(true);
+    const none = memoryReport({ ...NONE, unlinked: { recent: [note("f")], older: 0 } }) ?? "";
+    expect(sectionOf(none, "Notes with no link").endsWith("- [[memory/notes/f|F]]")).toBe(true);
+  });
+
+  it("caps each list at 200, and the count of older notes stays after the cap", () => {
+    const many = Array.from({ length: 201 }, (_, i) => note(`n${String(i).padStart(3, "0")}`));
+    const page =
+      memoryReport({
+        ...NONE,
+        broken: many.map((entry) => ({ ...entry, count: 1 })),
+        ended: [{ ...note("c"), targets: many.slice(0, 11) }],
+        unlinked: { recent: many, older: 4 },
+      }) ?? "";
+    const broken = sectionOf(page, "Links that lead nowhere");
+    expect(broken.match(/^- /gm)).toHaveLength(201);
+    expect(broken.endsWith("- …and 1 more.")).toBe(true);
+    expect(sectionOf(page, "Links to notes that ended")).toContain(
+      "[[memory/notes/n009|N009]] and 1 more",
+    );
+    expect(sectionOf(page, "Links to notes that ended")).not.toContain("n010");
+    const unlinked = sectionOf(page, "Notes with no link");
+    expect(unlinked.match(/^- /gm)).toHaveLength(202);
+    expect(
+      unlinked.endsWith("- [[memory/notes/n199|N199]]\n- …and 1 more.\n- …and 4 older ones."),
+    ).toBe(true);
+  });
+
+  it("keeps a hostile title or path inside the link", () => {
+    const hostile = { path: "memory/notes/m.md", title: "Mal]] | feito\nde novo" };
+    const ticked = { path: "memory/notes/n`o.md", title: "N" };
+    const page =
+      memoryReport({
+        ...NONE,
+        broken: [{ ...ticked, count: 2 }],
+        ended: [{ ...hostile, targets: [ticked] }],
+        unlinked: { recent: [hostile], older: 0 },
+      }) ?? "";
+    expect(sectionOf(page, "Links that lead nowhere")).toContain(
+      "- `memory/notes/n o.md`: 2 links lead nowhere",
+    );
+    expect(sectionOf(page, "Links to notes that ended")).toContain(
+      "- [[memory/notes/m|Mal feito de novo]] links to `memory/notes/n o.md`",
+    );
+    expect(sectionOf(page, "Notes with no link")).toContain(
+      "- [[memory/notes/m|Mal feito de novo]]",
+    );
+    expect(page).not.toContain("Mal]]");
+    expect(page).not.toContain("n`o");
+  });
+
+  it("leaves an empty list out, and never shows the count of older notes alone", () => {
+    expect(memoryReport({ ...NONE, unlinked: { recent: [], older: 4 } })).toBeNull();
+    const page =
+      memoryReport({
+        ...NONE,
+        broken: [{ ...note("a"), count: 1 }],
+        unlinked: { recent: [], older: 4 },
+      }) ?? "";
+    expect(page.match(/^## .*$/gm)).toEqual(["## Links that lead nowhere"]);
+    expect(page).not.toContain("older");
+  });
+
+  it("says when a pending note declares one source, or none", () => {
+    const page =
+      memoryReport({
+        ...NONE,
+        pending: [
+          { ...note("um"), client: "reader", writtenAt: AT, sources: 1 },
+          { ...note("zero"), client: "reader", writtenAt: AT, sources: 0 },
+          { ...note("dois"), client: "reader", writtenAt: AT, sources: 2 },
+        ],
+      }) ?? "";
+    expect(page).toContain(
+      [
+        "- [[memory/notes/dois|DOIS]]: written on 2026-10-20",
+        "- [[memory/notes/um|UM]]: written on 2026-10-20, on one source",
+        "- [[memory/notes/zero|ZERO]]: written on 2026-10-20, with no source",
+      ].join("\n"),
+    );
   });
 });

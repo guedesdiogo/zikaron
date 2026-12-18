@@ -10,6 +10,7 @@ import {
   instantOf,
   LIFECYCLE_REPORT_PATH,
   lifecycleFindings,
+  linkFindings,
   MAX_BODY_LENGTH,
   MemoryFormatError,
   MemoryIndex,
@@ -35,6 +36,7 @@ import {
   type SectionEdit,
   sanitizeSecrets,
   similarNotes,
+  sourceCount,
   type VaultChange,
   writeMemory,
   writtenAt,
@@ -180,7 +182,10 @@ const MAX_PATH_CHARS = 300;
 const WHOLE_NOTE_ONLY = "this note can't be edited by part: write the whole note with memory_write";
 const CLEANED_HEADINGS =
   "`text` changes the note's headings once cleaned: write the whole note with memory_write";
-/** The links a read leaves out when their note ended (#171): `contradicts` and `merged_into` stay. */
+/**
+ * The links a read leaves out when their note ended (#171): `contradicts` and `merged_into` stay.
+ * The daily report's `linkFindings` keeps the same kinds in `packages/memory/src/lifecycle.ts` (#170).
+ */
 const ENDED_LINK_KINDS: ReadonlySet<string> = new Set(["link", "embed", "source"]);
 /** The vault's own rows that can name a vault path, and so hold a copy of what it was. */
 const PATH_TABLES = [
@@ -2590,6 +2595,7 @@ export class Vault extends DurableObject<VaultEnv> {
     const archiving = new Set(archived.filter((row) => row.queued === 1).map((row) => row.path));
     const live = (note: NoteRef) => !archiving.has(note.path);
     const { cold, duplicates } = lifecycleFindings(this.#memory, { now, uses: new Map() });
+    const { broken, ended, unlinked } = linkFindings(this.#memory, now);
     const page = memoryReport({
       feedback: this.#feedbackFindings(),
       episodes: this.#episodeFindings(since),
@@ -2617,6 +2623,8 @@ export class Vault extends DurableObject<VaultEnv> {
           title: note.title,
           client: note.originClient ?? "?",
           writtenAt: writtenAt(note),
+          // What the note declares it rests on (#170), read only for the few that wait.
+          sources: sourceCount(this.#memory.current(note.path)?.frontmatter.sources),
         })),
       archived: archived.map((row) => ({ path: row.path, title: titled(row.path), at: row.at })),
       ownersTasks: [...ownersTasks],
@@ -2624,6 +2632,9 @@ export class Vault extends DurableObject<VaultEnv> {
       duplicates: duplicates
         .map((group) => ({ ...group, notes: group.notes.filter(live) }))
         .filter((group) => group.notes.length > 1),
+      broken: broken.filter(live),
+      ended: ended.filter(live),
+      unlinked: { recent: unlinked.recent.filter(live), older: unlinked.older },
     });
     if (page === this.#visible(LIFECYCLE_REPORT_PATH)) return;
     // On an archive day, the report goes in the same commit, with the same summary.

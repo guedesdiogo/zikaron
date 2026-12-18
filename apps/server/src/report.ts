@@ -2,7 +2,7 @@
 // routine finds, written as links to the notes. It follows the rules of Kelpie's report
 // (docs/memory-format.md, "The daily report"): only links and a closed vocabulary, titles and paths
 // that stay inside the link, the same page for the same findings, and no page without findings.
-import { type NoteRef, noteLink, pathCode } from "@zikaron/memory";
+import { type LinkFindings, type NoteRef, noteLink, pathCode } from "@zikaron/memory";
 
 /** Each list shows up to this, and each duplicates line up to that many notes, as in Kelpie. */
 const REPORT_ENTRIES = 200;
@@ -36,8 +36,11 @@ export interface ReportFindings {
   changed: (NoteRef & { at: number; removed: boolean; clients: readonly string[] })[];
   /** What a client wrote in the last week as said by the owner, through the provider. */
   ownerClaims: (NoteRef & { client: string; at: number })[];
-  /** The notes that wait for the owner's "yes", with the origin's client and when it was written. */
-  pending: (NoteRef & { client: string; writtenAt: number })[];
+  /**
+   * The notes that wait for the owner's "yes", with the origin's client, when it was written, and how
+   * many sources it declares (#170).
+   */
+  pending: (NoteRef & { client: string; writtenAt: number; sources: number })[];
   /** The tasks and delegations the routine archived in the last week. */
   archived: (NoteRef & { at: number })[];
   /** The owner's tasks and delegations that the routine would archive, and doesn't change. */
@@ -47,6 +50,10 @@ export interface ReportFindings {
   duplicates: { kind: "content" | "title"; notes: NoteRef[] }[];
   /** The wrong and stale signals on each note's current version, one per client (#112). */
   feedback: (NoteRef & { client: string; signal: "wrong" | "stale" })[];
+  /** What the routine finds about links (`linkFindings`, #170), already in order. */
+  broken: LinkFindings["broken"];
+  ended: LinkFindings["ended"];
+  unlinked: LinkFindings["unlinked"];
 }
 
 const day = (at: number) => new Date(at).toISOString().slice(0, 10);
@@ -88,9 +95,20 @@ function byClient<T extends NoteRef & { client: string }>(
   ]);
 }
 
-/** A section: its heading, its intro and its lines, or nothing when the list is empty. */
-function section(heading: string, intro: string, lines: string[]): string | null {
-  return lines.length === 0 ? null : [`## ${heading}`, "", intro, "", ...capped(lines)].join("\n");
+/**
+ * A section: its heading, its intro, its lines and a footer the cap never takes, or nothing when the
+ * list is empty, whatever the footer.
+ */
+function section(heading: string, intro: string, lines: string[], footer?: string): string | null {
+  if (lines.length === 0) return null;
+  return [
+    `## ${heading}`,
+    "",
+    intro,
+    "",
+    ...capped(lines),
+    ...(footer === undefined ? [] : [footer]),
+  ].join("\n");
 }
 
 function episodesSection(episodes: ReportFindings["episodes"]): string | null {
@@ -158,6 +176,10 @@ function ownerClaimsSection(claims: ReportFindings["ownerClaims"]): string | nul
   ].join("\n");
 }
 
+/** What a pending note declares it rests on, when that is one source or none (#170). */
+const sourceMark = (sources: number) =>
+  sources === 0 ? ", with no source" : sources === 1 ? ", on one source" : "";
+
 function pendingSection(pending: ReportFindings["pending"]): string | null {
   if (pending.length === 0) return null;
   return [
@@ -166,7 +188,7 @@ function pendingSection(pending: ReportFindings["pending"]): string | null {
     'Notes waiting for the owner\'s "yes", by the client that wrote them, oldest first. The "yes" is removing the `review: pending` from the note.',
     ...byClient(
       pending,
-      (note) => `- ${noteLink(note)}: written on ${day(note.writtenAt)}`,
+      (note) => `- ${noteLink(note)}: written on ${day(note.writtenAt)}${sourceMark(note.sources)}`,
       (a, b) => a.writtenAt - b.writtenAt || byPath(a, b),
     ),
   ].join("\n");
@@ -250,6 +272,35 @@ function duplicatesSection(duplicates: ReportFindings["duplicates"]): string | n
   ].join("\n");
 }
 
+function brokenSection(broken: ReportFindings["broken"]): string | null {
+  return section(
+    "Links that lead nowhere",
+    "Notes with links that match no note in the memory. A link by name waits until a note with that name appears, and a link by path until that note exists. A link to a file the memory leaves out, such as USER.md or a skill, never resolves. Check the link, or write the note.",
+    broken.map(
+      (note) =>
+        `- ${noteLink(note)}: ${note.count === 1 ? "1 link leads" : `${note.count} links lead`} nowhere`,
+    ),
+  );
+}
+
+function endedSection(ended: ReportFindings["ended"]): string | null {
+  return section(
+    "Links to notes that ended",
+    "Facts and procedures that link to a fact or procedure whose validity ended. What they say may rest on something that stopped being true.",
+    ended.map((note) => `- ${noteLink(note)} links to ${links(note.targets)}`),
+  );
+}
+
+/** The recent notes only, with a line counting the older ones: never that line alone (#170). */
+function unlinkedSection({ recent, older }: ReportFindings["unlinked"]): string | null {
+  return section(
+    "Notes with no link",
+    "Facts and procedures written in the last 30 days that link to no note, and that no note links to. A question, not an error: do they belong next to another note?",
+    recent.map((note) => `- ${noteLink(note)}`),
+    older === 0 ? undefined : older === 1 ? "- …and 1 older one." : `- …and ${older} older ones.`,
+  );
+}
+
 /**
  * The findings as a Markdown page, or null when there are none. The same findings give the same
  * page, with no time of day, so a day with nothing new makes no commit.
@@ -267,6 +318,9 @@ export function memoryReport(findings: ReportFindings): string | null {
     ownersTasksSection(findings.ownersTasks),
     coldSection(findings.cold),
     duplicatesSection(findings.duplicates),
+    brokenSection(findings.broken),
+    endedSection(findings.ended),
+    unlinkedSection(findings.unlinked),
   ].filter((each): each is string => each !== null);
   if (sections.length === 0) return null;
   return `# Memory report\n\nZikaron writes this page every day from the memory index and the vault's records, with links only. Nothing listed was deleted, and the page goes away when every list is empty.\n\n${sections.join("\n\n")}\n`;

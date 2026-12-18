@@ -193,6 +193,78 @@ export function lifecycleFindings(
 }
 
 /**
+ * The links whose target's end the report shows (#170): the kinds #171's read leaves out when their
+ * note ended, `ENDED_LINK_KINDS` in `apps/server/src/vault.ts`. The read hides an ended target of
+ * every tier; the report lists only facts and procedures.
+ */
+const ENDED_LINK_KINDS: ReadonlySet<string> = new Set(["link", "embed", "source"]);
+const FACT_TIERS: ReadonlySet<string> = new Set(["semantic", "procedural"]);
+/** «Notes with no link» lists the notes written in these many days, and counts the older ones. */
+const UNLINKED_RECENT_MS = 30 * DAY;
+
+export interface LinkFindings {
+  /** Notes with links that resolve to no note, with how many distinct links. */
+  broken: (NoteRef & { count: number })[];
+  /** Facts and procedures that link to a fact or procedure whose validity ended. */
+  ended: (NoteRef & { targets: NoteRef[] })[];
+  /** Facts and procedures with no link either way: those written lately, and how many older. */
+  unlinked: { recent: NoteRef[]; older: number };
+}
+
+/**
+ * What the daily report asks about links (#170), in every scope, as the owner sees it. It reads the
+ * index's own resolution (`links()`, `backlinks()`), so «leads nowhere» and «links to» mean what
+ * they mean everywhere else. A note that ended is history: it is in none of the lists.
+ */
+export function linkFindings(index: MemoryIndex, now: number): LinkFindings {
+  const byPath = (a: NoteRef, b: NoteRef) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  const notes = index.lifecycleNotes().sort(byPath);
+  // Neither archived nor merged: a link to either leads where the owner chose.
+  const lifecycle = new Map(notes.map((note) => [note.path, note]));
+  const over = (note: { invalidAt: number | null }) =>
+    note.invalidAt !== null && note.invalidAt <= now;
+  const fact = (note: { tier: string }) => FACT_TIERS.has(note.tier);
+  const findings: LinkFindings = { broken: [], ended: [], unlinked: { recent: [], older: 0 } };
+  for (const note of notes) {
+    if (over(note)) continue;
+    const links = index.links(note.path);
+    const missing = new Set(
+      links
+        .filter((link) => link.path === null)
+        .map((link) => `${link.kind}\n${link.by}\n${link.target}`),
+    );
+    if (missing.size > 0) {
+      findings.broken.push({ path: note.path, title: note.title, count: missing.size });
+    }
+    // A session or an event that cites a fact that later ended is a record of its day.
+    if (!fact(note)) continue;
+    const targets = [
+      ...new Set(
+        links.flatMap((link) =>
+          link.path !== null && ENDED_LINK_KINDS.has(link.kind) ? [link.path] : [],
+        ),
+      ),
+    ]
+      .flatMap((path) => {
+        const target = lifecycle.get(path);
+        return target !== undefined && path !== note.path && fact(target) && over(target)
+          ? [{ path, title: target.title }]
+          : [];
+      })
+      .sort(byPath);
+    if (targets.length > 0) findings.ended.push({ path: note.path, title: note.title, targets });
+    // A pinned note is in every core: it is read whether or not anything links to it.
+    if (note.pinned || links.length > 0 || index.backlinks(note.path).length > 0) continue;
+    if (now - writtenAt(note) <= UNLINKED_RECENT_MS) {
+      findings.unlinked.recent.push({ path: note.path, title: note.title });
+    } else {
+      findings.unlinked.older += 1;
+    }
+  }
+  return findings;
+}
+
+/**
  * Pairs of notes about one entity inside the model's band. An expired note is history, not a
  * contradiction, and a pair a `contradicts` link already joins has been seen to.
  */

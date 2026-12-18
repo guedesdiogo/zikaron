@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_ALIASES, readNote } from "../src/index.ts";
+import { MAX_ALIASES, readNote, sourceCount } from "../src/index.ts";
 
 const KELPIE_NOTE = `---
 id: 3f9a1c2b7d4e5f60
@@ -325,5 +325,24 @@ describe("readNote", () => {
     expect(note?.warnings).toEqual([
       "`__proto__`, `constructor` and `prototype` are reserved; ignored",
     ]);
+  });
+});
+
+describe("the sources a note keeps (#170)", () => {
+  it("counts the list the note keeps when read, or 0 when the rule drops it", () => {
+    const cases: [unknown, number][] = [
+      [undefined, 0],
+      [["a"], 1],
+      [["a", "b"], 2],
+      [["a", "a"], 2],
+      [["", "x"], 0],
+      [[" ", "x"], 0],
+      [[1, 2], 0],
+      ["a", 0],
+      [Array.from({ length: 21 }, (_, i) => `s${i}`), 0],
+      [["x".repeat(300)], 1],
+      [["x".repeat(301)], 0],
+    ];
+    for (const [sources, count] of cases) expect(sourceCount(sources)).toBe(count);
   });
 });
