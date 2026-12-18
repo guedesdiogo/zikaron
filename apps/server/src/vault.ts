@@ -2305,9 +2305,9 @@ export class Vault extends DurableObject<VaultEnv> {
   /**
    * Once a day, after GitHub's round, or alone while the retry waits (#109): the archive of
    * the ended tasks, the report, the drop of the versions replaced more than a week before (#106),
-   * and the planner's statistics (#171). It reads the index at the head; if it can't bring the index there, it tries again on
-   * the next alarm. Any other failure waits for the next day, and the log says only the error's
-   * name.
+   * and the planner's statistics (#171). It reads the index at the head; if it can't bring the
+   * index there, it tries again on the next alarm. Any other failure waits for the next day, and the
+   * log says only the error's name.
    */
   async #lifecycle(): Promise<void> {
     if (this.#gateClosed()) return;
