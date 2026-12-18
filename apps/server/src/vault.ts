@@ -177,6 +177,8 @@ const MAX_PATH_CHARS = 300;
 const WHOLE_NOTE_ONLY = "this note can't be edited by part: write the whole note with memory_write";
 const CLEANED_HEADINGS =
   "`text` changes the note's headings once cleaned: write the whole note with memory_write";
+/** The links a read leaves out when their note ended (#171): `contradicts` and `merged_into` stay. */
+const ENDED_LINK_KINDS: ReadonlySet<string> = new Set(["link", "embed", "source"]);
 /** The vault's own rows that can name a vault path, and so hold a copy of what it was. */
 const PATH_TABLES = [
   "queue",
@@ -1491,8 +1493,10 @@ export class Vault extends DurableObject<VaultEnv> {
 
   /**
    * A note, one page at a time, for `memory_read`: the index's version the reader can see, archived
-   * too, and on the first page the links it can follow. Anything else is "not found", whether it
-   * exists or not. `maxChars` makes the page smaller, and `truncated` says the cap cut it (#121).
+   * too, and on the first page the links it can follow. A body link, an embed or a source to a note
+   * whose validity ended is left out, as recall and search leave the note out (#171); `contradicts`
+   * and `merged_into` stay. Anything else is "not found", whether it exists or not. `maxChars` makes
+   * the page smaller, and `truncated` says the cap cut it (#121).
    */
   async readNote(
     name: string,
@@ -1526,11 +1530,15 @@ export class Vault extends DurableObject<VaultEnv> {
       // A link resolves against the current notes, so a lookup of the past shows none (#110).
       if (offset === 0 && asOf === undefined) {
         const seen = new Set([path]);
+        const now = Date.now();
         for (const link of this.#memory.links(path, { reader })) {
           if (link.path === null || seen.has(link.path)) continue;
-          seen.add(link.path);
           const target = this.#memory.current(link.path, { reader });
-          if (target !== null) links.push({ title: target.title, path: link.path });
+          if (target === null) continue;
+          const ended = target.invalidAt !== null && target.invalidAt <= now;
+          if (ended && ENDED_LINK_KINDS.has(link.kind)) continue;
+          seen.add(link.path);
+          links.push({ title: target.title, path: link.path });
         }
       }
       const shown = version.current ? version.blobSha.slice(0, 12) : null;
@@ -2296,10 +2304,10 @@ export class Vault extends DurableObject<VaultEnv> {
 
   /**
    * Once a day, after GitHub's round, or alone while the retry waits (#109): the archive of
-   * the ended tasks, the report, and the drop of the versions replaced more than a week before
-   * (#106). It reads the index at the head; if it can't bring the index there, it tries again on
-   * the next alarm. Any other failure waits for the next day, and the log says only the error's
-   * name.
+   * the ended tasks, the report, the drop of the versions replaced more than a week before (#106),
+   * and the planner's statistics (#171). It reads the index at the head; if it can't bring the
+   * index there, it tries again on the next alarm. Any other failure waits for the next day, and the
+   * log says only the error's name.
    */
   async #lifecycle(): Promise<void> {
     if (this.#gateClosed()) return;
@@ -2335,6 +2343,9 @@ export class Vault extends DurableObject<VaultEnv> {
       if (dropped > 0) {
         console.log("Vault: the daily routine dropped replaced versions", { versions: dropped });
       }
+      // The planner's statistics (#171): SQLite analyzes each table never analyzed, or whose row count
+      // changed tenfold since it was (https://sqlite.org/pragma.html#pragma_optimize).
+      this.ctx.storage.sql.exec("PRAGMA optimize=0x10002");
     } catch (error) {
       // A recovery closed the gate: nothing failed, and the next run does the skipped work.
       if (error instanceof GateClosed) return;

@@ -156,7 +156,7 @@ A tool that fails answers `isError: true` with a short text: the refusal's code 
 | Tool | Arguments | Answers |
 |---|---|---|
 | `memory_search` | `query`; `k` (1 to 10, default 3); `includeArchived`; `ownerOnly`; `asOf` (`exposed` clients only) | The notes in the fence, best first, each with kind, scope, origin and version |
-| `memory_read` | `path`; `offset`; `maxChars`; `asOf` (`exposed` clients only) | One page of the note in the fence, up to 9,500 characters, with the version and, on the first page, the links the reader sees |
+| `memory_read` | `path`; `offset`; `maxChars`; `asOf` (`exposed` clients only) | One page of the note in the fence, up to 9,500 characters, with the version and, on the first page, the links the reader sees, except body links, embeds and sources to a note whose validity ended |
 | `memory_write` | `title`, `body`, `kind`, `source` (`agent` or `external`); optional `evidence`, `confidence`, `scope`, `entities`, `validFrom`, `invalidAt`, `abstract`, `path` and `version`, `status`, `link` | `Written: <path>, version <v>.`; for a new note with similar notes, followed by a blank line, the line `Similar notes you can see. …` and one fenced block with up to 3 similar notes the client sees. Or `Already in the memory: …` |
 | `memory_edit` | `path`, `version`, `edit` (`append`, `add_section` or `replace_section`), `text`; optional `heading`, `source` (`agent` or `external`), `evidence`, `context` | `Edited: <path>, version <v>.`, or `Already in the memory: …` |
 | `memory_forget` | `path` | `Removed: <path>.` |
