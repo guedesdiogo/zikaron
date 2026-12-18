@@ -358,7 +358,10 @@ describe("the calls (#173, AC3)", () => {
       return tree(commit);
     };
     const github = counting(fake);
-    expect(await quietly(async () => await stub().syncNow())).toEqual({ ok: false, reason: "unavailable" });
+    expect(await quietly(async () => await stub().syncNow())).toEqual({
+      ok: false,
+      reason: "unavailable",
+    });
     expect(await stateOf("failures")).toBe("1");
     down = false;
     await setState("retry_at", "0");
