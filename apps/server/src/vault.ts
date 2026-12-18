@@ -929,13 +929,17 @@ export class Vault extends DurableObject<VaultEnv> {
       await this.#rebuildSoon();
       return { ok: false, reason: "unavailable" };
     }
-    // A first sync runs in steps: the operator tells it from GitHub's failure (#173).
+    // A first sync runs in steps: the operator tells it from GitHub's failure (#173). The gate's
+    // step that completes it is this call's sync.
+    const first = this.#get("head") === null;
     const gate = await this.#firstSyncGate();
     if (gate !== "open") return { ok: false, reason: gate };
-    try {
-      await this.#serialize(() => this.#sync());
-    } catch {
-      return { ok: false, reason: "unavailable" };
+    if (!first) {
+      try {
+        await this.#serialize(() => this.#sync());
+      } catch {
+        return { ok: false, reason: "unavailable" };
+      }
     }
     const report = this.#get("recovery_report");
     return { ok: true, report: report === null ? null : (JSON.parse(report) as RecoveryReport) };
@@ -2801,12 +2805,16 @@ export class Vault extends DurableObject<VaultEnv> {
       const again = await this.#firstSyncWaiting();
       if (again !== null) return again;
       await this.#alarmBy(Date.now() + RECONCILE_MS);
+      let done: boolean;
       try {
-        if (await this.#sync()) return "open";
+        done = await this.#sync();
       } catch (error) {
         await this.#roundFailed(error);
         return "unavailable";
       }
+      // The step's GitHub calls went through, as in the alarm's good round.
+      this.#goodRound();
+      if (done) return "open";
       await this.#alarmBy(Date.now());
       return "rebuilding";
     });

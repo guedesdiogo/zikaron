@@ -349,6 +349,28 @@ describe("the calls (#173, AC3)", () => {
     expect(await stateOf("failures")).toBe("1");
   });
 
+  it("ends the failed round when a call's step goes through, and syncNow syncs once", async () => {
+    const fake = new FakeVaultBackend(notes(3));
+    const tree = fake.tree.bind(fake);
+    let down = true;
+    fake.tree = async (commit) => {
+      if (down) throw new Error("GitHub tree answered 502");
+      return tree(commit);
+    };
+    const github = counting(fake);
+    expect(await quietly(async () => await stub().syncNow())).toEqual({ ok: false, reason: "unavailable" });
+    expect(await stateOf("failures")).toBe("1");
+    down = false;
+    await setState("retry_at", "0");
+    const before = github.count("branchHead");
+    expect(await stub().syncNow()).toEqual({ ok: true, report: null });
+    // The listing's and the completion's: no second sync after the gate's.
+    expect(github.count("branchHead") - before).toBe(2);
+    expect(await stateOf("failures")).toBe("0");
+    expect(await stateOf("head")).not.toBeNull();
+    expect(await count("SELECT count(*) AS n FROM sync_stops WHERE ended_at IS NULL")).toBe(0);
+  });
+
   it("answers `rebuilding` while a step holds the queue", async () => {
     let release = () => {};
     const held = new Promise<void>((resolve) => {
