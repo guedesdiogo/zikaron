@@ -167,7 +167,8 @@ describe("the status of the core and the recall (#119)", () => {
 
   it("tells an index that failed", async () => {
     const backend = vaultWith({});
-    backend.snapshot = async () => {
+    // The first sync lists the vault first (#173).
+    backend.tree = async () => {
       throw new Error("falha de teste");
     };
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -723,7 +724,7 @@ describe("the status (#115)", () => {
       /^Sync with GitHub: stopped after 3 failed rounds; last good sync \S+\. Last error: sync at 2026-12-01T10:20Z\.$/,
     );
     expect(stopped.slice(1)).toEqual([
-      "Index: behind GitHub's head, or not synced yet.",
+      "Index: behind GitHub's head, or the first sync hasn't started.",
       'Waiting for the owner\'s "yes", that you can see: unknown while the index is behind.',
       "Yours, held by a conflict the owner has to resolve: unknown while the index is behind. Yours, still queued for GitHub: unknown while the index is behind.",
       "Your writes that did not reach the vault: 1 (the owner's edit won: 0; GitHub refused: 1; a recovery of the database set it aside: 0); the newest on 2026-12-01T10:20Z.",

@@ -22,6 +22,7 @@ const STATUS: Record<Exclude<RecoverResult, { ok: true }>["reason"], number> = {
   recovery_armed: 409,
   restore_refused: 422,
   unavailable: 503,
+  rebuilding: 503,
   vault_off: 503,
 };
 
@@ -106,7 +107,8 @@ export async function handleOperator(
     // An answer lost after the restore was armed leaves it armed: the object restarts first.
     await vault.restartIfArmed().catch(() => undefined);
     const synced = await options.vault().syncNow();
-    if (!synced.ok) return json(503, { error: "unavailable" });
+    // `rebuilding`: a first sync runs, and the call is sent again until it answers 200 (#173).
+    if (!synced.ok) return json(503, { error: synced.reason });
     return json(200, synced.report ?? { recovery: null });
   }
   const result = await vault.recover(body);

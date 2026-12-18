@@ -7,10 +7,12 @@ import {
   type FileChange,
   isVaultText,
   MARKER_PATH,
+  READ_LIMIT,
   type VaultBackend,
   type VaultDiff,
   type VaultFile,
   type VaultSnapshot,
+  type VaultTree,
 } from "../backend.ts";
 import { base64 } from "./encoding.ts";
 import { importPrivateKey, signAppJwt } from "./jwt.ts";
@@ -18,7 +20,7 @@ import { importPrivateKey, signAppJwt } from "./jwt.ts";
 const API = "https://api.github.com";
 /** A blob GraphQL truncates is fetched again over REST; past this size it isn't kept at all. */
 const MAX_FILE_BYTES = 1_048_576;
-/** Paths read per GraphQL query. */
+/** Folders read per GraphQL query. The files go `READ_LIMIT` per query. */
 const BLOB_BATCH = 50;
 /** GitHub's compare lists at most 300 files; a longer diff takes a snapshot instead. */
 const COMPARE_FILE_LIMIT = 300;
@@ -154,6 +156,15 @@ export class GitHubVaultBackend implements VaultBackend {
   }
 
   async snapshot(commit: string): Promise<VaultSnapshot> {
+    const { entries, marker } = await this.tree(commit);
+    const files: VaultFile[] = [];
+    for (let start = 0; start < entries.length; start += READ_LIMIT) {
+      files.push(...(await this.read(commit, entries.slice(start, start + READ_LIMIT))));
+    }
+    return { commit, files, ...(marker === undefined ? {} : { marker }) };
+  }
+
+  async tree(commit: string): Promise<VaultTree> {
     const { status, body } = await this.#rest<{
       truncated?: boolean;
       tree?: { path: string; mode?: string; type: string; sha: string; size?: number }[];
@@ -171,9 +182,20 @@ export class GitHubVaultBackend implements VaultBackend {
     const marker = body.tree.find((entry) => entry.type === "blob" && entry.path === MARKER_PATH);
     return {
       commit,
-      files: await this.#read(commit, entries),
+      entries: entries.map(({ path, sha }) => ({ path, blobSha: sha })),
       ...(marker === undefined ? {} : { marker: marker.sha }),
     };
+  }
+
+  async read(
+    commit: string,
+    entries: readonly { path: string; blobSha: string }[],
+  ): Promise<VaultFile[]> {
+    if (entries.length > READ_LIMIT) throw new Error(`a read takes at most ${READ_LIMIT} entries`);
+    return this.#read(
+      commit,
+      entries.map(({ path, blobSha }) => ({ path, sha: blobSha })),
+    );
   }
 
   /** File contents at a commit, in batches of GraphQL `object(expression:)` reads. */
@@ -182,8 +204,8 @@ export class GitHubVaultBackend implements VaultBackend {
     entries: readonly { path: string; sha: string }[],
   ): Promise<VaultFile[]> {
     const files: VaultFile[] = [];
-    for (let start = 0; start < entries.length; start += BLOB_BATCH) {
-      const batch = entries.slice(start, start + BLOB_BATCH);
+    for (let start = 0; start < entries.length; start += READ_LIMIT) {
+      const batch = entries.slice(start, start + READ_LIMIT);
       const variables: Record<string, unknown> = { owner: this.#owner, name: this.#name };
       batch.forEach((entry, i) => {
         variables[`e${i}`] = `${commit}:${entry.path}`;

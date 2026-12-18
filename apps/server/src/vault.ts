@@ -44,8 +44,11 @@ import {
   GitHubVaultBackend,
   gitBlobSha,
   MARKER_PATH,
+  READ_LIMIT,
   type VaultBackend,
+  type VaultDiff,
   type VaultFile,
+  type VaultSnapshot,
 } from "@zikaron/vault";
 import { hasConflictMarkers } from "./conflicts.ts";
 import {
@@ -196,6 +199,11 @@ const MAX_REBUILD_RETRY_MS = 60_000;
 /** What the gated memory operations answer while the index is rebuilt in steps (#103). */
 const REBUILDING: Rebuilding = { ok: false, reason: "rebuilding" };
 /**
+ * A step of the first sync makes at most this many reads of `READ_LIMIT` files (#173): a vault of
+ * up to 500 files still syncs in its first call, and no step holds the queue much longer.
+ */
+const FIRST_SYNC_STEP_READS = 10;
+/**
  * The working copy as memory indexes it, one row per file: a held file as it was before its
  * conflict, whose `content` is null when the file is new with the conflict. One reader for the
  * catch-up and the rebuild in steps (#103).
@@ -236,6 +244,11 @@ CREATE TABLE IF NOT EXISTS files (
   path TEXT PRIMARY KEY NOT NULL,
   content TEXT NOT NULL,
   blob_sha TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS first_sync (
+  path TEXT PRIMARY KEY NOT NULL,
+  blob_sha TEXT NOT NULL,
+  content TEXT
 );
 CREATE TABLE IF NOT EXISTS queue (
   id INTEGER PRIMARY KEY,
@@ -352,6 +365,31 @@ export function replaceRebuildForTesting(
   options: { files?: number; bytes?: number; fail?: number } | undefined,
 ): void {
   rebuildForTesting = options === undefined ? undefined : { ...options };
+}
+
+let firstSyncForTesting: { reads?: number; readSize?: number } | undefined;
+
+/**
+ * Tests lower a first sync step's budget with this (#173): `reads` reads of `readSize` files, at
+ * most `READ_LIMIT`; `undefined` restores the defaults. Production never calls it.
+ */
+export function replaceFirstSyncForTesting(
+  options: { reads?: number; readSize?: number } | undefined,
+): void {
+  firstSyncForTesting = options === undefined ? undefined : { ...options };
+}
+
+/** What the memory answers before the first sync completes (#173). */
+type FirstSyncGate = "open" | "rebuilding" | "unavailable";
+
+/** A step of the first sync found the one before it stopped: the isolate never finished it. */
+class FirstSyncStopped extends Error {
+  override name = "FirstSyncStopped";
+}
+
+/** The first sync waits for GitHub's retry: a memory operation answers as on a failed call. */
+class FirstSyncWaits extends Error {
+  override name = "FirstSyncWaits";
 }
 
 /** The GitHub backend, or null while the vault isn't configured. */
@@ -601,15 +639,19 @@ export class Vault extends DurableObject<VaultEnv> {
       : { content: file.content, queued: false, blobSha: file.blob_sha };
   }
 
-  /** Syncs a vault never synced, and makes sure the reconcile is armed. */
-  async #ready(): Promise<void> {
-    if (this.#get("head") === null) await this.#serialize(() => this.#sync());
-    await this.#alarmBy(Date.now() + RECONCILE_MS);
+  /**
+   * The first sync's gate (#173), and once it is open, the reconcile armed. Before the first sync
+   * completes, nothing answers from the vault.
+   */
+  async #ready(): Promise<FirstSyncGate> {
+    const gate = await this.#firstSyncGate();
+    if (gate === "open") await this.#alarmBy(Date.now() + RECONCILE_MS);
+    return gate;
   }
 
   async read(path: string): Promise<string | null> {
     if (this.#backend() === null) return null;
-    await this.#ready();
+    if ((await this.#ready()) !== "open") throw new Error("the first sync hasn't completed");
     return this.#visible(path);
   }
 
@@ -638,9 +680,9 @@ export class Vault extends DurableObject<VaultEnv> {
   ): Promise<WriteResult> {
     if (this.#backend() === null) return { ok: false, reason: "vault_off" };
     if (this.#gateClosed()) return { ok: false, reason: "unavailable" };
-    // A write to a never-synced vault needs the base: without it, the merge with what is already in
+    // A write needs the whole first sync as its base: without it, the merge with what is already in
     // the vault takes the vault's version whole and sets the write aside.
-    await this.#ready();
+    if ((await this.#ready()) !== "open") return { ok: false, reason: "unavailable" };
     const valid =
       isClientName(client) &&
       Array.isArray(changes) &&
@@ -752,6 +794,12 @@ export class Vault extends DurableObject<VaultEnv> {
     if (this.#memory.rebuilding()) {
       await this.#rebuildSoon();
       return { ok: false, reason: "unavailable" };
+    }
+    // No recovery applies before the first sync completes, which records the floor (#173).
+    if (this.#get("head") === null) {
+      if (this.#get("first_sync_commit") === null) return { ok: false, reason: "unavailable" };
+      await this.#alarmBy(Date.now());
+      return { ok: false, reason: "rebuilding" };
     }
     // No flush: the queue may be the damage, and git, which the undo doesn't reach, would keep it.
     try {
@@ -881,10 +929,17 @@ export class Vault extends DurableObject<VaultEnv> {
       await this.#rebuildSoon();
       return { ok: false, reason: "unavailable" };
     }
-    try {
-      await this.#serialize(() => this.#sync());
-    } catch {
-      return { ok: false, reason: "unavailable" };
+    // A first sync runs in steps: the operator tells it from GitHub's failure (#173). The gate's
+    // step that completes it is this call's sync.
+    const first = this.#get("head") === null;
+    const gate = await this.#firstSyncGate();
+    if (gate !== "open") return { ok: false, reason: gate };
+    if (!first) {
+      try {
+        await this.#serialize(() => this.#sync());
+      } catch {
+        return { ok: false, reason: "unavailable" };
+      }
     }
     const report = this.#get("recovery_report");
     return { ok: true, report: report === null ? null : (JSON.parse(report) as RecoveryReport) };
@@ -929,29 +984,13 @@ export class Vault extends DurableObject<VaultEnv> {
       }
       return;
     }
+    let done: boolean;
     try {
       await this.#serialize(() => this.#flush());
-      await this.#serialize(() => this.#sync());
+      done = await this.#serialize(() => this.#sync());
       this.#goodRound();
     } catch (error) {
-      const failures = Number(this.#get("failures") ?? "0") + 1;
-      const retryAt = Date.now() + Math.min(RETRY_MS * 2 ** (failures - 1), MAX_RETRY_MS);
-      this.#set("failures", `${failures}`);
-      this.#set("retry_at", `${retryAt}`);
-      this.#failedRound(failures);
-      // The writes that wait for GitHub, a held file's left out: how many, and the oldest's age.
-      const waiting = this.#exec<{ n: number; oldest: number | null }>(
-        `SELECT count(*) AS n, min(queued_at) AS oldest FROM queue WHERE path NOT IN (${HELD})`,
-      )[0];
-      const oldest = waiting?.oldest ?? null;
-      console.error("Vault: a GitHub call failed; retrying", {
-        failures,
-        error: errorName(error),
-        queued: waiting?.n ?? 0,
-        oldestSeconds: oldest === null ? 0 : Math.floor((Date.now() - oldest) / 1000),
-      });
-      // The retry replaces any sooner alarm: while GitHub fails, writes and pushes wait for it.
-      await this.ctx.storage.setAlarm(retryAt);
+      await this.#roundFailed(error);
       // Local work still runs at its own time (#109): what the routine queues waits for GitHub's
       // next good round, like any write. The alarm then comes for local work, if it is sooner.
       try {
@@ -959,6 +998,11 @@ export class Vault extends DurableObject<VaultEnv> {
       } finally {
         await this.#alarmWhileRetrying();
       }
+      return;
+    }
+    // A first sync in steps takes its next step at once, and nothing else runs before it ends (#173).
+    if (!done) {
+      await this.ctx.storage.setAlarm(Date.now());
       return;
     }
     // The daily routine comes after the GitHub work and fails on its own: the writes are already
@@ -987,6 +1031,9 @@ export class Vault extends DurableObject<VaultEnv> {
         (path) => typeof path === "string" && path.length > 0 && path.length <= MAX_PATH_CHARS,
       );
     if (!valid) return { ok: false, reason: "invalid_input" };
+    // No erasure before the first sync completes: the transaction that completes it deletes its
+    // rows, which hold the vault's text outside the tables an erasure cleans (#173).
+    if ((await this.#firstSyncGate()) !== "open") return { ok: false, reason: "unavailable" };
     const named = JSON.stringify(paths);
     // A path, or a folder's whole content when it ends in `/`. The table's column is named in full:
     // json_each has a `path` column of its own.
@@ -1237,15 +1284,18 @@ export class Vault extends DurableObject<VaultEnv> {
   }
 
   /**
-   * The index at the head, for the memory operations; false while it is rebuilt in steps (#103),
-   * when no answer may come from it. Then the next step is brought forward.
+   * The index at the head, for the memory operations; false while it is rebuilt in steps (#103) or
+   * synced for the first time (#173), when no answer may come from it. Then the next step is brought
+   * forward. A first sync that waits for GitHub's retry throws, as a failed GitHub call does.
    */
   async #memoryReady(): Promise<boolean> {
     if (this.#memory.rebuilding()) {
       await this.#rebuildSoon();
       return false;
     }
-    await this.#ready();
+    const gate = await this.#ready();
+    if (gate === "unavailable") throw new FirstSyncWaits();
+    if (gate === "rebuilding") return false;
     await this.#catchUp();
     return true;
   }
@@ -2098,7 +2148,10 @@ export class Vault extends DurableObject<VaultEnv> {
   /** Where the index is, without moving it. */
   #indexState(): "ready" | "rebuilding" | "behind" {
     if (this.#memory.rebuilding()) return "rebuilding";
-    return this.#indexedAt(this.#get("head")) ? "ready" : "behind";
+    const head = this.#get("head");
+    // A first sync in steps runs (#173): one that hasn't started is `behind`.
+    if (head === null && this.#get("first_sync_commit") !== null) return "rebuilding";
+    return this.#indexedAt(head) ? "ready" : "behind";
   }
 
   /**
@@ -2310,7 +2363,8 @@ export class Vault extends DurableObject<VaultEnv> {
    * log says only the error's name.
    */
   async #lifecycle(): Promise<void> {
-    if (this.#gateClosed()) return;
+    // The routine reads and writes the working copy, which a first sync fills only at its end (#173).
+    if (this.#gateClosed() || this.#get("head") === null) return;
     const now = Date.now();
     if (now < Number(this.#get("lifecycle_after") ?? "0")) return;
     try {
@@ -2616,10 +2670,8 @@ export class Vault extends DurableObject<VaultEnv> {
     return branch;
   }
 
-  /** Brings the working copy to the remote head. Runs inside `#serialize`. */
-  async #sync(): Promise<void> {
-    const backend = this.#backend();
-    if (backend === null) return;
+  /** The branch's head, read again on the default branch when it was renamed. */
+  async #remoteHead(backend: VaultBackend): Promise<string> {
     let branch = await this.#branch(backend);
     let remote = await backend.branchHead(branch);
     if (remote === null) {
@@ -2629,80 +2681,376 @@ export class Vault extends DurableObject<VaultEnv> {
       remote = await backend.branchHead(branch);
     }
     if (remote === null) throw new Error(`the vault has no branch ${branch}`);
-    // The first sync of this code raises the floor: no recovery reaches a moment before it (#98).
+    return remote;
+  }
+
+  /** The first sync of this code raises the floor: no recovery reaches a moment before it (#98). */
+  #firstFloor(): void {
     if (this.#get("erased_at") === null && this.#get("erasing") === null) {
       this.#set("erasing", "first_sync");
     }
+  }
+
+  /**
+   * Brings the working copy to the remote head. Runs inside `#serialize`. A vault never synced takes
+   * one step of its first sync instead (#173). True once the working copy is at a head.
+   */
+  async #sync(): Promise<boolean> {
+    const backend = this.#backend();
+    if (backend === null) return true;
     const head = this.#get("head");
+    if (head === null) return this.#firstSyncStep(backend);
+    // A first sync's rows that a revert left behind (#173).
+    if (this.#get("first_sync_commit") !== null) {
+      this.ctx.storage.transactionSync(() => this.#dropFirstSync());
+    }
+    const remote = await this.#remoteHead(backend);
+    this.#firstFloor();
     if (remote !== head) {
-      const listed = head === null ? null : await backend.diff(head, remote);
+      const listed = await backend.diff(head, remote);
       // A rewritten history is synced from a snapshot, as a diff too large to list is.
       const diff = listed === "rewritten" ? null : listed;
       const snapshot = diff === null ? await backend.snapshot(remote) : null;
-      const previous = head;
-      // A marker the database doesn't know: it went back to an earlier moment (#98). A new database
-      // only stores the one it meets.
-      const marker = diff?.marker ?? snapshot?.marker;
-      const behind = previous !== null && this.#unknownMarker(marker);
-      const { changed, report } = this.ctx.storage.transactionSync(() => {
-        const bases = this.#queuedBases();
-        const incoming: readonly { path: string; content: string | null }[] =
-          snapshot?.files ?? diff?.changes ?? [];
-        // What the vault had before a push that brings conflict markers, shown while they wait.
-        const before = new Map(
-          incoming
-            .filter((file) => file.content !== null && hasConflictMarkers(file.content))
-            .map((file) => [file.path, this.#fileContent(file.path)] as const),
-        );
-        // Queued writes over an owner's version: if a commit of theirs landed with its answer lost,
-        // the report records the change, read here, before the files change (#160).
-        const policy = this.#ownerPolicy();
-        const owners = new Set(
-          this.#exec<{ path: string }>("SELECT DISTINCT path FROM queue")
-            .map((row) => row.path)
-            .filter((path) => this.#ownerVersion(path, policy)),
-        );
-        const changed = snapshot
-          ? this.#replaceFiles(snapshot.files)
-          : this.#apply(diff?.changes ?? []);
-        for (const [path, content] of changed) {
-          if (content !== null && hasConflictMarkers(content)) {
-            // Held as pushed: queued writes would carry the markers, or overwrite the push.
-            this.#hold(path, content, before.get(path) ?? null);
-            continue;
-          }
-          // The owner pushed it without markers: the hold ends, and queued writes merge into it.
-          this.#exec("DELETE FROM held WHERE path = ?", path);
-          if (!behind) this.#settleQueued(path, content, bases.get(path) ?? null, owners.has(path));
-        }
-        const report = this.#meetMarker(changed, marker, {
-          behind,
-          first: previous === null,
-          rewritten: listed === "rewritten",
-        });
-        this.#set("head", remote);
-        // A merge's mark, and the note text it keeps, go with its version, unless it waits to
-        // commit (Kelpie ran this in its daily lifecycle).
-        this.#exec(
-          `DELETE FROM owner_merges WHERE path NOT IN (SELECT path FROM queue) AND NOT EXISTS
-             (SELECT 1 FROM files f WHERE f.path = owner_merges.path AND f.content = owner_merges.content)`,
-        );
-        return { changed, report };
-      });
-      // Its own transaction, right after, with nothing awaited between: an index that fails doesn't
-      // undo the sync, and the next call catches up (#84).
-      this.ctx.storage.transactionSync(() =>
-        this.#indexStep(previous, remote, [...changed.keys()]),
-      );
-      if (listed === "rewritten") console.warn("Vault: the vault's history was rewritten");
-      if (report !== null) {
-        const { recovery: _recovery, ...counts } = report;
-        console.warn("Vault: the database was behind the vault", counts);
-      }
+      this.#land(remote, head, { diff, snapshot, rewritten: listed === "rewritten" });
     }
     await this.#recordFloor();
     this.#synced(Date.now());
     await this.#alarmBy(Date.now() + RECONCILE_MS);
+    return true;
+  }
+
+  /**
+   * Moves the working copy from `previous` to `remote`, by a diff or a snapshot, with nothing
+   * awaited: the files, the held ones, the queue, the marker and `head` in one transaction, the index
+   * in its own right after, then the logs. The first sync's (`previous` null) also deletes its rows.
+   */
+  #land(
+    remote: string,
+    previous: string | null,
+    incoming: { diff: VaultDiff | null; snapshot: VaultSnapshot | null; rewritten: boolean },
+  ): void {
+    const { diff, snapshot, rewritten } = incoming;
+    // A marker the database doesn't know: it went back to an earlier moment (#98). A new database
+    // only stores the one it meets.
+    const marker = diff?.marker ?? snapshot?.marker;
+    const behind = previous !== null && this.#unknownMarker(marker);
+    const { changed, report } = this.ctx.storage.transactionSync(() => {
+      const bases = this.#queuedBases();
+      const incomingFiles: readonly { path: string; content: string | null }[] =
+        snapshot?.files ?? diff?.changes ?? [];
+      // What the vault had before a push that brings conflict markers, shown while they wait.
+      const before = new Map(
+        incomingFiles
+          .filter((file) => file.content !== null && hasConflictMarkers(file.content))
+          .map((file) => [file.path, this.#fileContent(file.path)] as const),
+      );
+      // Queued writes over an owner's version: if a commit of theirs landed with its answer lost,
+      // the report records the change, read here, before the files change (#160).
+      const policy = this.#ownerPolicy();
+      const owners = new Set(
+        this.#exec<{ path: string }>("SELECT DISTINCT path FROM queue")
+          .map((row) => row.path)
+          .filter((path) => this.#ownerVersion(path, policy)),
+      );
+      const changed = snapshot
+        ? this.#replaceFiles(snapshot.files)
+        : this.#apply(diff?.changes ?? []);
+      for (const [path, content] of changed) {
+        if (content !== null && hasConflictMarkers(content)) {
+          // Held as pushed: queued writes would carry the markers, or overwrite the push.
+          this.#hold(path, content, before.get(path) ?? null);
+          continue;
+        }
+        // The owner pushed it without markers: the hold ends, and queued writes merge into it.
+        this.#exec("DELETE FROM held WHERE path = ?", path);
+        if (!behind) this.#settleQueued(path, content, bases.get(path) ?? null, owners.has(path));
+      }
+      const report = this.#meetMarker(changed, marker, {
+        behind,
+        first: previous === null,
+        rewritten,
+      });
+      this.#set("head", remote);
+      // The first sync's rows go with the transaction that fills the files (#173).
+      if (previous === null) this.#dropFirstSync();
+      // A merge's mark, and the note text it keeps, go with its version, unless it waits to
+      // commit (Kelpie ran this in its daily lifecycle).
+      this.#exec(
+        `DELETE FROM owner_merges WHERE path NOT IN (SELECT path FROM queue) AND NOT EXISTS
+           (SELECT 1 FROM files f WHERE f.path = owner_merges.path AND f.content = owner_merges.content)`,
+      );
+      return { changed, report };
+    });
+    // Its own transaction, right after, with nothing awaited between: an index that fails doesn't
+    // undo the sync, and the next call catches up (#84).
+    this.ctx.storage.transactionSync(() => this.#indexStep(previous, remote, [...changed.keys()]));
+    if (rewritten) console.warn("Vault: the vault's history was rewritten");
+    if (report !== null) {
+      const { recovery: _recovery, ...counts } = report;
+      console.warn("Vault: the database was behind the vault", counts);
+    }
+  }
+
+  /**
+   * The first sync's gate (#173): "open" once the working copy is at a head. Before, a call answers
+   * at once while a first sync runs ("rebuilding") or while GitHub's retry waits ("unavailable").
+   * Otherwise it takes one step in the queue, the alarm armed first to take the next steps over.
+   */
+  async #firstSyncGate(): Promise<FirstSyncGate> {
+    if (this.#get("head") !== null) return "open";
+    const waiting = await this.#firstSyncWaiting();
+    if (waiting !== null) return waiting;
+    return this.#serialize(async (): Promise<FirstSyncGate> => {
+      if (this.#get("head") !== null) return "open";
+      const again = await this.#firstSyncWaiting();
+      if (again !== null) return again;
+      await this.#alarmBy(Date.now() + RECONCILE_MS);
+      let done: boolean;
+      try {
+        done = await this.#sync();
+      } catch (error) {
+        await this.#roundFailed(error);
+        return "unavailable";
+      }
+      // The step's GitHub calls went through, as in the alarm's good round.
+      this.#goodRound();
+      if (done) return "open";
+      await this.#alarmBy(Date.now());
+      return "rebuilding";
+    });
+  }
+
+  /** What a call answers without GitHub before the first sync completes, or null to take a step. */
+  async #firstSyncWaiting(): Promise<"rebuilding" | "unavailable" | null> {
+    if (this.#get("first_sync_commit") !== null) {
+      await this.#alarmBy(Date.now());
+      return "rebuilding";
+    }
+    return Date.now() < Number(this.#get("retry_at") ?? "0") ? "unavailable" : null;
+  }
+
+  /**
+   * One step of the first sync (#173), inside `#serialize`. True once the working copy is at a
+   * head. A step the isolate never finished, killed or replaced, leaves its mark: the next step
+   * counts it as a failed round, so the backoff applies.
+   */
+  async #firstSyncStep(backend: VaultBackend): Promise<boolean> {
+    if (this.#get("first_sync_step") !== null) {
+      this.#exec("DELETE FROM state WHERE key = 'first_sync_step'");
+      throw new FirstSyncStopped();
+    }
+    this.#set("first_sync_step", `${Date.now()}`);
+    try {
+      return await this.#firstSyncWork(backend);
+    } finally {
+      this.#exec("DELETE FROM state WHERE key = 'first_sync_step'");
+    }
+  }
+
+  /**
+   * What a step does (#173): it lists the vault once into `first_sync`, then reads the files not
+   * read yet, a read of up to `READ_LIMIT` at a time, each saved as it arrives, while its budget
+   * lasts. With every file read, it completes at the branch's head. A history rewritten meanwhile
+   * starts it over from the new head, once per step.
+   */
+  async #firstSyncWork(backend: VaultBackend): Promise<boolean> {
+    const size = Math.min(firstSyncForTesting?.readSize ?? READ_LIMIT, READ_LIMIT);
+    let reads = firstSyncForTesting?.reads ?? FIRST_SYNC_STEP_READS;
+    let restarted = false;
+    let read = 0;
+    const unread = () =>
+      this.#exec<{ n: number }>("SELECT count(*) AS n FROM first_sync WHERE content IS NULL")[0]
+        ?.n ?? 0;
+    // The rows left fit when the reads left can read them all.
+    const fits = () => unread() <= reads * size;
+    const pause = () => {
+      console.log("Vault: a step of the first sync", { read, left: unread() });
+      return false;
+    };
+    const known = this.#get("first_sync_commit");
+    let commit = known ?? (await this.#listFirstSync(backend));
+    if (known === null && !fits()) return pause();
+    for (;;) {
+      while (reads > 0) {
+        const rows = this.#exec<{ path: string; blob_sha: string }>(
+          "SELECT path, blob_sha FROM first_sync WHERE content IS NULL ORDER BY path LIMIT ?",
+          size,
+        );
+        if (rows.length === 0) break;
+        reads -= 1;
+        let files: VaultFile[];
+        try {
+          files = await backend.read(
+            commit,
+            rows.map(({ path, blob_sha }) => ({ path, blobSha: blob_sha })),
+          );
+        } catch (error) {
+          // GitHub no longer has the commit when the history was rewritten: start over, once.
+          const remote = restarted ? null : await this.#rewrittenTo(backend, commit);
+          if (remote === null) throw error;
+          await this.#startOver(backend, remote);
+          commit = remote;
+          restarted = true;
+          if (!fits()) return pause();
+          continue;
+        }
+        this.ctx.storage.transactionSync(() => {
+          const kept = new Set(files.map((file) => file.path));
+          for (const file of files) {
+            this.#exec("UPDATE first_sync SET content = ? WHERE path = ?", file.content, file.path);
+          }
+          // Past the size the vault keeps, or not UTF-8: left out, as a snapshot leaves it out.
+          for (const { path } of rows) {
+            if (!kept.has(path)) this.#exec("DELETE FROM first_sync WHERE path = ?", path);
+          }
+        });
+        read += files.length;
+      }
+      if (unread() > 0) return pause();
+      const remote = await this.#remoteHead(backend);
+      let diff: VaultDiff | null = null;
+      if (remote !== commit) {
+        const listed = await backend.diff(commit, remote);
+        if (listed === "rewritten" || listed === null) {
+          if (restarted) return pause();
+          await this.#startOver(backend, remote);
+          commit = remote;
+          restarted = true;
+          if (!fits()) return pause();
+          continue;
+        }
+        diff = listed;
+      }
+      this.#completeFirstSync(commit, remote, diff);
+      await this.#recordFloor();
+      this.#synced(Date.now());
+      await this.#alarmBy(Date.now() + RECONCILE_MS);
+      console.log("Vault: the first sync completed", { read });
+      return true;
+    }
+  }
+
+  /** Lists the vault at the branch's head into `first_sync`, in one transaction (#173). */
+  async #listFirstSync(backend: VaultBackend): Promise<string> {
+    const commit = await this.#remoteHead(backend);
+    const tree = await backend.tree(commit);
+    this.ctx.storage.transactionSync(() => {
+      for (const { path, blobSha } of tree.entries) {
+        this.#exec("INSERT INTO first_sync (path, blob_sha) VALUES (?, ?)", path, blobSha);
+      }
+      this.#set("first_sync_commit", commit);
+      if (tree.marker !== undefined) this.#set("first_sync_marker", tree.marker);
+    });
+    return commit;
+  }
+
+  /**
+   * The branch's new head when the history was rewritten past `commit`, else null, also when a call
+   * fails: the step then throws the read's own error (#173).
+   */
+  async #rewrittenTo(backend: VaultBackend, commit: string): Promise<string | null> {
+    try {
+      const remote = await this.#remoteHead(backend);
+      if (remote === commit) return null;
+      return (await backend.diff(commit, remote)) === "rewritten" ? remote : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Starts the first sync over from a new head (#173). A row whose path the new tree lists with the
+   * same blob SHA keeps its text, which that SHA names; another blob SHA or a new path waits to be
+   * read, and a path the tree doesn't list goes.
+   */
+  async #startOver(backend: VaultBackend, remote: string): Promise<void> {
+    const tree = await backend.tree(remote);
+    const counts = this.ctx.storage.transactionSync(() => {
+      const listed = new Map(tree.entries.map(({ path, blobSha }) => [path, blobSha]));
+      let dropped = 0;
+      for (const row of this.#exec<{ path: string; blob_sha: string }>(
+        "SELECT path, blob_sha FROM first_sync",
+      )) {
+        const blobSha = listed.get(row.path);
+        if (blobSha === undefined) {
+          this.#exec("DELETE FROM first_sync WHERE path = ?", row.path);
+          dropped += 1;
+        } else if (blobSha !== row.blob_sha) {
+          this.#exec(
+            "UPDATE first_sync SET blob_sha = ?, content = NULL WHERE path = ?",
+            blobSha,
+            row.path,
+          );
+        }
+      }
+      for (const [path, blobSha] of listed) {
+        this.#exec(
+          "INSERT OR IGNORE INTO first_sync (path, blob_sha) VALUES (?, ?)",
+          path,
+          blobSha,
+        );
+      }
+      this.#set("first_sync_commit", remote);
+      if (tree.marker === undefined) {
+        this.#exec("DELETE FROM state WHERE key = 'first_sync_marker'");
+      } else this.#set("first_sync_marker", tree.marker);
+      const row = this.#exec<{ kept: number; left: number }>(
+        "SELECT count(content) AS kept, count(*) - count(content) AS left FROM first_sync",
+      )[0];
+      return { kept: row?.kept ?? 0, dropped, left: row?.left ?? 0 };
+    });
+    console.warn("Vault: the first sync started over", counts);
+  }
+
+  /**
+   * Completes the first sync (#173), with nothing awaited: the floor's cause, the working copy at
+   * the listed commit as one snapshot, then the push the branch brought since, from its diff.
+   */
+  #completeFirstSync(commit: string, remote: string, diff: VaultDiff | null): void {
+    const files = this.#exec<{ path: string; content: string; blob_sha: string }>(
+      "SELECT path, content, blob_sha FROM first_sync ORDER BY path",
+    ).map(({ path, content, blob_sha }) => ({ path, content, blobSha: blob_sha }));
+    const marker = this.#get("first_sync_marker");
+    this.#firstFloor();
+    this.#land(commit, null, {
+      diff: null,
+      snapshot: { commit, files, ...(marker === null ? {} : { marker }) },
+      rewritten: false,
+    });
+    if (diff !== null) this.#land(remote, commit, { diff, snapshot: null, rewritten: false });
+  }
+
+  /** A first sync's rows and keys go, inside the caller's transaction (#173). */
+  #dropFirstSync(): void {
+    this.#exec("DELETE FROM first_sync");
+    this.#exec(
+      "DELETE FROM state WHERE key IN ('first_sync_commit', 'first_sync_marker', 'first_sync_step')",
+    );
+  }
+
+  /**
+   * GitHub's round failed, in the alarm or in a call's first sync step: one failure more, the retry
+   * with its backoff, the stop's record and the log. The retry replaces any sooner alarm: while
+   * GitHub fails, writes and pushes wait for it.
+   */
+  async #roundFailed(error: unknown): Promise<void> {
+    const failures = Number(this.#get("failures") ?? "0") + 1;
+    const retryAt = Date.now() + Math.min(RETRY_MS * 2 ** (failures - 1), MAX_RETRY_MS);
+    this.#set("failures", `${failures}`);
+    this.#set("retry_at", `${retryAt}`);
+    this.#failedRound(failures);
+    // The writes that wait for GitHub, a held file's left out: how many, and the oldest's age.
+    const waiting = this.#exec<{ n: number; oldest: number | null }>(
+      `SELECT count(*) AS n, min(queued_at) AS oldest FROM queue WHERE path NOT IN (${HELD})`,
+    )[0];
+    const oldest = waiting?.oldest ?? null;
+    console.error("Vault: a GitHub call failed; retrying", {
+      failures,
+      error: errorName(error),
+      queued: waiting?.n ?? 0,
+      oldestSeconds: oldest === null ? 0 : Math.floor((Date.now() - oldest) / 1000),
+    });
+    await this.ctx.storage.setAlarm(retryAt);
   }
 
   /** A marker this database neither wrote nor met: it went back to an earlier moment (#98). */
@@ -3082,7 +3430,8 @@ export class Vault extends DurableObject<VaultEnv> {
    */
   async #flush(): Promise<void> {
     const backend = this.#backend();
-    if (backend === null || this.#gateClosed()) return;
+    // Before the first sync completes nothing is queued, and its sync would take a second step (#173).
+    if (backend === null || this.#gateClosed() || this.#get("head") === null) return;
     const base = Number(this.#get("batch_rows") ?? `${MAX_BATCH_ROWS}`);
     let limit = base;
     let stale = 0;

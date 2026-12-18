@@ -72,11 +72,20 @@ function githubDown(backend: FakeVaultBackend): () => void {
     branchHead: backend.branchHead,
     diff: backend.diff,
     snapshot: backend.snapshot,
+    tree: backend.tree,
+    read: backend.read,
   };
   const down = async () => {
     throw new Error("GitHub answered 503");
   };
-  Object.assign(backend, { commit: down, branchHead: down, diff: down, snapshot: down });
+  Object.assign(backend, {
+    commit: down,
+    branchHead: down,
+    diff: down,
+    snapshot: down,
+    tree: down,
+    read: down,
+  });
   return () => Object.assign(backend, kept);
 }
 

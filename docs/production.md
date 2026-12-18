@@ -70,14 +70,22 @@ No value below goes into the repo or through a chat. The Actions log shows the v
 
 ## The first sync
 
-The first call that reaches a vault that never synced reads the whole vault from GitHub, in that same call (`#ready()` in `apps/server/src/vault.ts`). One REST call lists the tree, then GraphQL reads the files in batches of 50, one batch after another. A failure anywhere starts it over on the next call, and every other call waits behind it (#169).
+A vault that never synced is read from GitHub in steps (#173): a failure loses only the step it hit, and no call waits behind the whole read (`#firstSyncStep` in `apps/server/src/vault.ts`).
+- **The listing.** The first call that reaches the vault, a memory operation or the operator's `{"sync":true}`, lists the branch's head: 4 REST calls, the last one the tree. It saves the list in the vault's database. A vault of up to 500 files is also read in that call, and the call answers at once.
+- **The steps.** The alarm then reads the files not read yet, 50 per GraphQL call and at most 10 calls a step, and saves each answer as it arrives. The next step comes at once. A step that fails counts as a failed sync round: the next one waits a minute, then twice as long each time, up to an hour, and goes on with the files not read yet.
+- **The end.** The step that reads the last file reads the branch's head again and fills the vault's files, its floor and its index in one go, with the pushes made meanwhile on top. A history rewritten meanwhile is listed again from its new head, and only the new files and those whose blob changed are read.
+- **Until then,** every memory operation answers 503 `rebuilding` ([api.md](api.md#during-a-rebuild)), the status answers 200 with `index: "rebuilding"`, and `{"sync":true}` and a recovery answer `503 rebuilding`.
 
-**The measure.** `bun run --filter @zikaron/server measure` runs `apps/server/test/measure/first-sync.measure.ts`. It syncs synthetic vaults through the real GitHub backend, over a fake GitHub that answers at once. These numbers are wall time in workerd, on the dev machine, on 17/12/2026:
+**The runbook.** Start it with `{"sync":true}` (step 9 of [taking the database back](#taking-the-vaults-database-back) has the command). `503 rebuilding` means it is running: call again each minute until the answer is 200. `503 unavailable` means GitHub failed: it is retried with the backoff, and the same call tells when it runs again. A step that fails after the listing still answers `503 rebuilding`: if it lasts well past the window below, a client's `/v1/status` shows the failed rounds in `sync.failures` and `lastError`.
 
-| Notes | The first call (`W0`) | Calls | Snapshot |
-|---|---|---|---|
-| 1,000 | 1,071 ms | 25: token 1, repository 1, ref 1, tree 1, GraphQL 21 | 2.3 MB |
-| 10,000 | 7,697 ms | 205: token 1, repository 1, ref 1, tree 1, GraphQL 201 | 23.2 MB |
+**The measure.** `bun run --filter @zikaron/server measure` runs `apps/server/test/measure/first-sync.measure.ts`. It syncs synthetic vaults in steps through the real GitHub backend, over a fake GitHub that answers at once, and asserts #173's numbers. These are wall time in workerd, on the dev machine, on 18/12/2026:
+
+| Notes | The listing | Steps | GraphQL | Slowest reading step | Completing step | Snapshot |
+|---|---|---|---|---|---|---|
+| 1,000 | 83 ms: token 1, repository 1, ref 1, tree 1 | 3 | 21 | 118 ms | 934 ms | 2.3 MB |
+| 10,000 | 124 ms: token 1, repository 1, ref 1, tree 1 | 21 | 201 | 275 ms | 7,554 ms | 23.2 MB |
+
+Only the completing step makes a REST call besides the listing: the branch's head. The work of all 10,000 notes' steps adds up to 11,629 ms. #169 measured the same notes in one call: 7,697 ms and 205 calls.
 
 **GitHub's latency** for one GraphQL batch of 50 files, from the dev machine on 17/12/2026, over 21 calls that read this repository's own files: a median of 1,659 ms, and 2,598 ms for the slowest. The command needs bash 4 or later, GNU `date`, `gh` and `jq`. Save it as a file and run it with `bash <file>` from the repository's root: pasted into a terminal, its `set -e` would close the terminal on a failed call.
 
@@ -109,16 +117,14 @@ sort -n "$samples" | awk '{ a[NR] = $1 } END { print "calls", NR, "median", a[in
 
 After #54 moves the repository to the organization, the query's `owner` is the organization's name.
 
-**The estimate.** For 10,000 notes, `W = W0 + G × L + 4 × 3,000 ms`, where:
-- `G` is the GraphQL calls;
-- `L` is the slowest call;
-- the four REST calls take an assumed 3 seconds each.
+**The window.** For 10,000 notes, 10,001 entries:
+- each reading step makes 10 GraphQL calls: about 16.6 s at the median latency and 26 s at the slowest. No call waits behind more than one step;
+- the whole sync takes `T + 201 × L + 4 × 3,000 ms`, where `T` is the steps' work, 11,629 ms above, `L` is a GraphQL call's latency and the four REST calls take an assumed 3 seconds each;
+- so about 6.0 minutes at the median and 9.1 at the slowest, plus the wait between alarms on Cloudflare.
 
-So `W` = 7,697 + 201 × 2,598 + 12,000 ≈ 541,900 ms, about 9 minutes. With the median in place of the slowest call, it is still about 5.9 minutes.
+**Diogo's decision.** The window is past Epic 2's 5-minute bound (#35). On 18/12/2026, Diogo accepted it once, for the cutover (#21): the first sync of the real vault may take about 6 to 9 minutes. The bound still holds everywhere else.
 
-**The verdict: it doesn't fit.** `W0` (7.7 s, under 15 s) and the calls (205, under 1,000) pass, but `W` is past Epic 2's 5-minute bound. #173 makes the first sync resume where it stopped, and it comes before the cutover (#21).
-
-The Worker's memory wasn't measured. A Worker has 128 MB, and a 10,000-note snapshot holds all its text at once: 23 MB in UTF-8, which JavaScript keeps as UTF-16, so roughly twice that, besides GraphQL's answers. The snapshot's UTF-8 size is the only figure measured here.
+The Worker's memory wasn't measured. A Worker has 128 MB, and the completing step still holds the vault's text at once, as the sync in one call did: for 10,000 notes, 23 MB in UTF-8, which JavaScript keeps as UTF-16, so roughly twice that. The reading steps keep the text in the vault's database, not in memory. The snapshot's UTF-8 size is the only figure measured here.
 
 ## How a release goes out
 
@@ -224,8 +230,9 @@ Each time:
    - a 200 means the restore is armed and the object restarted;
    - `409 erased_after` means the moment is at or before the floor, at `after`, for the reason in `cause`: pick a later moment;
    - `503 unavailable` means GitHub failed and nothing changed: try again after 5 minutes, at most three times, then stop;
+   - `503 rebuilding` means the first sync hasn't completed: no recovery applies before it does. Run `{"sync":true}` until it answers 200;
    - `409 recovery_armed` means an earlier call's answer was lost and its restore is armed: go on to step 9, which restarts the object.
-9. **Sync:** the same call with `--data '{"sync":true}'`. The answer's `recovery` must equal step 7's. If it does not, or the answer is a 503, send it again after a minute, at most five times, then stop. If step 7's answer was lost, a `recovery` different from the one before step 6 is the new one.
+9. **Sync:** the same call with `--data '{"sync":true}'`. The answer's `recovery` must equal step 7's. If it does not, or the answer is `503 unavailable`, send it again after a minute, at most five times, then stop. A `503 rebuilding` is the first sync: send it again each minute, with no limit, until the answer is 200. If step 7's answer was lost, a `recovery` different from the one before step 6 is the new one.
 10. **Undo, if needed:** step 6 with `{"bookmark":"<undo>"}`, then steps 7 to 9. Undo before any erasure: after one, the undo is refused. The writes waiting at step 6 come back set aside.
 11. **Read the vault's git log for the window.** The daily report does not list the window's changes, because the records it reads went back with the database. Do not edit the folder `.zikaron/`.
 

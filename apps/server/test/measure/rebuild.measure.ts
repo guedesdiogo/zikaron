@@ -14,8 +14,19 @@ async function measure(count: number) {
   const files = syntheticVault(count);
   vaultWith(files);
   const stub = env.VAULT.getByName(`measure-${count}`);
+  // The first sync, in steps (#173): `syncNow()` lists the vault, and the alarm reads it.
   const syncStart = performance.now();
-  await stub.read("README.md");
+  await stub.syncNow();
+  const synced = () =>
+    runInDurableObject(
+      stub,
+      (_instance, state) =>
+        state.storage.sql.exec("SELECT 1 FROM state WHERE key = 'head'").toArray().length > 0,
+    );
+  while (!(await synced())) {
+    if (!(await runDurableObjectAlarm(stub)))
+      await new Promise((resolve) => setTimeout(resolve, 20));
+  }
   const sync = performance.now() - syncStart;
   await startIndexOver(stub);
   const rebuilding = () =>

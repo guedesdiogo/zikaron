@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { base64 } from "../src/github/encoding.ts";
-import { GitHubError, GitHubVaultBackend, gitBlobSha } from "../src/index.ts";
+import { GitHubError, GitHubVaultBackend, gitBlobSha, READ_LIMIT } from "../src/index.ts";
 import { decodeBase64Text, generateAppKey } from "./helpers.ts";
 
 const NOW = Date.UTC(2026, 9, 6, 12, 0, 0);
@@ -168,6 +168,18 @@ function fakeGitHub(
   return { fetch: fetchFn as typeof fetch, calls, tokens: () => tokens };
 }
 
+/** The size of each GraphQL file read the backend made, in order. */
+function blobReads(github: ReturnType<typeof fakeGitHub>): number[] {
+  return github.calls.flatMap((call) => {
+    const { query, variables } = (call.body ?? {}) as {
+      query?: string;
+      variables?: Record<string, unknown>;
+    };
+    if (!query?.includes("on Blob")) return [];
+    return [Object.keys(variables ?? {}).filter((key) => key.startsWith("e")).length];
+  });
+}
+
 let privateKey = "";
 beforeAll(async () => {
   privateKey = (await generateAppKey()).pem;
@@ -229,6 +241,54 @@ describe("GitHubVaultBackend", () => {
       // GraphQL truncated it, so it came from the blob API.
       { path: "long.md", content: "x".repeat(10), blobSha: "sha-long.md" },
     ]);
+  });
+
+  it("lists the files a snapshot reads, with their blob SHAs and the marker, without their text (#173)", async () => {
+    const github = fakeGitHub(
+      { "memory/notes/a.md": "# A", "agents/kelpie/SOUL.md": "# Soul" },
+      { links: { "memory/notes/link.md": "a.md" }, marker: "added" },
+    );
+    const vault = backend(github);
+    expect(await vault.tree(HEAD)).toEqual({
+      commit: HEAD,
+      entries: [
+        { path: "memory/notes/a.md", blobSha: "sha-memory/notes/a.md" },
+        { path: "agents/kelpie/SOUL.md", blobSha: "sha-agents/kelpie/SOUL.md" },
+      ],
+      marker: "sha-marker",
+    });
+    expect(blobReads(github)).toEqual([]);
+    expect(await backend(fakeGitHub({})).tree(HEAD)).not.toHaveProperty("marker");
+  });
+
+  it("reads up to READ_LIMIT listed files in one query, and refuses more or a listed file with no object (#173)", async () => {
+    const files = Object.fromEntries(
+      Array.from({ length: READ_LIMIT + 1 }, (_, i) => [`n${i}.md`, `# ${i}`]),
+    );
+    const github = fakeGitHub(files);
+    const vault = backend(github);
+    const { entries } = await vault.tree(HEAD);
+    const read = await vault.read(HEAD, entries.slice(0, READ_LIMIT));
+    expect(read).toHaveLength(READ_LIMIT);
+    expect(read[0]).toEqual({ path: "n0.md", content: "# 0", blobSha: "sha-n0.md" });
+    expect(blobReads(github)).toEqual([READ_LIMIT]);
+    await expect(vault.read(HEAD, entries)).rejects.toThrow(
+      `a read takes at most ${READ_LIMIT} entries`,
+    );
+    expect(blobReads(github)).toEqual([READ_LIMIT]);
+    const lost = vault.read(HEAD, [{ path: "gone.md", blobSha: "sha-gone.md" }]);
+    await expect(lost).rejects.toThrow("a listed file has no object");
+    expect(await vault.read(HEAD, [])).toEqual([]);
+  });
+
+  it("snapshots a vault larger than one read in reads of READ_LIMIT (#173)", async () => {
+    const files = Object.fromEntries(
+      Array.from({ length: 2 * READ_LIMIT + 1 }, (_, i) => [`n${i}.md`, `# ${i}`]),
+    );
+    const github = fakeGitHub(files);
+    const snapshot = await backend(github).snapshot(HEAD);
+    expect(snapshot.files).toHaveLength(2 * READ_LIMIT + 1);
+    expect(blobReads(github)).toEqual([READ_LIMIT, READ_LIMIT, 1]);
   });
 
   it("diffs two commits: changes with their content, removals and renames", async () => {

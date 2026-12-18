@@ -6,6 +6,7 @@ import { env } from "cloudflare:workers";
 import { MARKER_PATH } from "@zikaron/vault";
 import type { FakeVaultBackend } from "@zikaron/vault/fake";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { replaceFirstSyncForTesting } from "../src/index.ts";
 import type { MemoryWriteInput, NoteClaim } from "../src/notes.ts";
 import type { RecoverResult } from "../src/recovery.ts";
 import type { VaultEnv } from "../src/vault.ts";
@@ -530,6 +531,44 @@ describe("the call (#98, case 6)", () => {
       { client: "reader", path: waiting.path, reason: "recovery" },
     ]);
     expect(markerCommits(backend)).toHaveLength(2);
+  });
+});
+
+describe("a first sync in steps (#173, AC15)", () => {
+  it("answers `rebuilding` to the sync and to a recovery while it runs, and 200 once it completes", async () => {
+    // Steps of one read of one file: the three files don't fit the first call.
+    replaceFirstSyncForTesting({ reads: 1, readSize: 1 });
+    const backend = vaultWith({ "memory/notes/a.md": "# A\n", "memory/notes/b.md": "# B\n" });
+    const rebuilding = { status: 503, body: { error: "rebuilding" } };
+    expect(await asOperator({ sync: true })).toEqual(rebuilding);
+    expect(await asOperator({ to: moment(Date.now() - MINUTE) })).toEqual(rebuilding);
+    expect(await asOperator({ sync: true })).toEqual(rebuilding);
+    expect(door.calls).toEqual([]);
+    expect(markerCommits(backend)).toEqual([]);
+    expect(await stateOf("head")).toBeNull();
+    while ((await stateOf("head")) === null) await runAlarm(stub());
+    expect(await asOperator({ sync: true })).toEqual({ status: 200, body: { recovery: null } });
+  });
+
+  it("answers `unavailable` when GitHub fails before the first sync lists anything", async () => {
+    const backend = vaultWith({});
+    backend.tree = async () => {
+      throw new Error("GitHub answered 503");
+    };
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await asOperator({ sync: true })).toEqual({
+        status: 503,
+        body: { error: "unavailable" },
+      });
+      expect(await asOperator({ to: moment(Date.now() - MINUTE) })).toEqual({
+        status: 503,
+        body: { error: "unavailable" },
+      });
+    } finally {
+      quiet.mockRestore();
+    }
+    expect(door.calls).toEqual([]);
   });
 });
 

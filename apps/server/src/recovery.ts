@@ -45,6 +45,8 @@ export function recoveryDoor(ctx: DurableObjectState): RecoveryDoor {
  */
 export const TABLE_KINDS: Readonly<Record<string, "forward" | "repaired" | "aged" | "lost">> = {
   files: "forward",
+  // Empty once the first sync completes, which the floor follows; a sync deletes any rows left (#173).
+  first_sync: "forward",
   held: "forward",
   meta: "forward",
   commits: "forward",
@@ -112,15 +114,17 @@ export type RecoverResult =
         | "erased_after"
         | "recovery_armed"
         | "restore_refused"
-        | "unavailable";
+        | "unavailable"
+        | "rebuilding";
       /** For `erased_after`: the floor's time in UTC, or null while it is pending. */
       after?: string | null;
       cause?: FloorCause;
     };
 
+/** `rebuilding`: a first sync runs in steps, and no recovery applies before it completes (#173). */
 export type SyncNowResult =
   | { ok: true; report: RecoveryReport | null }
-  | { ok: false; reason: "unavailable" };
+  | { ok: false; reason: "unavailable" | "rebuilding" };
 
 /** A write reached the queue while a recovery was in progress or armed. */
 export class GateClosed extends Error {

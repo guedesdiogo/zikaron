@@ -91,6 +91,10 @@ describe("GitHubVaultBackend, on unexpected answers", () => {
       "GitHub tree answered 200: the vault's tree is too large to list",
     );
     expect((await failure(tree({}).snapshot("abc"))).message).toBe("GitHub tree answered 200");
+    expect((await failure(tree({ truncated: true, tree: [] }).tree("abc"))).message).toBe(
+      "GitHub tree answered 200: the vault's tree is too large to list",
+    );
+    expect((await failure(tree({}).tree("abc"))).message).toBe("GitHub tree answered 200");
   });
 
   it("retries a rate-limited commit later, and reports any other refusal", async () => {

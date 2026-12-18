@@ -4,9 +4,11 @@ import type {
   FileChange,
   VaultBackend,
   VaultDiff,
+  VaultFile,
   VaultSnapshot,
+  VaultTree,
 } from "./backend.ts";
-import { isVaultText, MARKER_PATH } from "./backend.ts";
+import { isVaultText, MARKER_PATH, READ_LIMIT } from "./backend.ts";
 import { gitBlobSha } from "./blob-sha.ts";
 
 interface Commit {
@@ -84,14 +86,56 @@ export class FakeVaultBackend implements VaultBackend {
   }
 
   async snapshot(commit: string): Promise<VaultSnapshot> {
+    const { entries, marker } = await this.tree(commit);
+    const files: VaultFile[] = [];
+    for (let start = 0; start < entries.length; start += READ_LIMIT) {
+      files.push(...(await this.read(commit, entries.slice(start, start + READ_LIMIT))));
+    }
+    return { commit, files, ...(marker === undefined ? {} : { marker }) };
+  }
+
+  async tree(commit: string): Promise<VaultTree> {
     const all = this.#commit(commit).files;
-    const files = await Promise.all(
+    const entries = await Promise.all(
       [...all]
         .filter(([path]) => isVaultText(path))
-        .map(async ([path, content]) => ({ path, content, blobSha: await gitBlobSha(content) })),
+        .map(async ([path, content]) => ({ path, blobSha: await gitBlobSha(content) })),
     );
     const marker = all.get(MARKER_PATH);
-    return { commit, files, ...(marker === undefined ? {} : { marker: await gitBlobSha(marker) }) };
+    return {
+      commit,
+      entries,
+      ...(marker === undefined ? {} : { marker: await gitBlobSha(marker) }),
+    };
+  }
+
+  async read(
+    commit: string,
+    entries: readonly { path: string; blobSha: string }[],
+  ): Promise<VaultFile[]> {
+    if (entries.length > READ_LIMIT) throw new Error(`a read takes at most ${READ_LIMIT} entries`);
+    const files = this.#commit(commit).files;
+    return entries.map(({ path, blobSha }) => {
+      const content = files.get(path);
+      // As GitHub answers a listed path with no object.
+      if (content === undefined) throw new Error(`no file ${path} at ${commit}`);
+      return { path, content, blobSha };
+    });
+  }
+
+  /**
+   * Drops a commit no branch reaches, as GitHub's garbage collection does after a force-push
+   * (#173). It refuses a branch's head and another commit's parent, which a branch still reaches.
+   */
+  prune(commit: string): void {
+    this.#commit(commit);
+    if ([...this.#branches.values()].includes(commit)) {
+      throw new Error(`commit ${commit} is a branch's head`);
+    }
+    if ([...this.#commits.values()].some(({ parent }) => parent === commit)) {
+      throw new Error(`commit ${commit} is another commit's parent`);
+    }
+    this.#commits.delete(commit);
   }
 
   async diff(from: string, to: string): Promise<VaultDiff | "rewritten" | null> {
