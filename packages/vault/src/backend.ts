@@ -15,6 +15,17 @@ export interface VaultFile {
  */
 export const MARKER_PATH = ".zikaron/recovery";
 
+/** The most entries one `read` takes: one GraphQL query on GitHub (#173). */
+export const READ_LIMIT = 50;
+
+/** The files the vault keeps at one commit, listed without their text (#173). */
+export interface VaultTree {
+  commit: string;
+  entries: { path: string; blobSha: string }[];
+  /** The blob SHA of `MARKER_PATH` at this commit, when the tree has it. */
+  marker?: string;
+}
+
 export interface VaultSnapshot {
   commit: string;
   files: VaultFile[];
@@ -64,6 +75,18 @@ export interface VaultBackend {
   branchHead(branch: string): Promise<string | null>;
   /** The vault's text files at a commit. */
   snapshot(commit: string): Promise<VaultSnapshot>;
+  /**
+   * The files `snapshot` reads at a commit, without their text. A tree too large to list throws,
+   * as `snapshot` does.
+   */
+  tree(commit: string): Promise<VaultTree>;
+  /**
+   * The text of at most `READ_LIMIT` entries a `tree` of this commit listed; more throws. It leaves
+   * out a file past the size the vault keeps, and one whose text isn't UTF-8, as `snapshot` does.
+   * Any failure throws, a listed file with no object included: that is also how GitHub answers
+   * for a commit it no longer has.
+   */
+  read(commit: string, entries: readonly { path: string; blobSha: string }[]): Promise<VaultFile[]>;
   /**
    * What changed from one commit to a later one. `"rewritten"` when `to` doesn't descend from
    * `from` (a force-push, or `from` no longer exists), and null when the diff is too large to list:
