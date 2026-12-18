@@ -126,6 +126,28 @@ After #54 moves the repository to the organization, the query's `owner` is the o
 
 The Worker's memory wasn't measured. A Worker has 128 MB, and the completing step still holds the vault's text at once, as the sync in one call did: for 10,000 notes, 23 MB in UTF-8, which JavaScript keeps as UTF-16, so roughly twice that. The reading steps keep the text in the vault's database, not in memory. The snapshot's UTF-8 size is the only figure measured here.
 
+## The later snapshots
+
+After the first sync, the vault follows the branch's head by a diff. It takes a snapshot only when the diff can't serve: a rewritten history, which is how the owner erases (#98), or a diff of 300 files or more, which GitHub's compare doesn't list.
+
+That snapshot reads only the blobs the working copy lacks (#175, `#snapshot` in `apps/server/src/vault.ts`):
+- it lists the new head's tree, as the first sync does;
+- an entry whose blob SHA a row of the working copy holds takes that row's text: the blob SHA names the text, so a moved note reads nothing;
+- the other entries are read from GitHub, 50 per GraphQL call;
+- an erased note isn't in the tree, so its text is read from nowhere and leaves the working copy, as before.
+
+**The worst case stays.** When every note changed, the snapshot reads them all in that one call, as before #175: up to the first sync's whole window above, with every call waiting behind it.
+
+**The measure.** `bun run --filter @zikaron/server measure` also runs `apps/server/test/measure/later-snapshot.measure.ts`. Each scenario first-syncs 10,000 synthetic notes through the real GitHub backend, over the fake GitHub, rewrites the history and runs one `syncNow()`, what `{"sync":true}` calls. These are wall time in workerd, on the dev machine, on 18/12/2026, with the other measures running alongside:
+
+| Scenario | The rewrite | Entries | `compare` | `tree` | GraphQL | GraphQL before #175 | `syncMs` |
+|---|---|---|---|---|---|---|---|
+| `erase` | the first note erased, the next 100 edited | 10,000 | 1 | 1 | 2 | 200 | 1,229 ms |
+| `move` | every note moved to a `moved/` folder | 10,001 | 1 | 1 | 0 | 201 | 8,897 ms |
+| `all` | every note edited | 10,001 | 1 | 1 | 200 | 201 | 8,063 ms |
+
+The fake GitHub answers at once, so `syncMs` leaves out GitHub's latency: each GraphQL call adds about 1.7 s at the median above. A move reads nothing, but its `syncMs` is close to `all`'s, because every path changes and the index takes them all.
+
 ## How a release goes out
 
 Only on the operator's order. The agent, with that order in the turn:
